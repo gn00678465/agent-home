@@ -13,7 +13,7 @@ from typing import Any
 
 from .adaptors import ADAPTORS
 from .ade import ensure_watcher, notify, probe_worker
-from .board import cli_cmd, post_message
+from .board import cli_cmd, follow_new_refs, post_message
 from .constants import DEFAULT_WATCHDOG, ROUTER, WATCHER
 from .store import Repo, atomic_write_json, emit, iso_str, parse_iso, utc_now
 
@@ -176,11 +176,17 @@ def watch_tick(repo: Repo, args: argparse.Namespace) -> dict[str, Any]:
         state["idle_ticks"] = 0 if active else int(state.get("idle_ticks", 0)) + 1
         repo.save_state(state)
 
+    nudge_results = {}
     for w, msg in nudges:
-        res = notify(w.get("ade"), w.get("backend_ref"), msg, dry_run=bool(mock))
+        res = nudge_results[w["id"]] = notify(w.get("ade"), w.get("backend_ref"), msg, dry_run=bool(mock))
         for e in events:
             if e["worker_id"] == w["id"] and e["event"] == "AUTO_NUDGED":
                 e["nudge_result"] = res
+    if any(r.get("new_ref") for r in nudge_results.values()):
+        with repo.lock():
+            members = repo.load_members()
+            follow_new_refs(members, nudge_results)
+            repo.save_members(members)
     for wid, text in marker_posts:
         post_message(repo, wid, [ROUTER], "done", text, extra={"by": WATCHER}, dry_run=bool(mock))
     alerts = [e for e in events if e.get("should_notify") and e["event"] != "MARKER_WITHOUT_POST"]

@@ -29,6 +29,14 @@ def member_endpoint(members: dict[str, Any], name: str) -> tuple[str | None, str
     return w.get("ade"), w.get("backend_ref")
 
 
+def follow_new_refs(members: dict[str, Any], results: dict[str, dict[str, Any]]) -> None:
+    """Repoint a worker whose ADE answered a push with a new backend ref (Orca reopens a settled worker)."""
+    for name, res in results.items():
+        w = (members.get("workers") or {}).get(name)
+        if w is not None and res.get("new_ref"):
+            w["backend_ref"] = res["new_ref"]
+
+
 def cli_cmd(sub: str, repo: Repo, *rest: str) -> str:
     """The exact command line a worker or the Router runs; absolute paths so any cwd works."""
     parts = [*home_env_argv(), *runner_argv(), str(SCRIPT), sub, "--project", str(repo.project), *rest]
@@ -298,6 +306,7 @@ def post_message(repo: Repo, sender: str, to: list[str], kind: str, text: str, *
                 if res.get("sent"):
                     rec = members["router"] if name == ROUTER else members["workers"][name]
                     rec["last_notified_seq"] = max(int(rec.get("last_notified_seq", 0)), post["seq"])
+            follow_new_refs(members, results)
             repo.save_members(members)
     payload: dict[str, Any] = {"post": post, "notified": results}
     if reactivated:

@@ -128,7 +128,9 @@ def cmd_dispatch(args: argparse.Namespace) -> int:
         print(f"Error: worker '{wid}' is still {members['workers'][wid]['status']}; close it or pass --name", file=sys.stderr)
         return 1
 
-    workdir = Path(args.worktree).resolve() if args.worktree else repo.project
+    # An ADE that makes its own worktree is launched from the project; the path it picks is read back from its output.
+    own_worktree = bool(args.create_worktree_branch) and adaptor.creates_worktree
+    workdir = Path(args.worktree).resolve() if args.worktree and not own_worktree else repo.project
     if args.create_worktree_branch and not args.dry_run and not adaptor.creates_worktree:
         if not args.worktree:
             print("Error: --create-worktree-branch requires --worktree <dir>", file=sys.stderr)
@@ -177,6 +179,7 @@ def cmd_dispatch(args: argparse.Namespace) -> int:
                                "stdout": res["stdout"]}, [f"Dispatch failed: {res['stderr'].strip() or res['stdout'].strip()}"],
                         exit_code=1)
         backend_ref = adaptor.parse_ref(res["stdout"], wid)
+        workdir = adaptor.parse_workdir(res["stdout"]) or workdir
 
     now_iso = iso_str(utc_now())
     record = {"id": wid, "stage": args.stage, "round": stage_rec.get("round", 1), "attempt": attempt, "role": args.role, "kind": role_cfg.get("kind"), "stop_hook": stop_hook, "ade": ade, "cli": cli, "model": model, "effort": effort,
