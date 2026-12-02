@@ -56,6 +56,10 @@ class Adaptor:
     def parse_ref(self, stdout: str, wid: str) -> str | None:
         return None
 
+    def parse_workdir(self, stdout: str) -> Path | None:
+        """Where the ADE put the worker when it chose the worktree itself."""
+        return None
+
     def send(self, ref: str, text: str) -> dict[str, Any]:
         return {"sent": False, "reason": f"{self.name} has no push channel"}
 

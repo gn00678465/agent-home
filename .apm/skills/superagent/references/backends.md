@@ -5,10 +5,10 @@
 | | `hc`（herdr-core） | `orca` | `native` |
 |---|---|---|---|
 | 啟動 | `hc run --bg --outlive-parent` | `orca-ide orchestration worker-start` | Router 用自己 harness 的 subagent 工具 |
-| `backend_ref` | hc 位址（如 `t110`） | dispatch id | 無 |
+| `backend_ref` | hc 位址（如 `t110`） | dispatch id（`ctx_…`） | 無 |
 | 推送通知給它 | `hc send <ref> <text>` | `orchestration send --to dispatch:<id>` | 無，subagent 結束時 harness 會通知 Router |
 | `watch` 巡檢 | `hc get` + `hc read` + 子行程 CPU | `worker-show` + `worker-read` | 只檢查完成標記 |
-| 收尾 | `hc kill` → `hc rm` | `worker-stop` | 無 |
+| 收尾 | `hc kill` → `hc rm` | `worker-stop`；worker 已 settled 時再 `worker-release` | 無 |
 | 可用 CLI | claude、codex、agy | claude、codex、agy（Orca 叫 `antigravity`） | harness 自己的模型 |
 
 ## Adaptor
@@ -20,10 +20,11 @@
 | `detect_router()` | Router 是否跑在這個 ADE 上，回傳端點 | `HC_TERMINAL_ID` | `ORCA_TERMINAL_HANDLE` | 無 |
 | `validate(model, effort)` | 這個 ADE 不接受的組合 | 無 | 有 effort 沒 model | 無 |
 | `launch(LaunchRequest)` | 回傳要執行的指令，或給 Router 的 subagent prompt | `hc run …` | `worker-start …` | `native_spawn` |
-| `parse_ref(stdout, wid)` | 從啟動輸出取出 `backend_ref` | `address` | dispatch id | 無 |
-| `send(ref, text)` | 推送通知 | `hc send` | `orchestration send` | 不支援 |
+| `parse_ref(stdout, wid)` | 從啟動輸出取出 `backend_ref` | `address` | `result.dispatchId` | 無 |
+| `parse_workdir(stdout)` | ADE 自己開 worktree 時，取出實際路徑 | 無 | `result.workspace` 的 `::` 後半 | 無 |
+| `send(ref, text)` | 推送通知；回傳 `new_ref` 時，board 和 watch 會把 worker 的 `backend_ref` 改成它 | `hc send` | `orchestration send` | 不支援 |
 | `probe(worker)` | 給 `watch` 的狀態、畫面、子行程 | `hc get` + `hc read` + CPU | `worker-show` + `worker-read` | 不支援 |
-| `stop(ref)` | 收尾 | `kill` + `rm` | `worker-stop` | 無 |
+| `stop(ref)` | 收尾 | `kill` + `rm` | `worker-stop`（+ `worker-release`） | 無 |
 | `can_push`／`can_probe`／`needs_pinned_model`／`creates_worktree`／`passes_cli_args` | 能力旗標 | 是／是／是／否／是 | 是／是／是／是／否 | 否／否／否／否／否 |
 
 新增 ADE：寫一支 `<名稱>_adaptor.py` 實作這個介面，在 `adaptors/__init__.py` 的 `ADAPTORS` 加一行；Router 也可能跑在上面時，再加進 `ROUTER_ORDER`。`--ade` 的選項和 `set-role` 都會自動接受新名稱。畫面判斷用 `sa/screen.py` 的 `probe_result()`，回傳格式就會和其他 adaptor 一致。
@@ -35,7 +36,8 @@
 | 環境 | 判斷依據 | 推送方式 | Router 收到的樣子 |
 |---|---|---|---|
 | hc | `HC_TERMINAL_ID` | `hc send <id> <text>` | 通知原文直接出現在對話中，內含 `read` 指令 |
-| Orca | `ORCA_TERMINAL_HANDLE`（`term_<uuid>`） | `orchestration send --to term_<uuid>` | 只會出現一行提示：`You have 1 orchestration message. Run orca orchestration check --terminal term_…`。要跑 `check` 才看得到通知原文，再照原文跑 `read` |
+| Orca chat（structured session） | `ORCA_TERMINAL_HANDLE`（`structworker_<uuid>`） | `orchestration send --to structworker_<uuid>` | 通知原文直接出現在對話中，不用跑 `check`（已實測） |
+| Orca terminal | `ORCA_TERMINAL_HANDLE`（`term_<uuid>`） | `orchestration send --to term_<uuid>` | 只會出現一行提示：`You have 1 orchestration message. Run orca orchestration check --terminal term_…`。要跑 `check` 才看得到通知原文，再照原文跑 `read` |
 | 都沒有 | | 無推送 | Router 要定期跑 `read --as router`；沒裝 hc 時還要自己排程 `watch` |
 
 - `hc send` 會等該 terminal 裡使用者還沒送出的輸入，最多約 60 秒。
@@ -55,7 +57,14 @@
 ## Orca
 
 - 執行檔順序：`ORCA_CLI_COMMAND` → `orca-dev`（有 `ORCA_DEV_REPO_ROOT` 時）→ Linux 上不在 Orca terminal 裡時用 `orca-ide` → `orca`。Linux 上單打 `orca` 通常是 GNOME 螢幕閱讀器。
-- 派工指令：`worker-start --environment local --spec-file <prompt> --worktree path:<dir>|new-child --agent claude|codex|antigravity [--model <id> [--effort <level>]]`。Orca 規定要有 `--model` 才能給 `--effort`。
+- 派工指令：`worker-start --environment local --spec-file <prompt> --worktree path:<dir> --agent claude|codex|antigravity [--model <id> [--effort <level>]]`。Orca 規定要有 `--model` 才能給 `--effort`。
+- 目標專案必須先登錄成 Orca 的 repo（`orca repo add --path <專案>`）。沒登錄時 `worker-start` 回 `selector_not_found`，`dispatch` 回 `BACKEND_ERROR`。
+- `--create-worktree-branch <名稱>` 在 Orca 上改用 `--worktree new-top-level --repo path:<專案> --name <名稱>`，由 Orca 決定 worktree 位置，`--worktree` 參數不使用。`dispatch` 從回應的 `workspace` 記下實際路徑，`close-worker --remove-worktree` 移除的就是它。Orca 會依設定替分支加前綴，實測 `--name sa-wt-probe` 得到分支 `<git 使用者名稱>/sa-wt-probe`。不用 `new-child`，因為它會把 worktree 開在 Router 自己的工作區（另一個 repo）底下。
+- worker 照 Orca 的前言回報 `worker_done` 後，dispatch 變成 settled。用既有 worktree（`path:`）的 worker 約 2 分鐘後自動釋放；新 worktree 的 worker 保持開啟（回應帶 `keptOpen`）。
+- 對已 settled 的 worker 推送，Orca 會把它重開成後續任務，回應是 `"delivery":"reopened"` 和新的 `dispatchId`。worker 會醒來照通知執行 `read` 並回覆（已實測）。superagent 把 `backend_ref` 改成新 id，之後的 `watch` 和 `close-worker` 才會找到它。worker 還沒 settled 時，推送直接送進原 dispatch。
+- worker 在 board 回報、卻沒送 `worker_done` 就結束回合時，Orca 會寄一則「Worker stopped without reporting」給 Router。superagent 以 board 為準，不用處理。
+- `watch` 讀 `worker-show`：`liveness=exited` 判為 finished；`stage=settled` 判為 `done`，因為 Orca 在 settled 後仍保留最後的 `activity`（常是 `working`）；其餘用 `activity`（`working`、`idle`）。`waitingOnHuman` 實測一律是 `unknown`，`--full` 也沒有 `observation.agentWait`；Orca 給 worker 的前言禁止 AskUserQuestion，所以等待人類回答的狀態還沒實測過。
+- `close-worker` 先跑 `worker-stop`。worker 已 settled 時它回 `alreadySettled` 而不動作，worker 會繼續開著，所以接著跑 `worker-release` 關掉它。
 - Orca worker 結束時，Orca 自己也會送 `worker_done` 給它的 coordinator。superagent 一律以 board 上的 `done` post 為準。
 - Router 不在 Orca 時（例如在 hc 上派 Orca worker），Orca 仍會把它自己的 `worker_done` 寄給某個 Orca terminal。實測時寄到了同一個 workspace 裡另一個 agent 的 terminal。那個 agent 不用回覆，也不用處理。
 - Orca 依模型能力檢查 effort：claude haiku 帶任何 `--effort` 都被拒（實測 low、medium、high）。這類模型的角色要設成 `effort=none`，代表模型沒有 effort 設定，算已指定，但不會帶進指令。直接用 claude CLI 時，haiku 接受 `--effort low`，但是否真的有作用無法從外部確認。

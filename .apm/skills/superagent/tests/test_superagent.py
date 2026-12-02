@@ -353,8 +353,10 @@ class Adaptors(unittest.TestCase):
         self.assertEqual(orca.validate(None, "high"), "ORCA_EFFORT_NEEDS_MODEL")
         cmd = orca.launch(self.req(cli="agy", branch="feat/x")).command
         self.assertIn("antigravity", cmd)
-        self.assertIn("new-child", cmd)
-        self.assertEqual(orca.parse_ref('{"result": {"dispatch": {"dispatchId": "d1"}}}', "w"), "d1")
+        # new-child nests under the Router's workspace (another repo); the project must own the new worktree.
+        self.assertNotIn("new-child", cmd)
+        i = cmd.index("--worktree")
+        self.assertEqual(cmd[i + 1:i + 6], ["new-top-level", "--repo", "path:/p", "--name", "feat/x"])
         self.assertNotIn("--effort", orca.launch(self.req(effort="none")).command)
         self.assertNotIn("--effort", get_adaptor("hc").launch(self.req(effort="none")).command)
 
@@ -364,6 +366,101 @@ class Adaptors(unittest.TestCase):
         self.assertFalse(notify("native", "x", "hi")["sent"])
         with self.assertRaises(ValueError):
             get_adaptor("tmux")
+
+
+
+# Captured from Orca 1.4.269 (`orchestration ... --json`) during the first live run.
+ORCA_START = ('{"ok":true,"result":{"dispatchId":"ctx_3f7057003a90","taskId":"task_3fb42f59b399","runId":"run_822c558dc3f9",'
+              '"state":"ready","agent":"claude","mode":"structured","terminal":"structworker_1cdd",'
+              '"workspace":"5b0caeff-03e3::/home/u/orca/workspaces/demo/sa-wt-probe","keptOpen":true}}')
+ORCA_REOPENED = ('{"ok":true,"result":{"delivery":"reopened","followUpOf":"ctx_3f7057003a90","dispatchId":"ctx_1ddae5c2bb1d",'
+                 '"state":"ready","agent":"claude","terminal":"structworker_1cdd"}}')
+ORCA_SENT = '{"ok":true,"result":{"messageId":"msg_a785f8025f94"}}'
+
+
+def ok(stdout: str = "") -> dict:
+    return {"ok": True, "returncode": 0, "stdout": stdout, "stderr": ""}
+
+
+def show(**fields: str) -> str:
+    return json.dumps({"ok": True, "result": {"dispatchId": "ctx_1", **fields}})
+
+
+class Orca(Base):
+    def setUp(self) -> None:
+        env = mock.patch.dict(os.environ, {"ORCA_CLI_COMMAND": "orca-test"})  # started first so cleanup restores the real env
+        env.start()
+        self.addCleanup(env.stop)
+        super().setUp()
+        self.orca = get_adaptor("orca")
+
+    def test_start_receipt(self) -> None:
+        self.assertEqual(self.orca.parse_ref(ORCA_START, "w"), "ctx_3f7057003a90")
+        self.assertEqual(self.orca.parse_workdir(ORCA_START), Path("/home/u/orca/workspaces/demo/sa-wt-probe"))
+        self.assertIsNone(self.orca.parse_ref("not json", "w"))
+
+    def test_send_addresses_router_handle_as_is(self) -> None:
+        with mock.patch("sa.adaptors.orca_adaptor.run_cmd", return_value=ok(ORCA_SENT)) as run:
+            for ref, to in (("structworker_bee1", "structworker_bee1"), ("term_x", "term_x"), ("ctx_1", "dispatch:ctx_1")):
+                res = self.orca.send(ref, "hi")
+                argv = run.call_args.args[0]
+                self.assertEqual(argv[argv.index("--to") + 1], to)
+                self.assertNotIn("new_ref", res)
+
+    def test_reopened_worker_is_followed(self) -> None:
+        self.add_worker("w1", ade="orca")
+        with mock.patch("sa.adaptors.orca_adaptor.run_cmd", return_value=ok(ORCA_REOPENED)):
+            self.assertEqual(self.orca.send("ctx_3f7057003a90", "hi")["new_ref"], "ctx_1ddae5c2bb1d")
+            post_message(self.repo, "router", ["w1"], "note", "wake")
+        self.assertEqual(self.repo.load_members()["workers"]["w1"]["backend_ref"], "ctx_1ddae5c2bb1d")
+
+    def test_watch_nudge_follows_reopened_worker(self) -> None:
+        self.add_worker("w1", ade="orca")
+        probe = {"w1": {"agent_status": "done", "screen_text": "same"}}
+        with mock.patch("sa.watch.notify", return_value={"sent": True, "new_ref": "ctx_new"}):
+            self.tick("2026-01-01T00:00:00Z", probe)
+            self.assertEqual(self.tick("2026-01-01T00:04:00Z", probe)["events"][0]["event"], "AUTO_NUDGED")
+        self.assertEqual(self.repo.load_members()["workers"]["w1"]["backend_ref"], "ctx_new")
+
+    def probe(self, show_out: str) -> dict:
+        with mock.patch("sa.adaptors.orca_adaptor.run_cmd", side_effect=[ok(show_out), ok("[assistant] hi")]):
+            return self.orca.probe({"backend_ref": "ctx_1"})
+
+    def test_probe_states(self) -> None:
+        working = self.probe(show(stage="input_accepted", liveness="live", activity="working", waitingOnHuman="unknown"))
+        self.assertEqual((working["backend_state"], working["agent_status"]), ("live", "working"))
+        self.assertIsNone(working["interactive_match"])
+        idle = self.probe(show(stage="input_accepted", liveness="live", activity="idle"))
+        self.assertEqual(idle["agent_status"], "idle")
+        # After worker_done Orca still reports the last activity; the settled stage is what says the turn ended.
+        settled = self.probe(show(state="succeeded", stage="settled", liveness="live", activity="working"))
+        self.assertEqual((settled["backend_state"], settled["agent_status"]), ("live", "done"))
+        released = self.probe(show(state="succeeded", stage="settled", liveness="exited", terminalState="released"))
+        self.assertEqual(released["backend_state"], "finished")
+
+    def test_stop_releases_a_settled_worker(self) -> None:
+        settled = ok('{"ok":true,"result":{"state":"succeeded","alreadySettled":true,"processAction":"none"}}')
+        with mock.patch("sa.adaptors.orca_adaptor.run_cmd", side_effect=[settled, ok("{}")]) as run:
+            self.assertIn("release", self.orca.stop("ctx_1"))
+        self.assertIn("worker-release", run.call_args.args[0])
+        stopped = ok('{"ok":true,"result":{"state":"stopped","alreadySettled":false,"processAction":"closed_agent_terminal"}}')
+        with mock.patch("sa.adaptors.orca_adaptor.run_cmd", return_value=stopped) as run:
+            self.assertNotIn("release", self.orca.stop("ctx_1"))
+        self.assertEqual(run.call_count, 1)
+
+    def test_dispatch_records_orca_worktree(self) -> None:
+        self.run_cli("set-role", "--role", "impl", "--kind", "write", "--ade", "orca", "--cli", "claude",
+                     "--model", "m", "--effort", "none", "--confirm")
+        out = Path(self.tmp.name) / "d.json"
+        with mock.patch("sa.commands.run_cmd", return_value=ok(ORCA_START)) as run, \
+                mock.patch("sa.commands.ensure_watcher", return_value={"started": False, "reason": "test"}):
+            code = self.run_cli("dispatch", "--stage", "s1", "--role", "impl", "--worktree", str(self.proj) + "-wt",
+                                "--create-worktree-branch", "feat/x", "--output", str(out))
+        self.assertEqual(code, 0)
+        # Orca makes the worktree, so the start runs from the project and the path comes from the receipt.
+        self.assertEqual(Path(run.call_args.kwargs["cwd"]), self.proj.resolve())
+        w = json.loads(out.read_text())["worker"]
+        self.assertEqual((w["backend_ref"], w["workdir"]), ("ctx_3f7057003a90", "/home/u/orca/workspaces/demo/sa-wt-probe"))
 
 
 class RulingsAndObjections(Base):

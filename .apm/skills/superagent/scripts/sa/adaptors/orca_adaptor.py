@@ -7,6 +7,7 @@ import json
 import os
 import shutil
 import sys
+from pathlib import Path
 from typing import Any
 
 from ..screen import detect_interactive_block, normalize_screen_lines, probe_result
@@ -44,31 +45,42 @@ class OrcaAdaptor(Adaptor):
         return "ORCA_EFFORT_NEEDS_MODEL" if effort not in (None, "none") and not model else None
 
     def launch(self, req: LaunchRequest) -> LaunchPlan:
-        worktree = "new-child" if req.branch else f"path:{req.workdir}"
-        cmd = self._cmd("worker-start") + ["--json", "--spec-file", str(req.prompt_file), "--worktree", worktree,
+        # new-child would nest under the Router's own workspace, which is another repo; the project must own the branch.
+        worktree = ["new-top-level", "--repo", f"path:{req.workdir}", "--name", req.branch] if req.branch \
+            else [f"path:{req.workdir}"]
+        cmd = self._cmd("worker-start") + ["--json", "--spec-file", str(req.prompt_file), "--worktree", *worktree,
                                            "--agent", ORCA_AGENT_IDS.get(req.cli, req.cli),
                                            "--task-title", f"{req.stage} {req.role}"]
-        cmd += ["--name", req.branch] if req.branch else []
         if req.model:
             cmd += ["--model", req.model] + (["--effort", req.effort] if req.effort not in (None, "none") else [])
         return LaunchPlan(command=cmd, timeout=60.0)
 
-    def parse_ref(self, stdout: str, wid: str) -> str | None:
-        # shortcut: field names follow `worker-start --help`, not a captured response; check on the first live run.
+    @staticmethod
+    def _result(stdout: str) -> dict[str, Any]:
         with contextlib.suppress(json.JSONDecodeError, AttributeError):
-            parsed = json.loads(stdout.strip())
-            inner = parsed.get("result") if isinstance(parsed.get("result"), dict) else parsed
-            inner = inner.get("dispatch") if isinstance(inner.get("dispatch"), dict) else inner
-            return inner.get("dispatchId") or inner.get("dispatch_id") or inner.get("id")
-        return None
+            return json.loads(stdout).get("result") or {}
+        return {}
+
+    def parse_ref(self, stdout: str, wid: str) -> str | None:
+        return self._result(stdout).get("dispatchId")
+
+    def parse_workdir(self, stdout: str) -> Path | None:
+        # `workspace` is "<repo-id>::<absolute path>".
+        ws = str(self._result(stdout).get("workspace") or "")
+        return Path(ws.split("::", 1)[1]) if "::" in ws else None
 
     def send(self, ref: str, text: str) -> dict[str, Any]:
         if not self.bin():
             return {"sent": False, "reason": "orca CLI not found"}
-        # A terminal handle (the Router) is addressed as-is; a worker is addressed by its dispatch.
-        to = ref if ref.startswith(("dispatch:", "run:", "term_")) else f"dispatch:{ref}"
+        # A worker ref is a dispatch id (ctx_…); the Router's ORCA_TERMINAL_HANDLE (term_… or structworker_…) goes as-is.
+        to = f"dispatch:{ref}" if ref.startswith("ctx_") else ref
         res = run_cmd(self._cmd("send") + ["--to", to, "--subject", "superagent", "--body", text, "--json"], timeout=30.0)
-        return {"sent": res["ok"], "stderr": res["stderr"].strip()[:400]}
+        out: dict[str, Any] = {"sent": res["ok"], "stderr": res["stderr"].strip()[:400]}
+        # Mail to a settled worker reopens it as a follow-up Dispatch with a new id; later sends, probes and stop must use it.
+        new = self.parse_ref(res["stdout"], "")
+        if res["ok"] and new and new != ref:
+            out["new_ref"] = new
+        return out
 
     def probe(self, worker: dict[str, Any]) -> dict[str, Any]:
         ref = worker.get("backend_ref")
@@ -89,9 +101,15 @@ class OrcaAdaptor(Adaptor):
         interactive = detect_interactive_block(normalize_screen_lines(screen)[0])
         if not interactive and str(info.get("waitingOnHuman") or "").lower() in ("yes", "true", "waiting"):
             interactive = {"pattern": "orca_waiting_on_human", "line": f"waitingOnHuman={info.get('waitingOnHuman')}"}
+        # After worker_done Orca keeps the last activity ("working") on a settled Dispatch; the turn has ended.
+        activity = "done" if info.get("stage") == "settled" else info.get("activity")
         return probe_result(screen, backend_state=backend_state,
-                            agent_status=str(info.get("activity") or ("finished" if backend_state == "finished" else "working")).lower(),
+                            agent_status=str(activity or ("finished" if backend_state == "finished" else "working")).lower(),
                             status_msg=str(info.get("lastActivity") or ""), interactive=interactive)
 
     def stop(self, ref: str) -> dict[str, Any]:
-        return {"stop": run_cmd(self._cmd("worker-stop") + ["--dispatch", ref, "--json"], timeout=20.0)}
+        out = {"stop": run_cmd(self._cmd("worker-stop") + ["--dispatch", ref, "--json"], timeout=20.0)}
+        # worker-stop leaves a settled worker running (a new worktree keeps it open); only worker-release closes it.
+        if self._result(out["stop"]["stdout"]).get("alreadySettled"):
+            out["release"] = run_cmd(self._cmd("worker-release") + ["--dispatch", ref, "--json"], timeout=20.0)
+        return out
