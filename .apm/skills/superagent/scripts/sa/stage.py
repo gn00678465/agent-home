@@ -1,4 +1,4 @@
-"""Stage lifecycle: brief skeleton, verify gate and reset stop-loss."""
+"""Stage lifecycle: brief skeleton, verify gate, reset stop-loss and archiving a closed stage."""
 
 from __future__ import annotations
 
@@ -11,7 +11,7 @@ from typing import Any
 from .board import evaluate_objections, evaluate_ruling_acks, post_message
 from .constants import (DEFAULT_MAX_REVIEW_ROUNDS, DEFAULT_MAX_STAGE_RESETS, PLACEHOLDER_RE, ROUND_LIMIT_STATUS,
                         ROUND_LOG_RE, ROUTER)
-from .store import Repo, emit, iso_str, run_cmd, utc_now
+from .store import Repo, atomic_write_json, emit, iso_str, refuse_closed, run_cmd, stage_phase, utc_now
 from .watch import check_report_marker
 
 
@@ -21,6 +21,17 @@ def cmd_stage_new(args: argparse.Namespace) -> int:
     stage = args.stage.strip()
     if not re.fullmatch(r"[A-Za-z0-9._-]+", stage):
         print(f"Error: invalid stage name '{stage}'", file=sys.stderr)
+        return 1
+    def archived() -> bool:
+        # Recreating a closed or archived stage would start it over with no reset count or round.
+        phase = stage_phase(repo, repo.load_state(), stage)
+        if phase in ("closed", "archived"):
+            print(f"Error: stage '{stage}' is {phase} ({repo.archive_dir(stage)}); use a new stage name.", file=sys.stderr)
+            return True
+        return False
+
+    # Checked before creating files so a refusal leaves no stray stage dir, and again under the lock below.
+    if archived():
         return 1
     sdir = repo.stage_dir(stage)
     logs = sdir / "logs"
@@ -42,6 +53,8 @@ def cmd_stage_new(args: argparse.Namespace) -> int:
             "報告最後一行單獨寫完成標記，例如 `IMPL DONE`。\n",
             encoding="utf-8")
     with repo.lock():
+        if archived():
+            return 1
         state = repo.load_state()
         prior = (state.get("stages") or {}).get(stage) or {}
         if str(prior.get("status", "")).startswith("halted"):
@@ -55,7 +68,8 @@ def cmd_stage_new(args: argparse.Namespace) -> int:
             # Recreating a stage must not clear its reset count, round or attempt, or the stop-losses can be bypassed.
             "round": 1,
             "attempt": 1,
-            **{k: prior[k] for k in ("reset_count", "reset_history", "round", "round_history", "attempt") if k in prior},
+            **{k: prior[k] for k in ("reset_count", "reset_history", "round", "round_history", "attempt", "roles")
+               if k in prior},
             "stage": stage, "goal": args.goal, "base": base_ref, "status": "briefing",
             "stage_dir": str(sdir), "logs_dir": str(logs), "brief_path": str(brief),
             "created_at": iso_str(utc_now()),
@@ -189,8 +203,15 @@ def archive_logs(sdir: Path) -> str | None:
 def cmd_verify_gate(args: argparse.Namespace) -> int:
     repo = Repo(args.project)
     report = Path(args.report).resolve()
+    state = repo.load_state()
+    phase = stage_phase(repo, state, args.stage)
+    if phase in ("none", "archived"):
+        print(f"Error: stage '{args.stage}' not found", file=sys.stderr)
+        return 1
+    if phase == "closed":
+        return refuse_closed(args, args.stage)
     logs_dir = Path(args.logs_dir).resolve() if args.logs_dir else repo.stage_dir(args.stage) / "logs"
-    stage_rec = (repo.load_state().get("stages") or {}).get(args.stage) or {}
+    stage_rec = state["stages"][args.stage]
     rnd = args.round or int(stage_rec.get("round", 1))
     attempt = int(stage_rec.get("attempt", 1))
     checks: list[dict[str, Any]] = []
@@ -212,6 +233,18 @@ def cmd_verify_gate(args: argparse.Namespace) -> int:
         fail_rev = evaluate_fail_reviews(repo.load_members(), posts, args.stage, attempt, rnd)
         checks.append({"name": "unaddressed_fail_reviews", **fail_rev})
     all_pass = all(c["pass"] for c in checks)
+    with repo.lock():
+        state = repo.load_state()
+        # Re-checked under the lock: the stage may have been closed or archived while the checks ran.
+        phase = stage_phase(repo, state, args.stage)
+        if phase in ("none", "archived"):
+            print(f"Error: stage '{args.stage}' not found", file=sys.stderr)
+            return 1
+        if phase == "closed":
+            return refuse_closed(args, args.stage)
+        state["stages"][args.stage]["last_gate"] = {"pass": all_pass, "round": rnd, "attempt": attempt,
+                                                     "report": str(report), "at": iso_str(utc_now())}
+        repo.save_state(state)
     lines = [f"Verify-gate for stage '{args.stage}' round {rnd}: {'PASS' if all_pass else 'FAIL'}"]
     lines += [f"  - {c['name']}: {'ok' if c['pass'] else 'FAIL'}" for c in checks]
     return emit(args, {"pass": all_pass, "stage": args.stage, "round": rnd, "attempt": attempt, "checks": checks}, lines,
@@ -233,6 +266,8 @@ def cmd_next_round(args: argparse.Namespace) -> int:
         if not stage:
             print(f"Error: stage '{args.stage}' not found", file=sys.stderr)
             return 1
+        if stage_phase(repo, state, args.stage) == "closed":
+            return refuse_closed(args, args.stage)
         if str(stage.get("status", "")).startswith("halted"):
             return emit(args, {"ok": False, "error_code": "STAGE_HALTED", "halt": stage.get("halt")},
                         [f"Error: stage '{args.stage}' is halted; Owner must rule via `reset-stage --owner-ack`."], exit_code=1)
@@ -279,6 +314,8 @@ def cmd_reset_stage(args: argparse.Namespace) -> int:
         if not stage:
             print(f"Error: stage '{args.stage}' not found", file=sys.stderr)
             return 1
+        if stage_phase(repo, state, args.stage) == "closed":
+            return refuse_closed(args, args.stage)
         history = stage.setdefault("reset_history", [])
         halted = str(stage.get("status", "")).startswith("halted")
         next_attempt = int(stage.get("attempt", 1)) + 1
@@ -315,3 +352,89 @@ def cmd_reset_stage(args: argparse.Namespace) -> int:
     return emit(args, {"ok": True, "stage": args.stage, "reset_count": count + 1, "cap": cap, "attempt": next_attempt,
                        "reset_history": history, "archived_logs": archived},
                 [f"Stage '{args.stage}' reset {count + 1}/{cap}; revise brief, drop old branch/worktree, redispatch."])
+
+
+def gate_closable(rec: dict[str, Any]) -> bool:
+    """The last verify-gate passed for the stage's current round and attempt."""
+    g = rec.get("last_gate") or {}
+    return bool(g.get("pass")) and g.get("round") == int(rec.get("round", 1)) and g.get("attempt") == int(rec.get("attempt", 1))
+
+
+def stopped_status(rec: dict[str, Any]) -> str | None:
+    st = str(rec.get("status", ""))
+    return st if st.startswith("halted") or st == ROUND_LIMIT_STATUS else None
+
+
+def display_status(rec: dict[str, Any], stage_workers: list[dict[str, Any]]) -> str:
+    """Derived on read: the stored status has no end value, so `running:<role>` would stay forever."""
+    stopped = stopped_status(rec)
+    if stopped:
+        return stopped
+    if any(w.get("status") in ("active", "ready") for w in stage_workers):
+        return "running"
+    return "closable" if gate_closable(rec) else "idle"
+
+
+def cmd_stage_close(args: argparse.Namespace) -> int:
+    """Decide the close with one state write, then tidy the stage into archive/<s>/; board.jsonl stays whole."""
+    repo = Repo(args.project)
+    stage, adir = args.stage, repo.archive_dir(args.stage)
+    notes: list[str] = []
+    with repo.lock():
+        state = repo.load_state()
+        phase = stage_phase(repo, state, stage)
+        if phase == "archived":
+            return emit(args, {"ok": True, "stage": stage, "already_archived": True, "archive": str(adir)},
+                        [f"Stage '{stage}' is already archived at {adir}."])
+        if phase == "none":
+            print(f"Error: stage '{stage}' not found", file=sys.stderr)
+            return 1
+        rec = state["stages"][stage]
+        members = repo.load_members()
+        workers = members.setdefault("workers", {})
+        if phase == "open":
+            mine = {wid: w for wid, w in workers.items() if w.get("stage") == stage}
+            live = sorted(wid for wid, w in mine.items() if w.get("status") in ("active", "ready"))
+            posts = repo.read_board()
+            attempt = int(rec.get("attempt", 1))
+            objections, acks = evaluate_objections(posts, stage, attempt), evaluate_ruling_acks(posts, stage, attempt)
+            reasons = []
+            if live:
+                reasons.append(f"workers still active/ready: {', '.join(live)} (run `close-worker` first)")
+            if not objections["pass"]:
+                reasons.append("unresolved objections: " + ", ".join(f"#{o['seq']}" for o in objections["unresolved"]))
+            if not acks["pass"]:
+                reasons.append("rulings awaiting ack: " + ", ".join(f"#{p['ruling_seq']} from {p['worker_id']}" for p in acks["pending"]))
+            if not (gate_closable(rec) or stopped_status(rec) or args.owner_ack):
+                reasons.append("the last verify-gate did not pass for the current round and attempt; "
+                               "rerun it, or close with --owner-ack \"<裁定>\"")
+            if reasons:
+                return emit(args, {"ok": False, "error_code": "STAGE_NOT_CLOSABLE", "stage": stage, "reasons": reasons,
+                                   "live_workers": live, "unresolved_objections": objections["unresolved"],
+                                   "pending_ruling_acks": acks["pending"]},
+                            [f"Error: stage '{stage}' cannot be closed:", *[f"  - {r}" for r in reasons]], exit_code=1)
+            # The decision is this one state write; every writer reads state under the lock, so none slips past it.
+            # All workers are closed, so their records are final.
+            rec["closed"] = {"at": iso_str(utc_now()), "owner_ack": args.owner_ack, "workers": mine}
+            if state.get("active_stage") == stage:
+                state["active_stage"] = None
+            repo.save_state(state)
+        elif args.owner_ack:
+            notes.append(f"already closed with owner_ack={rec['closed'].get('owner_ack')!r}; --owner-ack ignored")
+        # Tidy: no writer touches a closed stage, so each step is derived from what exists and a rerun converges.
+        gone = [wid for wid, w in workers.items() if w.get("stage") == stage]
+        if gone:
+            for wid in gone:
+                del workers[wid]
+            repo.save_members(members)
+        if repo.stage_dir(stage).exists():
+            adir.mkdir(parents=True, exist_ok=True)
+            repo.stage_dir(stage).rename(adir / "files")
+        # Written before the entry goes, so the name always stays taken.
+        atomic_write_json(adir / "stage.json", rec)
+        del state["stages"][stage]
+        repo.save_state(state)
+    closed = rec["closed"]
+    return emit(args, {"ok": True, "stage": stage, "archive": str(adir), "workers": sorted(closed["workers"]),
+                       "owner_ack": closed.get("owner_ack"), "notes": notes},
+                [f"Stage '{stage}' archived to {adir} ({len(closed['workers'])} worker record(s)).", *notes])

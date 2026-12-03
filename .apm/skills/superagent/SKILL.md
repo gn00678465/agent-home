@@ -36,21 +36,23 @@ Router 守則：
 
 ```text
 .superagent/<owner>-<repo>/
-  config.json     kinds（write / review 的預設）、roles（本專案建立過的角色）、監控門檻、重做上限
+  config.json     kinds（write / review 的預設）、監控門檻、重做上限
   members.json    Router 端點、每個 worker 的位置、讀取游標、告警計數
-  state.json      目前階段、各階段輪次與狀態、重做紀錄
-  board.jsonl     所有 post，一行一則，seq 遞增
+  state.json      目前階段；各階段的輪次、狀態、角色、最後一次 verify-gate、重做紀錄
+  board.jsonl     所有 post，一行一則，seq 遞增；階段歸檔後也整份保留
   stages/<stage>/ brief.md、<worker>.prompt.md、report-<角色>[-r<n>].md、logs/、logs-attempt<n>/、watchdog/
+  archive/<stage>/ stage-close 歸檔的階段：stage.json（含收尾決定與 worker 紀錄）、files/（原 stages/<stage>/）
+  archive/_legacy-roles.json  init 從舊 config.roles 搬來的角色
 ```
 
 ## 指令
 
-一律以 `uv run <skill>/scripts/superagent.py <子命令> --project <目標專案>` 執行。加 `--output <檔案>` 會另外寫出完整 JSON；stdout 只印摘要。給 worker 的回報指令是 `uv run --no-cache`，因為 codex 的 sandbox 不能寫 uv 的快取；機器上沒有 uv 時改用 `python3`，腳本只用標準函式庫。
+一律以 `uv run <skill>/scripts/superagent.py <子命令> --project <目標專案>` 執行。加 `--output <檔案>` 會另外寫出完整 JSON；stdout 只印摘要。這個路徑不能在 superagent store（`<home>/.superagent/`）之內，否則子命令不會執行，什麼都不寫，結束碼為 1。給 worker 的回報指令是 `uv run --no-cache`，因為 codex 的 sandbox 不能寫 uv 的快取；機器上沒有 uv 時改用 `python3`，腳本只用標準函式庫。
 
 | 子命令 | 用途 |
 |---|---|
 | `init [--use-defaults]` | 載入或建立 config，並登記 Router 端點。Router 換了 terminal 就再跑一次 |
-| `set-role --role <名稱> [--kind write\|review] [--purpose] [--ade hc\|orca\|native] [--cli claude\|codex\|agy] [--model] [--effort] [--confirm]` | 建立或修改角色。新角色要給 `--kind`；沒加 `--confirm` 時只回傳建議值（exit 3），問過 Owner 才加 `--confirm` 寫入 |
+| `set-role --stage <s> --role <名稱> [--kind write\|review] [--purpose] [--ade hc\|orca\|native] [--cli claude\|codex\|agy] [--model] [--effort] [--confirm]` | 建立或修改角色。新角色要給 `--kind`；沒加 `--confirm` 時只回傳建議值（exit 3），問過 Owner 才加 `--confirm` 寫入該階段 |
 | `stage-new --stage <s> --goal <g> [--base]` | 建立階段與 brief 骨架 |
 | `dispatch --stage <s> --role <r> [--marker] [--worktree --create-worktree-branch] [--dry-run]` | 依角色設定啟動 worker 並登記 |
 | `post --as <me> --to router\|<worker>\|all --kind brief\|done\|ask\|answer\|note\|alert\|ruling\|objection [--stage <s>] [--reply-to <seq>] [--owner-ack <裁定>] [--skip-check] --text\|--file` | 發 post 並推送通知；worker 發 `done` 前先跑本地自檢（標記、佔位符、本輪既有日誌 `exit=`） |
@@ -60,9 +62,10 @@ Router 守則：
 | `diagnose --worker <id>` | 單一 worker 的畫面、日誌、子行程樹 |
 | `verify-gate --stage <s> --report <f> --marker <m> [--commit] [--round N]` | 檢查完成標記、佔位符、本輪日誌 `exit=`、commit、未解 `objection`、待確認 `ruling`；帶 `--commit` 時另擋未處理的 `VERDICT: FAIL` |
 | `next-round --stage <s> --ruling <ruling_r<n>.md>` | 審查沒過時開下一輪修正並自動把 `ruling` 寫上 board；已到 `max_review_rounds`（預設 3）就回 exit 2 和 `ROUND_LIMIT` |
-| `status` | 回答「進度如何」用 |
+| `board [--stage <s>] [--all]` | 回答「進度如何」用。每個未歸檔階段一行：狀態、輪次、gate、worker 數、未解異議；`--stage` 加列 worker 與角色，`--all` 加列已歸檔階段 |
 | `reset-stage --stage <s> --reason <r>` / `--owner-ack <裁定>` | 記一次從 base 重做（遞增 `attempt`，隔離舊異議與舊裁定）；達上限就停下交給 Owner |
 | `close-worker --worker <id> [--remove-worktree]` | 結束 worker 並清理 |
+| `stage-close --stage <s> [--owner-ack <裁定>]` | 把結束的階段移到 `archive/<s>/`；條件見「5. 收尾」 |
 
 各 ADE 的差異見 [backends.md](references/backends.md)，brief 範本見 [brief_templates.md](references/brief_templates.md)。
 
@@ -70,7 +73,7 @@ Router 守則：
 
 `init` 找不到設定檔時，會以 exit 3 和 `CONFIG_MISSING` 停下，並在輸出中附上 `defaults_preview`。裡面是兩種 kind 的預設：`write`（寫 brief、實作、修正，預設 hc + claude opus high）和 `review`（審 brief、審程式，預設 hc + codex gpt-6.1-terra high）。兩種預設分屬不同廠商，讓審查是跨模型的。把它濃縮成一個問題問 Owner：照預設，或指定 ade、cli、model、effort。Owner 選預設才加 `--use-defaults` 重跑；有指定的就改 `config.json` 的 `kinds`。
 
-新設定的 `roles` 是空的。角色不預先定義，由 Router 在派工前依任務或 Owner 的提示建立，見下一節。
+設定檔不存角色。角色由 Router 在派工前依任務或 Owner 的提示，建立在該階段上，見下一節。
 
 已經有設定檔時，`init` 不會覆寫。Owner 要求換模型或 ADE 時才改設定檔；已經在跑的 worker 不受影響。
 
@@ -82,15 +85,17 @@ Router 守則：
 
 ```bash
 # 1. 提案：不加 --confirm，exit 3 和 ROLE_CONFIRM_REQUIRED，輸出 proposal（建議值）和 from_kind_defaults（哪些欄位是沿用預設）
-superagent.py set-role --project $P --role perf-review --kind review --purpose "效能與查詢次數審查"
-# 2. Owner 同意或改了值之後，帶上最後的值和 --confirm 才寫入 config.json
-superagent.py set-role --project $P --role perf-review --kind review --purpose "效能與查詢次數審查" --model gpt-6.1-terra --confirm
+superagent.py set-role --project $P --stage 01-x --role perf-review --kind review --purpose "效能與查詢次數審查"
+# 2. Owner 同意或改了值之後，帶上最後的值和 --confirm 才寫入 state.json 的該階段
+superagent.py set-role --project $P --stage 01-x --role perf-review --kind review --purpose "效能與查詢次數審查" --model gpt-6.1-terra --confirm
 ```
 
 - 問 Owner 時，一次列出這次階段要建立的所有角色，每個角色寫清楚用途和建議的 ade、cli、model、effort，並說明建議的理由。例如：審查類預設用和寫作類不同廠商的模型，審查才是跨模型的。Owner 可以整批同意，也可以逐項改。
 - 新角色一定要給 `--kind`。`kind` 決定建議值要取 `kinds.write` 還是 `kinds.review`，也讓 Router 知道該用哪一份 brief 範本。
-- 已經建立的角色會留在 `config.json`，之後的階段可以直接重用，不用再問。要調整已有的角色就再跑一次 `set-role`，不需要 `--confirm`，`kind` 也不用重給。
-- `dispatch --role` 只接受 `config.json` 裡有的角色，沒有就回 `ROLE_UNDEFINED`。啟動參數一律從設定檔來，不靠 Router 記。
+- 角色跟著階段存放，`stage-close` 時一起歸檔。新階段要用同名角色，就再提案、再問 Owner 一次。
+- 同一階段內調整已有的角色，就再跑一次 `set-role`。不需要 `--confirm`，`kind` 也不用重給。
+- `dispatch --role` 只接受該階段有的角色，不向別的階段借。沒有就回 `ROLE_UNDEFINED`。啟動參數一律從 `state.json` 來，不靠 Router 記。
+- 舊版的角色存在 `config.json` 的 `roles`。`init` 會先把它寫進 `archive/_legacy-roles.json`，再從設定檔移除，並在輸出列出搬了哪些角色。歸檔檔已有的角色不會被覆寫。
 
 ## 1. Intake
 
@@ -103,8 +108,8 @@ superagent.py set-role --project $P --role perf-review --kind review --purpose "
 ## 3. 實作
 
 ```bash
-superagent.py set-role --project $P --role impl --kind write             # 提案，問 Owner；已建立過就跳過
-superagent.py set-role --project $P --role impl --kind write --confirm   # Owner 同意後
+superagent.py set-role --project $P --stage 01-x --role impl --kind write             # 提案，問 Owner；本階段已建立過就跳過
+superagent.py set-role --project $P --stage 01-x --role impl --kind write --confirm   # Owner 同意後
 superagent.py dispatch --project $P --stage 01-x --role impl --marker "IMPL DONE" \
   --worktree $P-01 --create-worktree-branch feat/01-x
 ```
@@ -153,6 +158,40 @@ worker 執行 `post --kind done` 時，會先在本地檢查完成標記與佔�
 1. `close-worker --remove-worktree`。worker 回報後仍停在自己的輸入提示，不會自己結束。
 2. 依專案規範合併，再跑最終驗證。
 3. 最終交付停在 Owner 驗收：Router 先自己處理能處理的實測發現，只把需要 Owner 決定的項目和驗證入口交出去。
+4. Owner 驗收後跑 `stage-close --stage <s>`。它把階段紀錄、該階段的 worker 紀錄和 `stages/<s>/` 移到 `archive/<s>/`，`board` 就不再列這個階段。
+
+`stage-close` 分兩步：先決定收尾，再整理檔案。
+
+決定收尾前，它檢查這些前置條件，不符就 exit 1，什麼都不寫：
+
+- 該階段沒有 `active` 或 `ready` 的 worker。有的話先 `close-worker`，並從它的 cleanup 輸出確認後端已停止。用了 `--skip-backend` 或停止失敗時，該 worker 的行程可能還在跑；closed 代表 Router 不再接收它的產出，所以它之後的 `post` 會被拒絕。
+- 目前 `attempt` 沒有未解的 `objection`，也沒有待確認的 `ruling`。`--owner-ack` 不能繞過這條。
+- 最後一次 `verify-gate` 在目前的 round 和 attempt 通過，或階段已經 `halted`、`round_limit`。都不是時，Owner 裁定後加 `--owner-ack "<裁定>"`，裁定會記進收尾決定。
+
+條件都符合時，`stage-close` 在 `state.json` 的階段紀錄寫入 `closed`，內含時間、`owner_ack` 和該階段的 worker 紀錄。同一次寫入也清掉指向這個階段的 `active_stage`。收尾決定只存在這裡，`archive/<s>/` 的檔案都不算。
+
+接著整理，依序做四步：
+
+1. 從 members 移出這個階段的 worker。
+2. 把 `stages/<s>/` 搬到 `archive/<s>/files/`。
+3. 把階段紀錄寫成 `archive/<s>/stage.json`。
+4. 從 state 刪掉這個階段。
+
+每一步都看現有檔案決定要不要做。中途中斷時，重跑同一行 `stage-close` 就會補完。重跑不再檢查前置條件。重跑帶的 `--owner-ack` 不會改掉已記的裁定，輸出會註明忽略了它。`board.jsonl` 不動，seq 和讀取游標照舊。
+
+已決定收尾、還沒整理完的階段是 closed。`board` 的階段清單不列它；`board --all` 把它列在已歸檔區，標 `tidying`（JSON 為 `"tidied": false`）。從決定收尾起：
+
+- `dispatch`、`set-role`、`reset-stage`、`next-round`、`verify-gate` 指定這個階段時 exit 1，回 `STAGE_CLOSED`，state 不變。
+- `post` 拒絕歸屬這個階段的貼文。用 `--reply-to` 回覆它的舊 post、它已關閉的 worker 發的 post，都算在內；用 `--stage` 指定別的開放階段也一樣被拒。
+- watcher 不帶階段的 `post` 照常接受，因為 `active_stage` 已清掉。
+- 同名的 `stage-new` 一律拒絕。歸檔完成後，`archive/<s>/` 仍佔用這個名稱。
+- `board`、`read`、`close-worker` 只讀取或關閉，不受限。
+- 已歸檔的階段再跑 `stage-close`，會回報已歸檔並 exit 0。
+- 已歸檔或不存在的階段，`verify-gate` 回報找不到階段，exit 1，不寫 state。
+
+`archive/<s>/files/` 已有檔案時，搬移失敗，階段停在 closed，不會遺失檔案。清掉那些檔案，再重跑 `stage-close`。階段還開著時，`archive/<s>/` 的雜物不影響任何指令。
+
+`board` 的階段狀態由資料推導：`halted…`、`round_limit` 照原值；有 `active` 或 `ready` worker 是 `running`；最後一次 gate 在目前 round 和 attempt 通過是 `closable`；其餘是 `idle`。
 
 ## 常見錯誤
 
@@ -160,8 +199,10 @@ worker 執行 `post --kind done` 時，會先在本地檢查完成標記與佔�
 - 只看 `working` 就以為沒卡住。把測試日誌放進 `--watch-log` 或階段的 `logs/`，`watch` 才能判斷靜默卡死。
 - 卡在權限提示時代按，或用 `hc send --force`。改 brief 的邊界或問 Owner。
 - 用 `stage-new --force` 或換階段名稱，繞過重做上限或輪次上限。
+- 收尾沒有 `stage-close`，`board` 上的階段一直是 `closable`。
+- `stage-close` 中斷後沒有重跑。階段停在 closed，`board --all` 標 `tidying`。重跑同一行即可補完。
 - 修正輪的日誌沒加 `r<n>_` 前綴。`verify-gate` 找不到本輪日誌，回報 `logs_present` 失敗；在 brief 裡寫清楚日誌檔名。
 - 審查沒過卻沒跑 `next-round` 就派 `fix`。round 停在原地，`verify-gate` 會去看上一輪的日誌，上限也擋不住。
 - 回覆 `objection` 沒帶 `--reply-to <seq>`，導致 `verify-gate` 仍判 `unresolved_objections` 失敗；或是想駁回 `VERDICT: FAIL` 直接合併卻沒對原 reviewer 發 `ruling` 確認，被 `verify-gate --commit` 擋下。
-- 沒有先 `set-role` 就派工，`dispatch` 會回 `ROLE_UNDEFINED`。角色的 model 或 effort 是空的，則回 `ROLE_UNPINNED`。用 `--cli` 換 CLI 時要同時給 `--model`。
+- 沒有先在這個階段 `set-role` 就派工，`dispatch` 會回 `ROLE_UNDEFINED`。角色的 model 或 effort 是空的，則回 `ROLE_UNPINNED`。用 `--cli` 換 CLI 時要同時給 `--model`。
 - Router 換了 terminal 卻沒再跑 `init`。推送會送到舊的端點。

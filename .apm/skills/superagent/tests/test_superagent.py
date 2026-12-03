@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import subprocess
@@ -10,6 +11,7 @@ import tempfile
 import unittest
 from argparse import Namespace
 from pathlib import Path
+from typing import Iterator
 from unittest import mock
 
 SCRIPTS = Path(__file__).resolve().parent.parent / "scripts"
@@ -19,7 +21,7 @@ from sa.adaptors import ADAPTORS, LaunchRequest, get_adaptor  # noqa: E402
 from sa.ade import ensure_watcher, notify  # noqa: E402
 from sa.board import cli_cmd, notice_text, post_message  # noqa: E402
 from sa.hooks import stop_decision  # noqa: E402
-from sa.store import Repo, parse_remote_key  # noqa: E402
+from sa.store import Repo, parse_remote_key, stage_phase  # noqa: E402
 from sa.watch import watch_tick  # noqa: E402
 from superagent import main  # noqa: E402
 
@@ -160,7 +162,7 @@ class Watch(Base):
 
 class Stage(Base):
     def test_reset_cap_halts_dispatch(self) -> None:
-        self.assertEqual(self.run_cli("set-role", "--role", "impl", "--kind", "write", "--confirm"), 0)
+        self.assertEqual(self.run_cli("set-role", "--stage", "s1", "--role", "impl", "--kind", "write", "--confirm"), 0)
         self.assertEqual(self.run_cli("reset-stage", "--stage", "s1", "--reason", "a"), 0)
         self.assertEqual(self.run_cli("reset-stage", "--stage", "s1", "--reason", "b"), 0)
         self.assertEqual(self.run_cli("reset-stage", "--stage", "s1", "--reason", "c"), 2)
@@ -210,7 +212,7 @@ class Rounds(Base):
         self.assertFalse(self.gate(report, "--round", "1")["pass"])
 
     def test_round_cap_blocks_fourth_round_until_reset(self) -> None:
-        self.assertEqual(self.run_cli("set-role", "--role", "fix", "--kind", "write", "--confirm"), 0)
+        self.assertEqual(self.run_cli("set-role", "--stage", "s1", "--role", "fix", "--kind", "write", "--confirm"), 0)
         self.assertEqual(self.run_cli("next-round", "--stage", "s1", "--ruling", "/nonexistent.md"), 1)
         self.assertEqual(self.run_cli("next-round", "--stage", "s1", "--ruling", self.ruling(1)), 0)
         self.assertEqual(self.run_cli("next-round", "--stage", "s1", "--ruling", self.ruling(2)), 0)
@@ -241,7 +243,7 @@ class Redispatch(Base):
 
     def test_same_role_gets_a_fresh_report(self) -> None:
         # Real (non-dry-run) dispatch on native: prompt, members and board are written as for any ADE.
-        self.run_cli("set-role", "--role", "impl", "--kind", "write", "--ade", "native", "--confirm")
+        self.run_cli("set-role", "--stage", "s1", "--role", "impl", "--kind", "write", "--ade", "native", "--confirm")
         sdir = self.repo.stage_dir("s1")
         code, d1 = self.dispatch()
         self.assertEqual(code, 0)
@@ -268,29 +270,77 @@ class Redispatch(Base):
 
 
 class Roles(Base):
-    def test_roles_start_empty_and_are_created_per_task(self) -> None:
-        self.assertEqual(self.repo.load_config()["roles"], {})
+    def roles(self, stage: str = "s1") -> dict:
+        return self.repo.load_state()["stages"][stage].get("roles") or {}
+
+    def test_roles_live_on_their_stage(self) -> None:
+        self.assertNotIn("roles", self.repo.load_config())
         self.assertEqual(self.run_cli("dispatch", "--stage", "s1", "--role", "migration", "--dry-run"), 1)
-        self.assertEqual(self.run_cli("set-role", "--role", "migration"), 1)  # a new role needs --kind
-        self.assertEqual(self.run_cli("set-role", "--role", "Bad Name", "--kind", "write", "--confirm"), 1)
-        args = ["set-role", "--role", "perf-review", "--kind", "review", "--cli", "agy", "--model", "gemini-3.8-pro",
+        self.assertEqual(self.run_cli("set-role", "--stage", "s1", "--role", "migration"), 1)  # a new role needs --kind
+        self.assertEqual(self.run_cli("set-role", "--stage", "s1", "--role", "Bad Name", "--kind", "write", "--confirm"), 1)
+        self.assertEqual(self.run_cli("set-role", "--stage", "nope", "--role", "impl", "--kind", "write", "--confirm"), 1)
+        args = ["set-role", "--stage", "s1", "--role", "perf-review", "--kind", "review", "--cli", "agy", "--model", "gemini-3.8-pro",
                 "--purpose", "效能審查"]
         self.assertEqual(self.run_cli(*args), 3)  # only a proposal until the Owner confirms
-        self.assertNotIn("perf-review", self.repo.load_config()["roles"])
+        self.assertNotIn("perf-review", self.roles())
         self.assertEqual(self.run_cli(*args, "--confirm"), 0)
-        role = self.repo.load_config()["roles"]["perf-review"]
+        role = self.roles()["perf-review"]
         self.assertEqual((role["kind"], role["ade"], role["cli"], role["model"], role["effort"], role["purpose"]),
                          ("review", "hc", "agy", "gemini-3.8-pro", "high", "效能審查"))
-        self.assertEqual(self.run_cli("set-role", "--role", "perf-review", "--effort", "low"), 0)  # update keeps kind
-        self.assertEqual(self.repo.load_config()["roles"]["perf-review"]["cli"], "agy")
+        self.assertEqual(self.run_cli("set-role", "--stage", "s1", "--role", "perf-review", "--effort", "low"), 0)  # update keeps kind
+        self.assertEqual(self.roles()["perf-review"]["cli"], "agy")
+        self.assertNotIn("roles", self.repo.load_config())
         self.assertEqual(self.run_cli("dispatch", "--stage", "s1", "--role", "perf-review", "--dry-run"), 0)
+        # Another stage does not borrow s1's role: it has to be confirmed again there.
+        self.run_cli("stage-new", "--stage", "s2", "--goal", "g", "--base", "HEAD")
+        out = Path(self.tmp.name) / "d.json"
+        self.assertEqual(self.run_cli("dispatch", "--stage", "s2", "--role", "perf-review", "--dry-run", "--output", str(out)), 1)
+        self.assertEqual(json.loads(out.read_text())["error_code"], "ROLE_UNDEFINED")
+        self.assertEqual(self.run_cli("set-role", "--stage", "s2", "--role", "perf-review", "--effort", "low"), 1)  # new here: needs --kind
 
     def test_kind_defaults_follow_config(self) -> None:
         cfg = self.repo.load_config()
         cfg["kinds"]["write"]["model"] = "sonnet"
         self.repo.config.write_text(json.dumps(cfg))
-        self.run_cli("set-role", "--role", "impl", "--kind", "write", "--confirm")
-        self.assertEqual(self.repo.load_config()["roles"]["impl"]["model"], "sonnet")
+        self.run_cli("set-role", "--stage", "s1", "--role", "impl", "--kind", "write", "--confirm")
+        self.assertEqual(self.roles()["impl"]["model"], "sonnet")
+
+    def test_init_moves_legacy_roles_and_scans_stage_roles(self) -> None:
+        legacy = self.repo.archive / "_legacy-roles.json"
+        cfg = self.repo.load_config()
+        cfg["roles"] = {"impl": {"kind": "write", "model": "a"}, "rev": {"kind": "review"}}
+        self.repo.config.write_text(json.dumps(cfg))
+        out = Path(self.tmp.name) / "init.json"
+        self.assertEqual(self.run_cli("init", "--output", str(out)), 0)
+        self.assertEqual(json.loads(out.read_text())["legacy_roles_moved"], ["impl", "rev"])
+        self.assertNotIn("roles", self.repo.load_config())
+        self.assertEqual(json.loads(legacy.read_text())["impl"]["model"], "a")
+        # A rerun merges new legacy roles but never overwrites one already archived.
+        cfg = self.repo.load_config()
+        cfg["roles"] = {"impl": {"kind": "write", "model": "b"}, "new": {"kind": "write"}}
+        self.repo.config.write_text(json.dumps(cfg))
+        self.assertEqual(self.run_cli("init"), 0)
+        self.assertEqual(sorted(json.loads(legacy.read_text())), ["impl", "new", "rev"])
+        self.assertEqual(json.loads(legacy.read_text())["impl"]["model"], "a")
+        # The archive is written before the config drops its roles: a failed archive write leaves the config whole.
+        cfg = self.repo.load_config()
+        cfg["roles"] = {"late": {"kind": "write"}}
+        self.repo.config.write_text(json.dumps(cfg))
+        from sa import commands
+        real = commands.atomic_write_json
+
+        def failing(path: Path, payload: object) -> None:
+            if path.name == "_legacy-roles.json":
+                raise OSError("disk full")
+            real(path, payload)
+
+        with mock.patch("sa.commands.atomic_write_json", side_effect=failing):
+            self.assertEqual(self.run_cli("init"), 1)
+        self.assertIn("late", self.repo.load_config()["roles"])
+        # Unpinned roles are found on the stages now.
+        self.run_cli("set-role", "--stage", "s1", "--role", "loose", "--kind", "write", "--clear-model", "--confirm")
+        self.assertEqual(self.run_cli("init", "--output", str(out)), 0)
+        self.assertEqual(json.loads(out.read_text())["unpinned_roles"], ["s1/loose"])
 
 
 class StopHook(Base):
@@ -317,7 +367,7 @@ class StopHook(Base):
         self.assertIsNone(self.decide())
 
     def test_claude_hc_worker_gets_settings(self) -> None:
-        self.run_cli("set-role", "--role", "impl", "--kind", "write", "--confirm")
+        self.run_cli("set-role", "--stage", "s1", "--role", "impl", "--kind", "write", "--confirm")
         out = Path(self.tmp.name) / "d.json"
         self.run_cli("dispatch", "--stage", "s1", "--role", "impl", "--dry-run", "--output", str(out))
         self.assertIn("--settings", json.loads(out.read_text())["command"])
@@ -449,7 +499,7 @@ class Orca(Base):
         self.assertEqual(run.call_count, 1)
 
     def test_dispatch_records_orca_worktree(self) -> None:
-        self.run_cli("set-role", "--role", "impl", "--kind", "write", "--ade", "orca", "--cli", "claude",
+        self.run_cli("set-role", "--stage", "s1", "--role", "impl", "--kind", "write", "--ade", "orca", "--cli", "claude",
                      "--model", "m", "--effort", "none", "--confirm")
         out = Path(self.tmp.name) / "d.json"
         with mock.patch("sa.commands.run_cmd", return_value=ok(ORCA_START)) as run, \
@@ -505,7 +555,7 @@ class RulingsAndObjections(Base):
         self.assertEqual(post["to"], ["active-w"])
         self.assertEqual(self.repo.load_members()["workers"]["ready-w"]["status"], "ready")
 
-        self.run_cli("set-role", "--role", "rev", "--kind", "review", "--ade", "native", "--confirm")
+        self.run_cli("set-role", "--stage", "s1", "--role", "rev", "--kind", "review", "--ade", "native", "--confirm")
         dout = Path(self.tmp.name) / "d.json"
         self.assertEqual(self.run_cli("dispatch", "--stage", "s1", "--role", "rev", "--dry-run", "--output", str(dout)), 0)
         d = json.loads(dout.read_text())
@@ -610,7 +660,7 @@ class RulingsAndObjections(Base):
 
     def test_fail_to_pass_ruling_reactivates_reviewer_and_guards_merge(self) -> None:
         sha = self.make_commit()
-        self.run_cli("set-role", "--role", "rev", "--kind", "review", "--ade", "native", "--confirm")
+        self.run_cli("set-role", "--stage", "s1", "--role", "rev", "--kind", "review", "--ade", "native", "--confirm")
         self.add_worker("rev-s1", ade="hc", marker="VERDICT: PASS|VERDICT: FAIL")
         with self.repo.lock():
             m = self.repo.load_members()
@@ -889,6 +939,506 @@ class LocalDoneCheck(Base):
             0,
         )
         self.assertEqual(self.repo.load_members()["workers"]["brief-w"]["status"], "ready")
+
+
+class BoardView(Base):
+    def board(self, *extra: str) -> dict:
+        out = Path(self.tmp.name) / "board.json"
+        out.unlink(missing_ok=True)
+        self.assertEqual(self.run_cli("board", "--output", str(out), *extra), 0)
+        return json.loads(out.read_text())
+
+    def row(self, stage: str = "s1", *extra: str) -> dict:
+        return next(r for r in self.board(*extra)["stages"] if r["stage"] == stage)
+
+    def pass_gate(self) -> None:
+        report = self.repo.stage_dir("s1") / "r.md"
+        report.write_text("ok\nIMPL DONE\n")
+        (self.repo.stage_dir("s1") / "logs" / "test.log").write_text("ok\nexit=0\n")
+        self.assertEqual(self.run_cli("verify-gate", "--stage", "s1", "--report", str(report), "--marker", "IMPL DONE"), 0)
+
+    def test_status_subcommand_is_gone(self) -> None:
+        with self.assertRaises(SystemExit):
+            self.run_cli("status")
+
+    def test_verify_gate_records_last_gate(self) -> None:
+        report = self.repo.stage_dir("s1") / "r.md"
+        report.write_text("no marker\n")
+        self.assertEqual(self.run_cli("verify-gate", "--stage", "s1", "--report", str(report), "--marker", "IMPL DONE"), 1)
+        g = self.repo.load_state()["stages"]["s1"]["last_gate"]
+        self.assertEqual((g["pass"], g["round"], g["attempt"], g["report"]), (False, 1, 1, str(report.resolve())))
+        self.pass_gate()
+        self.assertTrue(self.repo.load_state()["stages"]["s1"]["last_gate"]["pass"])
+
+    def test_display_states(self) -> None:
+        self.assertEqual(self.row()["status"], "idle")
+        self.add_worker("w1")
+        self.assertEqual(self.row()["status"], "running")
+        with self.repo.lock():
+            m = self.repo.load_members()
+            m["workers"]["w1"]["status"] = "ready"
+            self.repo.save_members(m)
+        self.pass_gate()
+        self.assertEqual(self.row()["status"], "running")  # a ready worker keeps the stage running
+        self.run_cli("close-worker", "--worker", "w1", "--skip-backend")
+        r = self.row()
+        self.assertEqual((r["status"], r["last_gate"]["pass"], r["worker_counts"]), ("closable", True, {"active": 0, "ready": 0, "closed": 1}))
+        ruling = self.repo.stage_dir("s1") / "ruling_r1.md"
+        ruling.write_text("FAIL")
+        self.run_cli("next-round", "--stage", "s1", "--ruling", str(ruling))
+        self.assertEqual(self.row()["status"], "idle")  # the pass belongs to round 1, the stage is on round 2
+        for _ in range(3):
+            self.run_cli("reset-stage", "--stage", "s1", "--reason", "gap")
+        self.assertEqual(self.row()["status"], "halted:owner_required")
+        with self.repo.lock():
+            st = self.repo.load_state()
+            st["stages"]["s1"]["status"] = "round_limit"
+            self.repo.save_state(st)
+        self.assertEqual(self.row()["status"], "round_limit")
+
+    def test_counts_detail_and_archive_listing(self) -> None:
+        self.add_worker("w1")
+        post_message(self.repo, "w1", ["router"], "objection", "不同意", push=False)
+        self.run_cli("set-role", "--stage", "s1", "--role", "impl", "--kind", "write", "--confirm")
+        b = self.board("--stage", "s1")
+        r = b["stages"][0]
+        self.assertEqual((b["board_head"], b["router_unread"], r["unresolved_objections"], r["pending_ruling_acks"]), (1, [1], 1, 0))
+        self.assertEqual([w["id"] for w in b["stage_detail"]["workers"]], ["w1"])
+        self.assertIn("impl", b["stage_detail"]["roles"])
+        self.assertNotIn("archived", b)
+        self.assertEqual(self.board("--all")["archived"], [])
+        self.assertEqual(self.run_cli("board", "--stage", "nope"), 1)
+
+    def test_reset_and_rerun_stage_new_void_the_pass(self) -> None:
+        self.pass_gate()
+        self.assertEqual(self.row()["status"], "closable")
+        self.run_cli("reset-stage", "--stage", "s1", "--reason", "gap")
+        self.assertEqual(self.row()["status"], "idle")  # the pass belongs to attempt 1
+        self.pass_gate()
+        self.assertEqual(self.row()["status"], "closable")
+        self.run_cli("stage-new", "--stage", "s1", "--goal", "g2", "--base", "HEAD", "--force")
+        self.assertEqual(self.row()["status"], "idle")  # a rewritten brief needs a new gate
+
+
+class StageClose(Base):
+    def setUp(self) -> None:
+        super().setUp()
+        self.report = self.repo.stage_dir("s1") / "r.md"
+        self.report.write_text("ok\nIMPL DONE\n")
+        (self.repo.stage_dir("s1") / "logs" / "test.log").write_text("ok\nexit=0\n")
+
+    def gate(self) -> None:
+        self.assertEqual(self.run_cli("verify-gate", "--stage", "s1", "--report", str(self.report), "--marker", "IMPL DONE"), 0)
+
+    def close(self, *extra: str) -> tuple[int, dict]:
+        out = Path(self.tmp.name) / "close.json"
+        out.unlink(missing_ok=True)
+        code = self.run_cli("stage-close", "--stage", "s1", "--output", str(out), *extra)
+        return code, json.loads(out.read_text()) if out.exists() else {}
+
+    def set_worker(self, wid: str, **fields: object) -> None:
+        with self.repo.lock():
+            m = self.repo.load_members()
+            m["workers"][wid].update(fields)
+            self.repo.save_members(m)
+
+    def snapshot(self) -> dict:
+        return {p.name: p.read_bytes() for p in (self.repo.members, self.repo.state, self.repo.board) if p.exists()}
+
+    def test_live_workers_block_and_nothing_is_written(self) -> None:
+        self.add_worker("w1")
+        self.add_worker("w2")
+        self.set_worker("w2", status="ready")
+        self.gate()
+        before = self.snapshot()
+        code, res = self.close("--owner-ack", "close anyway")
+        self.assertEqual((code, res["error_code"], res["live_workers"]), (1, "STAGE_NOT_CLOSABLE", ["w1", "w2"]))
+        self.assertFalse(self.repo.archive_dir("s1").exists())
+        self.assertEqual(self.snapshot(), before)
+
+    def test_objection_and_pending_ack_block_even_with_owner_ack(self) -> None:
+        self.add_worker("w1")
+        self.set_worker("w1", status="closed")
+        oseq = post_message(self.repo, "w1", ["router"], "objection", "不同意", stage="s1", push=False)["post"]["seq"]
+        before = self.snapshot()
+        self.assertEqual(self.close("--owner-ack", "close")[0], 1)
+        self.assertEqual(self.snapshot(), before)
+        post_message(self.repo, "router", ["w1"], "answer", "已核對", reply_to=oseq, push=False)
+        rseq = post_message(self.repo, "router", ["w1"], "ruling", "駁回", stage="s1", push=False)["post"]["seq"]
+        code, res = self.close("--owner-ack", "close")
+        self.assertEqual((code, res["pending_ruling_acks"]), (1, [{"ruling_seq": rseq, "worker_id": "w1"}]))
+        self.assertFalse(self.repo.archive_dir("s1").exists())
+        post_message(self.repo, "router", ["w1"], "ruling", "Owner 已裁定", reply_to=rseq, owner_ack="ok", push=False)
+        self.assertEqual(self.close("--owner-ack", "close")[0], 0)
+
+    def test_gate_must_pass_unless_owner_ack_or_stopped(self) -> None:
+        self.assertEqual(self.close()[0], 1)  # no gate yet
+        self.report.write_text("no marker\n")
+        self.run_cli("verify-gate", "--stage", "s1", "--report", str(self.report), "--marker", "IMPL DONE")
+        self.assertEqual(self.close()[0], 1)  # failed gate
+        self.assertFalse(self.repo.archive_dir("s1").exists())
+        self.assertEqual(self.close("--owner-ack", "Owner 接受未過的 gate")[0], 0)
+        self.assertEqual(json.loads((self.repo.archive_dir("s1") / "stage.json").read_text())["closed"]["owner_ack"], "Owner 接受未過的 gate")
+        # A halted stage closes without a gate or an Owner ruling.
+        self.run_cli("stage-new", "--stage", "s2", "--goal", "g", "--base", "HEAD")
+        for _ in range(3):
+            self.run_cli("reset-stage", "--stage", "s2", "--reason", "gap")
+        self.assertEqual(self.run_cli("stage-close", "--stage", "s2"), 0)
+
+    def test_close_moves_only_this_stage_and_keeps_board(self) -> None:
+        self.run_cli("stage-new", "--stage", "s2", "--goal", "g", "--base", "HEAD")
+        self.run_cli("set-role", "--stage", "s1", "--role", "impl", "--kind", "write", "--confirm")
+        self.run_cli("set-role", "--stage", "s2", "--role", "impl", "--kind", "write", "--confirm")
+        self.add_worker("w1")
+        self.set_worker("w1", status="closed")
+        self.add_worker("w2")
+        self.set_worker("w2", stage="s2")
+        post_message(self.repo, "w1", ["router"], "note", "hi", push=False)
+        with self.repo.lock():
+            st = self.repo.load_state()
+            st["active_stage"] = "s1"
+            self.repo.save_state(st)
+        self.gate()
+        board_bytes = self.repo.board.read_bytes()
+        self.assertEqual(self.close()[0], 0)
+        adir = self.repo.archive_dir("s1")
+        rec = json.loads((adir / "stage.json").read_text())
+        self.assertEqual((rec["stage"], rec["last_gate"]["pass"], sorted(rec["roles"])), ("s1", True, ["impl"]))
+        self.assertEqual((list(rec["closed"]["workers"]), rec["closed"]["owner_ack"]), (["w1"], None))
+        self.assertIn("at", rec["closed"])
+        self.assertEqual(sorted(p.name for p in adir.iterdir()), ["files", "stage.json"])
+        self.assertTrue((adir / "files" / "brief.md").is_file())
+        self.assertFalse(self.repo.stage_dir("s1").exists())
+        state, members = self.repo.load_state(), self.repo.load_members()
+        self.assertEqual((list(state["stages"]), state["active_stage"]), (["s2"], None))
+        self.assertIn("impl", state["stages"]["s2"]["roles"])
+        self.assertEqual(list(members["workers"]), ["w2"])
+        self.assertEqual(self.repo.board.read_bytes(), board_bytes)
+        # board drops the stage and lists it under --all.
+        out = Path(self.tmp.name) / "b.json"
+        self.run_cli("board", "--all", "--output", str(out))
+        b = json.loads(out.read_text())
+        self.assertEqual([r["stage"] for r in b["stages"]], ["s2"])
+        self.assertEqual([a["stage"] for a in b["archived"]], ["s1"])
+        # Closed for good: no new posts, no dispatch; a rerun just reports it.
+        self.assertEqual(self.run_cli("post", "--as", "router", "--to", "w2", "--stage", "s1", "--text", "x", "--no-push"), 1)
+        self.assertEqual(self.run_cli("dispatch", "--stage", "s1", "--role", "impl", "--dry-run"), 1)
+        code, res = self.close()
+        self.assertEqual((code, res["already_archived"]), (0, True))
+        self.assertEqual(self.repo.board.read_bytes(), board_bytes)
+
+    def test_stage_new_refuses_archived_name(self) -> None:
+        self.gate()
+        self.assertEqual(self.close()[0], 0)
+        self.assertEqual(self.run_cli("stage-new", "--stage", "s1", "--goal", "g", "--force"), 1)
+        self.assertNotIn("s1", self.repo.load_state()["stages"])
+        self.assertFalse(self.repo.stage_dir("s1").exists())
+
+
+class Crash(Exception):
+    pass
+
+
+class StageCloseInterrupted(Base):
+    """Crash stage-close before each of its store writes; the decision is the first, so k=1 leaves s1 open."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.fixture()
+
+    def fixture(self) -> None:
+        """s1 ready to close (closed worker w1, an s1 post, report and logs, gate PASS); s2 open with active w2;
+        active_stage = s1."""
+        self.run_cli("stage-new", "--stage", "s2", "--goal", "g", "--base", "HEAD")
+        for s in ("s1", "s2"):
+            self.run_cli("set-role", "--stage", s, "--role", "impl", "--kind", "write", "--ade", "native", "--confirm")
+        self.add_worker("w1")
+        self.add_worker("w2")
+        with self.repo.lock():
+            m = self.repo.load_members()
+            m["workers"]["w1"]["status"] = "closed"
+            m["workers"]["w2"]["stage"] = "s2"
+            self.repo.save_members(m)
+        self.s1_post = post_message(self.repo, "w1", ["router"], "note", "hi", push=False)["post"]["seq"]
+        sdir = self.repo.stage_dir("s1")
+        self.report = sdir / "r.md"
+        self.report.write_text("ok\nIMPL DONE\n")
+        (sdir / "logs" / "test.log").write_text("ok\nexit=0\n")
+        self.assertEqual(self.gate(), 0)
+        with self.repo.lock():
+            st = self.repo.load_state()
+            st["active_stage"] = "s1"
+            self.repo.save_state(st)
+        self.files = sorted(p.relative_to(sdir).as_posix() for p in sdir.rglob("*") if p.is_file())
+        self.board_bytes = self.repo.board.read_bytes()
+        # What archive/s1/stage.json must hold, minus closed.at: the entry as it stood, plus the closed workers.
+        self.expected = {**self.repo.load_state()["stages"]["s1"],
+                         "closed": {"owner_ack": None, "workers": {"w1": self.repo.load_members()["workers"]["w1"]}}}
+
+    def fresh(self) -> None:
+        self.tearDown()
+        self.setUp()
+
+    def gate(self, *extra: str) -> int:
+        return self.run_cli("verify-gate", "--stage", "s1", "--report", str(self.report), "--marker", "IMPL DONE", *extra)
+
+    def cli(self, *argv: str) -> tuple[int, dict]:
+        out = Path(self.tmp.name) / "out.json"
+        out.unlink(missing_ok=True)
+        code = self.run_cli(*argv, "--output", str(out))
+        return code, json.loads(out.read_text()) if out.exists() else {}
+
+    @contextlib.contextmanager
+    def crash_at(self, k: int | None, ops: list[str] | None = None) -> Iterator[None]:
+        """Raise before the k-th rename/replace inside the store; writes elsewhere (the --output file) do not count."""
+        real_replace, real_rename, n = os.replace, os.rename, [0]
+        store = self.repo.dir.resolve()
+
+        def tick(op: str, dst: object) -> None:
+            if not Path(dst).resolve().is_relative_to(store):
+                return
+            n[0] += 1
+            if ops is not None:
+                ops.append(f"{op} {Path(dst).resolve().relative_to(store)}")
+            if n[0] == k:
+                raise Crash(f"before write #{k}")
+
+        def replace(src: object, dst: object, *a: object, **kw: object) -> None:
+            tick("replace", dst)
+            real_replace(src, dst, *a, **kw)
+
+        def rename(src: object, dst: object, *a: object, **kw: object) -> None:
+            tick("rename", dst)
+            real_rename(src, dst, *a, **kw)
+
+        with mock.patch("os.replace", replace), mock.patch("os.rename", rename):
+            yield
+
+    def close(self, *extra: str, k: int | None = None) -> tuple[int, dict]:
+        with self.crash_at(k):
+            return self.cli("stage-close", "--stage", "s1", *extra)
+
+    def snapshot(self) -> dict:
+        return {p.name: p.read_bytes() for p in (self.repo.members, self.repo.state, self.repo.board) if p.exists()}
+
+    def final(self) -> dict:
+        st, adir = self.repo.load_state(), self.repo.archive_dir("s1")
+        rec = json.loads((adir / "stage.json").read_text()) if (adir / "stage.json").is_file() else None
+        if rec:
+            rec["closed"].pop("at")
+        files = adir / "files"
+        return {"stages": sorted(st["stages"]), "active_stage": st["active_stage"],
+                "workers": sorted(self.repo.load_members()["workers"]), "archived_as_expected": rec == self.expected,
+                "files": sorted(p.relative_to(files).as_posix() for p in files.rglob("*") if p.is_file()) if files.exists() else None,
+                "stages/s1": self.repo.stage_dir("s1").exists()}
+
+    def write_points(self) -> list[str]:
+        ops: list[str] = []
+        with self.crash_at(None, ops):
+            self.assertEqual(self.cli("stage-close", "--stage", "s1")[0], 0)
+        self.reference = self.final()
+        return ops
+
+    def test_write_points_are_the_decision_then_the_tidy_steps(self) -> None:
+        self.assertEqual(self.write_points(), ["replace state.json", "replace members.json", "rename archive/s1/files",
+                                               "replace archive/s1/stage.json", "replace state.json"])
+        self.assertTrue(self.reference["archived_as_expected"])
+        self.assertEqual((self.reference["stages"], self.reference["active_stage"], self.reference["workers"]),
+                         (["s2"], None, ["w2"]))
+        self.assertEqual((self.reference["files"], self.reference["stages/s1"]), (self.files, False))
+
+    def test_each_crash_point_refuses_writers_after_the_decision_and_the_rerun_converges(self) -> None:
+        for k in range(1, len(self.write_points()) + 1):
+            self.fresh()
+            with self.subTest(k=k):
+                self.assertEqual(self.close(k=k)[0], 1)
+                if k > 1:
+                    self.assertDecidedAndSealed()
+                board = self.repo.board.read_bytes()
+                self.assertEqual(self.close()[0], 0)
+                self.assertEqual(self.final(), self.reference)
+                self.assertEqual(self.repo.board.read_bytes(), board)  # stage-close never writes the board
+
+    def assertDecidedAndSealed(self) -> None:
+        rec = self.repo.load_state()["stages"]["s1"]
+        self.assertEqual(sorted(rec["closed"]["workers"]), ["w1"])
+        # P6: the decision cleared active_stage in the same write.
+        self.assertIsNone(self.repo.load_state()["active_stage"])
+        ruling = Path(self.tmp.name) / "ruling.md"
+        ruling.write_text("r")
+        before = self.snapshot()
+        for argv in (("set-role", "--stage", "s1", "--role", "late", "--kind", "write", "--confirm"),
+                     ("dispatch", "--stage", "s1", "--role", "impl"),
+                     ("verify-gate", "--stage", "s1", "--report", str(self.report), "--marker", "IMPL DONE"),
+                     ("next-round", "--stage", "s1", "--ruling", str(ruling)),
+                     ("reset-stage", "--stage", "s1", "--reason", "gap")):
+            code, res = self.cli(*argv)
+            self.assertEqual((argv[0], code, res.get("error_code")), (argv[0], 1, "STAGE_CLOSED"))
+        # stage-new on the name, a post to the stage, a reply to its old post (P2), and its closed worker (P10).
+        for argv in (("stage-new", "--stage", "s1", "--goal", "g", "--base", "HEAD", "--force"),
+                     ("post", "--as", "router", "--to", "w2", "--stage", "s1", "--text", "x", "--no-push"),
+                     ("post", "--as", "router", "--to", "w2", "--reply-to", str(self.s1_post), "--text", "x", "--no-push"),
+                     ("post", "--as", "w1", "--to", "router", "--text", "late", "--no-push")):
+            self.assertEqual((argv[0], self.run_cli(*argv)), (argv[0], 1))
+        self.assertEqual(self.snapshot(), before)
+        # P6: a watcher post carries no stage and now resolves to none instead of the closed stage.
+        res = post_message(self.repo, "watch", ["router"], "alert", "巡檢警報：w2", push=False)
+        self.assertIsNone(res["post"].get("stage"))
+
+    def test_two_crashes_in_a_row_still_converge(self) -> None:
+        points = self.write_points()
+        for k1 in range(1, len(points) + 1):
+            for k2 in range(1, len(points) + 1):
+                self.fresh()
+                with self.subTest(k1=k1, k2=k2):
+                    self.close(k=k1)
+                    self.close(k=k2)
+                    self.assertEqual(self.close()[0], 0)
+                    self.assertEqual(self.final(), self.reference)
+                    self.assertEqual(self.repo.board.read_bytes(), self.board_bytes)
+
+    def test_a_close_during_the_dispatch_launch_keeps_the_worker_off_the_stage(self) -> None:
+        # dispatch launches the backend unlocked; the stage-close that runs meanwhile must still win.
+        cls = type(get_adaptor("native"))
+        real = cls.launch
+
+        def launch(adaptor: object, req: LaunchRequest) -> object:
+            self.assertEqual(self.run_cli("stage-close", "--stage", "s1"), 0)
+            return real(adaptor, req)
+
+        with mock.patch.object(cls, "launch", launch):
+            code, res = self.cli("dispatch", "--stage", "s1", "--role", "impl", "--name", "late")
+        self.assertEqual((code, res.get("error_code")), (1, "STAGE_CLOSED"))
+        self.assertNotIn("late", self.repo.load_members()["workers"])
+        self.assertEqual(self.repo.board.read_bytes(), self.board_bytes)
+
+    def test_stage_new_force_works_before_the_decision(self) -> None:
+        # N2: k=1 crashed before the decision, so nothing was written and s1 is still open.
+        self.assertEqual(self.close(k=1)[0], 1)
+        self.assertFalse(self.repo.archive_dir("s1").exists())
+        self.assertEqual(self.run_cli("stage-new", "--stage", "s1", "--goal", "again", "--base", "HEAD", "--force"), 0)
+        self.assertEqual(self.repo.load_state()["stages"]["s1"]["goal"], "again")
+
+    def test_rerun_keeps_the_first_owner_ack(self) -> None:
+        # N3: the decision is final; a different --owner-ack on the rerun is ignored and said so.
+        for k in (2, 5):
+            self.fresh()
+            with self.subTest(k=k):
+                with self.repo.lock():
+                    st = self.repo.load_state()
+                    st["stages"]["s1"].pop("last_gate")
+                    self.repo.save_state(st)
+                self.assertEqual(self.close("--owner-ack", "a1", k=k)[0], 1)
+                code, res = self.close("--owner-ack", "a2")
+                self.assertEqual((code, res["owner_ack"]), (0, "a1"))
+                self.assertIn("--owner-ack ignored", res["notes"][0])
+                rec = json.loads((self.repo.archive_dir("s1") / "stage.json").read_text())
+                self.assertEqual(rec["closed"]["owner_ack"], "a1")
+
+    def test_after_the_close_a_rerun_reports_archived_and_the_stage_takes_no_posts(self) -> None:
+        self.assertEqual(self.close()[0], 0)
+        code, res = self.close()
+        self.assertEqual((code, res["already_archived"]), (0, True))
+        for argv in (("post", "--as", "w1", "--to", "router", "--text", "late", "--no-push"),
+                     ("post", "--as", "router", "--to", "w2", "--reply-to", str(self.s1_post), "--text", "x", "--no-push")):
+            self.assertEqual(self.run_cli(*argv), 1)
+        self.assertEqual(self.repo.board.read_bytes(), self.board_bytes)
+        self.assertEqual(self.run_cli("post", "--as", "router", "--to", "w2", "--text", "x", "--no-push"), 0)
+
+    def test_junk_in_archive_files_stops_at_closed_until_cleared(self) -> None:
+        # N5: the rename target is not empty, so the tidy fails after the decision; nothing is lost.
+        junk = self.repo.archive_dir("s1") / "files" / "x"
+        junk.parent.mkdir(parents=True)
+        junk.write_text("junk")
+        self.assertEqual(self.close()[0], 1)
+        self.assertTrue(self.repo.load_state()["stages"]["s1"]["closed"])
+        self.assertTrue(self.repo.stage_dir("s1").is_dir())
+        code, b = self.cli("board", "--all")
+        self.assertEqual(([r["stage"] for r in b["stages"]], [(a["stage"], a["tidied"]) for a in b["archived"]]),
+                         (["s2"], [("s1", False)]))
+        junk.unlink()
+        self.assertEqual(self.close()[0], 0)
+        code, b = self.cli("board", "--all")
+        self.assertEqual([(a["stage"], a["tidied"]) for a in b["archived"]], [("s1", True)])
+        self.assertEqual(self.final()["files"], self.files)
+
+    def test_junk_in_archive_leaves_an_open_stage_alone(self) -> None:
+        # P12: archive/<s>/ only means "taken" once the state entry is gone.
+        adir = self.repo.archive_dir("s1")
+        adir.mkdir(parents=True)
+        (adir / "notes.txt").write_text("junk")
+        (adir / "stage.json").write_text("{not json")
+        self.assertEqual([r["stage"] for r in self.cli("board", "--all")[1]["stages"]], ["s1", "s2"])
+        for argv in (("verify-gate", "--stage", "s1", "--report", str(self.report), "--marker", "IMPL DONE"),
+                     ("set-role", "--stage", "s1", "--role", "impl", "--model", "m2"),
+                     ("dispatch", "--stage", "s1", "--role", "impl", "--name", "late"),
+                     ("close-worker", "--worker", "late", "--skip-backend"),
+                     ("stage-new", "--stage", "s1", "--goal", "g", "--base", "HEAD", "--force")):
+            self.assertEqual((argv[0], self.cli(*argv)[0]), (argv[0], 0))
+        self.assertEqual(self.gate(), 0)  # stage-new --force voided the earlier pass
+        self.assertEqual(self.close()[0], 0)
+        self.assertEqual(json.loads((adir / "stage.json").read_text())["stage"], "s1")
+
+    def test_an_explicit_open_stage_does_not_let_the_closed_stage_post(self) -> None:
+        # Decision written, members not yet tidied: w1 is still listed but belongs to the closed s1.
+        self.assertEqual(self.close(k=2)[0], 1)
+        before = self.snapshot()
+        for argv in (("post", "--as", "w1", "--to", "router", "--stage", "s2", "--text", "late", "--no-push"),
+                     ("post", "--as", "router", "--to", "w2", "--stage", "s2", "--reply-to", str(self.s1_post),
+                      "--text", "x", "--no-push")):
+            self.assertEqual((argv[2], self.run_cli(*argv)), (argv[2], 1))
+        self.assertEqual(self.snapshot(), before)
+
+    def test_a_close_during_the_push_does_not_fail_the_post(self) -> None:
+        # s2's w2 posts to s1's w1; s1 is closed and archived (w1 removed) while the notice is being pushed.
+        def notify(*_: object, **__: object) -> dict:
+            self.assertEqual(self.run_cli("stage-close", "--stage", "s1"), 0)
+            return {"sent": True}
+
+        with mock.patch("sa.board.notify", notify):
+            self.assertEqual(self.run_cli("post", "--as", "w2", "--to", "w1", "--text", "x"), 0)
+        self.assertEqual([p["from"] for p in self.repo.read_board()], ["w1", "w2"])
+        self.assertNotIn("w1", self.repo.load_members()["workers"])
+
+    def test_output_inside_the_store_is_refused_before_any_write(self) -> None:
+        before = self.snapshot()
+        for argv in (("stage-close", "--stage", "s1", "--output", str(self.repo.state)),
+                     ("post", "--as", "router", "--to", "w2", "--text", "x", "--no-push",
+                      "--output", str(self.repo.dir / "out.json"))):
+            self.assertEqual((argv[0], self.run_cli(*argv)), (argv[0], 1))
+        self.assertEqual(self.snapshot(), before)
+        self.assertEqual(stage_phase(self.repo, self.repo.load_state(), "s1"), "open")
+        self.assertFalse(self.repo.archive_dir("s1").exists())
+        self.assertFalse((self.repo.dir / "out.json").exists())
+
+    def test_verify_gate_on_a_missing_or_archived_stage_is_not_found(self) -> None:
+        # The report and logs live outside the stage folder, so every gate check would otherwise pass.
+        report, logs = Path(self.tmp.name) / "r.md", Path(self.tmp.name) / "logs"
+        report.write_text("ok\nIMPL DONE\n")
+        logs.mkdir()
+        (logs / "test.log").write_text("ok\nexit=0\n")
+        self.assertEqual(self.close()[0], 0)
+        before = self.snapshot()
+        for stage in ("nope", "s1"):
+            code, res = self.cli("verify-gate", "--stage", stage, "--report", str(report), "--marker", "IMPL DONE",
+                                 "--logs-dir", str(logs))
+            self.assertEqual((stage, code, res), (stage, 1, {}))
+        self.assertEqual(self.snapshot(), before)
+
+    def test_output_inside_the_store_is_refused_and_leaves_the_file_unchanged(self) -> None:
+        # P13: --output follows symlinks into the store and is refused there; outside it is written.
+        self.assertEqual(self.close()[0], 0)
+        archived = self.repo.archive_dir("s1") / "stage.json"
+        link = Path(self.tmp.name) / "link"
+        link.symlink_to(self.repo.dir, target_is_directory=True)
+        for path in (archived, self.repo.state, self.repo.members, self.repo.board, link / "state.json"):
+            with self.subTest(path=path.name):
+                before = path.read_bytes()
+                self.assertEqual(self.run_cli("board", "--output", str(path)), 1)
+                self.assertEqual(path.read_bytes(), before)
+        outside = Path(self.tmp.name) / "board.json"
+        self.assertEqual(self.run_cli("board", "--output", str(outside)), 0)
+        self.assertIn("stages", json.loads(outside.read_text()))
 
 
 if __name__ == "__main__":

@@ -13,13 +13,15 @@ from __future__ import annotations
 
 import argparse
 import sys
+from pathlib import Path
 from typing import Any
 
 from sa.adaptors import ADAPTORS
-from sa.commands import cmd_close_worker, cmd_dispatch, cmd_init, cmd_post, cmd_read, cmd_set_role, cmd_status
+from sa.commands import cmd_board, cmd_close_worker, cmd_dispatch, cmd_init, cmd_post, cmd_read, cmd_set_role
 from sa.constants import CLI_CHOICES, EFFORT_CHOICES, POST_KINDS, ROLE_KINDS
 from sa.hooks import cmd_hook_stop
-from sa.stage import cmd_next_round, cmd_reset_stage, cmd_stage_new, cmd_verify_gate
+from sa.stage import cmd_next_round, cmd_reset_stage, cmd_stage_close, cmd_stage_new, cmd_verify_gate
+from sa.store import superagent_home
 from sa.watch import cmd_diagnose, cmd_watch, cmd_watch_start
 
 if hasattr(sys.stdout, "reconfigure"):
@@ -51,7 +53,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     sp = add("dispatch", cmd_dispatch, "Launch a worker on its role's ADE and register it")
     sp.add_argument("--stage", required=True)
-    sp.add_argument("--role", required=True, help="A role defined in config (see set-role)")
+    sp.add_argument("--role", required=True, help="A role defined for this stage (see set-role)")
     sp.add_argument("--ade", choices=list(ADAPTORS), help="Override the role's ADE")
     sp.add_argument("--cli", choices=CLI_CHOICES)
     sp.add_argument("--model")
@@ -114,12 +116,15 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--stage", required=True)
     sp.add_argument("--ruling", required=True, help="The ruling_r<n>.md that failed this round")
 
-    add("status", cmd_status, "Summarize stages, workers, board head and Router unread")
+    sp = add("board", cmd_board, "Summarize open stages, board head and Router unread")
+    sp.add_argument("--stage", help="Also list this stage's workers and roles")
+    sp.add_argument("--all", action="store_true", help="Also list archived stages")
 
-    sp = add("set-role", cmd_set_role, "Create or update a role; unset fields come from its kind")
+    sp = add("set-role", cmd_set_role, "Create or update a stage's role; unset fields come from its kind")
+    sp.add_argument("--stage", required=True, help="The stage this role belongs to")
     sp.add_argument("--role", required=True, help="Any name, e.g. impl, migration, perf-review")
     sp.add_argument("--kind", choices=ROLE_KINDS, help="Required when creating a role")
-    sp.add_argument("--purpose", help="One line on what this role does, for status and the Owner")
+    sp.add_argument("--purpose", help="One line on what this role does, for board and the Owner")
     sp.add_argument("--confirm", action="store_true", help="The Owner accepted these values; required to create a role")
     sp.add_argument("--ade", choices=list(ADAPTORS))
     sp.add_argument("--cli", choices=CLI_CHOICES)
@@ -132,6 +137,10 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--reason")
     sp.add_argument("--owner-ack")
 
+    sp = add("stage-close", cmd_stage_close, "Archive a finished stage: its state, workers and files move to archive/<s>/")
+    sp.add_argument("--stage", required=True)
+    sp.add_argument("--owner-ack", help="Owner ruling to close a stage whose last verify-gate did not pass")
+
     sp = add("close-worker", cmd_close_worker, "Stop a worker on its ADE and mark it closed")
     sp.add_argument("--worker", required=True)
     sp.add_argument("--remove-worktree", action="store_true")
@@ -143,6 +152,13 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     try:
+        if args.output:
+            target, store = Path(args.output).resolve(), (superagent_home() / ".superagent").resolve()
+            # Checked before the command runs: the store holds state, members and board, and a refusal after a
+            # write would report failure for an operation that already took effect.
+            if target.is_relative_to(store):
+                print(f"Error: --output {target} is inside the superagent store {store}; nothing done.", file=sys.stderr)
+                return 1
         return int(args.func(args))
     except Exception as exc:  # noqa: BLE001
         print(f"Error: {exc}", file=sys.stderr)

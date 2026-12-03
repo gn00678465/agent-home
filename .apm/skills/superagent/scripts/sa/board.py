@@ -9,7 +9,7 @@ from typing import Any
 from .adaptors import ADAPTORS
 from .ade import notify
 from .constants import ROUTER, WATCHER
-from .store import SCRIPT, Repo, home_env_argv, iso_str, runner_argv, utc_now
+from .store import SCRIPT, Repo, home_env_argv, iso_str, runner_argv, stage_phase, utc_now
 
 
 class EscalationRequiredError(Exception):
@@ -203,6 +203,11 @@ def post_message(repo: Repo, sender: str, to: list[str], kind: str, text: str, *
                 resolved_stage = next(iter(rec_stages))
         if not resolved_stage:
             resolved_stage = state.get("active_stage")
+        # An explicit --stage must not let a closed stage's worker, or a reply to its old post, slip in.
+        for s in (resolved_stage, workers.get(sender, {}).get("stage"),
+                  by_seq[reply_to].get("stage") if reply_to is not None else None):
+            if s and stage_phase(repo, state, s) in ("closed", "archived"):
+                raise ValueError(f"stage '{s}' is closed; it takes no new posts")
 
         stage_rec = ((state.get("stages") or {}).get(resolved_stage) or {}) if resolved_stage else {}
         resolved_attempt = int(stage_rec.get("attempt", 1))
@@ -303,8 +308,9 @@ def post_message(repo: Repo, sender: str, to: list[str], kind: str, text: str, *
         with repo.lock():
             members = repo.load_members()
             for name, res in results.items():
-                if res.get("sent"):
-                    rec = members["router"] if name == ROUTER else members["workers"][name]
+                # A stage-close that ran during the push may have removed the recipient; the post already stands.
+                rec = members["router"] if name == ROUTER else (members.get("workers") or {}).get(name)
+                if res.get("sent") and rec is not None:
                     rec["last_notified_seq"] = max(int(rec.get("last_notified_seq", 0)), post["seq"])
             follow_new_refs(members, results)
             repo.save_members(members)

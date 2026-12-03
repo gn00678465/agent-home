@@ -68,6 +68,21 @@ def emit(args: argparse.Namespace, payload: dict[str, Any], summary: list[str], 
     return exit_code
 
 
+def stage_phase(repo: Repo, state: dict[str, Any], stage: str) -> str:
+    """none / open / closed / archived. The close decision is only `closed` in the state entry, so a writer that
+    reads state under the lock sees it; archive/<s>/ only marks a name as used once the entry is gone."""
+    rec = (state.get("stages") or {}).get(stage)
+    if rec is not None:
+        return "closed" if rec.get("closed") else "open"
+    return "archived" if repo.archive_dir(stage).exists() else "none"
+
+
+def refuse_closed(args: argparse.Namespace, stage: str) -> int:
+    return emit(args, {"ok": False, "error_code": "STAGE_CLOSED", "stage": stage},
+                [f"Error: stage '{stage}' is closed and takes no more writes; "
+                 f"`stage-close --stage {stage}` finishes archiving it."], exit_code=1)
+
+
 
 def run_cmd(argv: list[str], cwd: Path | None = None, timeout: float = 15.0) -> dict[str, Any]:
     t0 = time.monotonic()
@@ -157,9 +172,13 @@ class Repo:
         self.state = self.dir / "state.json"
         self.board = self.dir / "board.jsonl"
         self.stages = self.dir / "stages"
+        self.archive = self.dir / "archive"
 
     def stage_dir(self, stage: str) -> Path:
         return self.stages / stage
+
+    def archive_dir(self, stage: str) -> Path:
+        return self.archive / stage
 
     def load_config(self) -> dict[str, Any]:
         if not self.config.exists():
