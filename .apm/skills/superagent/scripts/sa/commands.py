@@ -1,4 +1,4 @@
-"""Member-facing subcommands: init, dispatch, post, read, status, set-role, close-worker."""
+"""Member-facing subcommands: init, dispatch, post, read, board, set-role, close-worker."""
 
 from __future__ import annotations
 
@@ -12,12 +12,14 @@ from typing import Any
 
 from .adaptors import ADAPTORS, LaunchRequest, get_adaptor
 from .ade import detect_router, ensure_watcher
-from .board import EscalationRequiredError, post_message, stage_rulings, worker_instructions
+from .board import (EscalationRequiredError, evaluate_objections, evaluate_ruling_acks, post_message, stage_rulings,
+                    worker_instructions)
 from .constants import (DEFAULT_KINDS, DEFAULT_MAX_REVIEW_ROUNDS, DEFAULT_MAX_STAGE_RESETS, DEFAULT_WATCHDOG,
                         ROLE_NAME_RE, ROUND_LIMIT_STATUS, ROUTER)
 from .hooks import write_claude_settings
-from .stage import local_done_check
-from .store import Repo, atomic_write_json, emit, ensure_home_ignored, hc_name, iso_str, run_cmd, utc_now
+from .stage import display_status, local_done_check
+from .store import (Repo, atomic_write_json, emit, ensure_home_ignored, hc_name, iso_str, read_json, refuse_closed,
+                    run_cmd, stage_phase, utc_now)
 
 
 def cmd_init(args: argparse.Namespace) -> int:
@@ -36,10 +38,19 @@ def cmd_init(args: argparse.Namespace) -> int:
     else:
         cfg = {"version": 3, "repo_key": repo.key, "project_root": str(repo.project), "max_review_rounds": DEFAULT_MAX_REVIEW_ROUNDS,
                "max_stage_resets": DEFAULT_MAX_STAGE_RESETS, "herdr_space": "router",
-               "watchdog": dict(DEFAULT_WATCHDOG), "kinds": json.loads(json.dumps(DEFAULT_KINDS)), "roles": {}}
+               "watchdog": dict(DEFAULT_WATCHDOG), "kinds": json.loads(json.dumps(DEFAULT_KINDS))}
         config_status = "created_defaults"
     with repo.lock():
         if config_status == "created_defaults":
+            atomic_write_json(repo.config, cfg)
+        cfg = repo.load_config()
+        legacy_moved: list[str] = []
+        if "roles" in cfg:
+            # Roles now live per stage. The old project-wide ones are archived before the config drops them,
+            # and a rerun never overwrites a role already archived.
+            legacy = repo.archive / "_legacy-roles.json"
+            atomic_write_json(legacy, {**cfg["roles"], **read_json(legacy, {})})
+            legacy_moved = sorted(cfg.pop("roles"))
             atomic_write_json(repo.config, cfg)
         members = repo.load_members()
         # Re-running init re-attaches the Router: its terminal id changes after a restart.
@@ -49,21 +60,25 @@ def cmd_init(args: argparse.Namespace) -> int:
         repo.save_members(members)
         if not repo.state.exists():
             repo.save_state(repo.load_state())
+        state = repo.load_state()
     repo.stages.mkdir(parents=True, exist_ok=True)
-    unpinned = sorted(r for r, v in (cfg.get("roles") or {}).items()
+    unpinned = sorted(f"{s}/{r}" for s, rec in (state.get("stages") or {}).items() for r, v in (rec.get("roles") or {}).items()
                       if v.get("ade") in ADAPTORS and ADAPTORS[v["ade"]].needs_pinned_model
                       and not (v.get("model") and v.get("effort")))
     tools = {k: v for k, v in {**{n: a.bin() for n, a in ADAPTORS.items() if a.bin()}, "claude": shutil.which("claude"),
                                "codex": shutil.which("codex"), "agy": shutil.which("agy"), "uv": shutil.which("uv")}.items()}
     payload = {"initialized": True, "config_status": config_status, "repo_key": repo.key, "dir": str(repo.dir),
-               "router": router, "gitignore": ignore, "unpinned_roles": unpinned, "detected_tools": tools, "config": cfg}
+               "router": router, "gitignore": ignore, "unpinned_roles": unpinned, "legacy_roles_moved": legacy_moved,
+               "detected_tools": tools, "config": cfg}
     summary = [f"superagent '{repo.key}': config {config_status} at {repo.dir}",
                f"Router endpoint: ade={router['ade']} ref={router.get('ref')}"
                + (" (no push: schedule `watch` and run `read --as router` yourself)" if router["ade"] == "none" else "")]
     if ignore.get("added"):
         summary.append(f"Added .superagent/ to {ignore['gitignore']}")
+    if legacy_moved:
+        summary.append(f"Moved config.roles to {repo.archive / '_legacy-roles.json'}: {', '.join(legacy_moved)}")
     if unpinned:
-        summary.append(f"Unpinned roles (need model+effort via set-role): {', '.join(unpinned)}")
+        summary.append(f"Unpinned roles (stage/role; need model+effort via set-role): {', '.join(unpinned)}")
     return emit(args, payload, summary)
 
 
@@ -71,23 +86,24 @@ def cmd_init(args: argparse.Namespace) -> int:
 def cmd_dispatch(args: argparse.Namespace) -> int:
     repo = Repo(args.project)
     cfg = repo.load_config()
-    role_cfg = (cfg.get("roles") or {}).get(args.role)
-    if role_cfg is None:
-        # Launch settings come from config only, never from what the Router remembers.
-        return emit(args, {"ok": False, "error_code": "ROLE_UNDEFINED", "role": args.role,
-                           "defined_roles": sorted(cfg.get("roles") or {})},
-                    [f"Error: role '{args.role}' is not in config; create it with "
-                     f"`set-role --role {args.role} --kind write|review` first."], exit_code=1)
-    ade = args.ade or role_cfg.get("ade")
-    cli = args.cli or role_cfg.get("cli")
-    model = args.model if args.model is not None else role_cfg.get("model")
-    effort = args.effort if args.effort is not None else role_cfg.get("effort")
-
     state = repo.load_state()
     stage_rec = (state.get("stages") or {}).get(args.stage)
     if not stage_rec:
         print(f"Error: stage '{args.stage}' not found; run stage-new first", file=sys.stderr)
         return 1
+    if stage_phase(repo, state, args.stage) == "closed":
+        return refuse_closed(args, args.stage)
+    role_cfg = (stage_rec.get("roles") or {}).get(args.role)
+    if role_cfg is None:
+        # Launch settings come from the stage's confirmed roles only, never from another stage or the Router's memory.
+        return emit(args, {"ok": False, "error_code": "ROLE_UNDEFINED", "role": args.role, "stage": args.stage,
+                           "defined_roles": sorted(stage_rec.get("roles") or {})},
+                    [f"Error: role '{args.role}' is not defined for stage '{args.stage}'; create it with "
+                     f"`set-role --stage {args.stage} --role {args.role} --kind write|review` first."], exit_code=1)
+    ade = args.ade or role_cfg.get("ade")
+    cli = args.cli or role_cfg.get("cli")
+    model = args.model if args.model is not None else role_cfg.get("model")
+    effort = args.effort if args.effort is not None else role_cfg.get("effort")
     if str(stage_rec.get("status", "")).startswith("halted"):
         return emit(args, {"ok": False, "error_code": "STAGE_HALTED", "stage": args.stage, "halt": stage_rec.get("halt")},
                     [f"Error: stage '{args.stage}' is halted; Owner must rule via `reset-stage --owner-ack`."], exit_code=1)
@@ -189,10 +205,13 @@ def cmd_dispatch(args: argparse.Namespace) -> int:
               "last_notified_seq": 0, "prompt_seen_since": None, "nudged_at": None, "last_probe": None,
               "alert_count": 0, "last_alert_sig": None, "last_alert_at": None, "last_incident_path": None}
     with repo.lock():
+        state = repo.load_state()
+        # The launch above ran unlocked; a close decided meanwhile must still keep this worker off the stage.
+        if stage_phase(repo, state, args.stage) != "open":
+            return refuse_closed(args, args.stage)
         members = repo.load_members()
         members.setdefault("workers", {})[wid] = record
         repo.save_members(members)
-        state = repo.load_state()
         state["idle_ticks"] = 0
         state["stages"][args.stage]["status"] = f"running:{args.role}"
         repo.save_state(state)
@@ -308,37 +327,93 @@ def cmd_read(args: argparse.Namespace) -> int:
 
 
 
-def cmd_status(args: argparse.Namespace) -> int:
+def gate_label(gate: dict[str, Any] | None) -> str:
+    return f"{'PASS' if gate['pass'] else 'FAIL'} r{gate['round']}" if gate else "-"
+
+
+def cmd_board(args: argparse.Namespace) -> int:
     repo = Repo(args.project)
     cfg = repo.load_config()
     members, state, posts = repo.load_members(), repo.load_state(), repo.read_board()
+    closed_stages = {n: r for n, r in (state.get("stages") or {}).items() if r.get("closed")}
+    stages = {n: r for n, r in (state.get("stages") or {}).items() if n not in closed_stages}
+    if args.stage and args.stage not in stages:
+        hint = " (closed; see --all)" if args.stage in closed_stages or repo.archive_dir(args.stage).exists() else ""
+        print(f"Error: stage '{args.stage}' not found{hint}", file=sys.stderr)
+        return 1
     router = members.get("router") or {}
     workers = list((members.get("workers") or {}).values())
-    counts = {s: sum(1 for w in workers if w.get("status") == s) for s in ("active", "ready", "closed")}
     unread = [p["seq"] for p in posts if ROUTER in p.get("to", []) and p["seq"] > int(router.get("last_read_seq", 0))]
-    payload = {"repo_key": repo.key, "dir": str(repo.dir), "active_stage": state.get("active_stage"),
-               "router": router, "board_head": posts[-1]["seq"] if posts else 0, "router_unread": unread,
-               "roles": cfg.get("roles"), "worker_counts": counts, "stages": state.get("stages", {}),
-               "workers": [{k: w.get(k) for k in ("id", "stage", "role", "ade", "cli", "backend_ref", "status",
-                                                  "last_post_seq", "last_progress_at", "alert_count", "last_incident_path")}
-                           for w in workers]}
-    active = (state.get("stages") or {}).get(payload["active_stage"]) or {}
-    rounds = f" round {active.get('round', 1)}/{cfg.get('max_review_rounds', DEFAULT_MAX_REVIEW_ROUNDS)}" if active else ""
-    return emit(args, payload, [f"'{repo.key}' | stage={payload['active_stage']}{rounds} | board #{payload['board_head']} | "
-                                f"router unread={unread or 'none'}",
-                                f"Workers: active={counts['active']}, ready={counts['ready']}, closed={counts['closed']}"])
+    head = posts[-1]["seq"] if posts else 0
+    cap = int(cfg.get("max_review_rounds", DEFAULT_MAX_REVIEW_ROUNDS))
+    rows = []
+    for name, rec in stages.items():
+        mine = [w for w in workers if w.get("stage") == name]
+        attempt = int(rec.get("attempt", 1))
+        status = display_status(rec, mine)
+        rows.append({"stage": name, "status": status, "stored_status": rec.get("status"),
+                     "round": int(rec.get("round", 1)), "max_review_rounds": cap, "attempt": attempt,
+                     "last_gate": rec.get("last_gate"),
+                     "worker_counts": {s: sum(1 for w in mine if w.get("status") == s) for s in ("active", "ready", "closed")},
+                     "unresolved_objections": len(evaluate_objections(posts, name, attempt)["unresolved"]),
+                     "pending_ruling_acks": len(evaluate_ruling_acks(posts, name, attempt)["pending"])})
+    payload: dict[str, Any] = {"repo_key": repo.key, "dir": str(repo.dir), "active_stage": state.get("active_stage"),
+                               "router": router, "board_head": head, "router_unread": unread, "stages": rows}
+    lines = [f"'{repo.key}' | board #{head} | router unread={unread or 'none'}"]
+    for r in rows:
+        c = r["worker_counts"]
+        lines.append(f"  {r['stage']}: {r['status']} | round {r['round']}/{cap} | attempt {r['attempt']} | gate {gate_label(r['last_gate'])} | "
+                     f"workers {c['active']}/{c['ready']}/{c['closed']} (active/ready/closed) | "
+                     f"objections {r['unresolved_objections']} | ruling acks {r['pending_ruling_acks']}")
+    if args.stage:
+        detail = [{k: w.get(k) for k in ("id", "role", "cli", "status", "last_post_seq", "alert_count", "last_incident_path")}
+                  for w in workers if w.get("stage") == args.stage]
+        roles = stages[args.stage].get("roles") or {}
+        payload["stage_detail"] = {"stage": args.stage, "workers": detail, "roles": roles}
+        lines.append(f"Stage '{args.stage}' workers:")
+        lines += [f"  {w['id']} role={w['role']} cli={w['cli']} status={w['status']} last_post=#{w['last_post_seq']} "
+                  f"alerts={w['alert_count']} incident={w['last_incident_path']}" for w in detail] or ["  (none)"]
+        lines.append(f"Stage '{args.stage}' roles:")
+        lines += [f"  {n} ({v.get('kind')}): ade={v.get('ade')} cli={v.get('cli')} model={v.get('model')} effort={v.get('effort')}"
+                  for n, v in sorted(roles.items())] or ["  (none)"]
+    if args.all:
+        found = {n: (r, False) for n, r in closed_stages.items()}
+        for f in sorted(repo.archive.glob("*/stage.json")) if repo.archive.is_dir() else []:
+            if f.parent.name in found or f.parent.name in stages:
+                continue
+            # archive/ may hold strays; an unreadable one must not hide the real archives.
+            with contextlib.suppress(ValueError):
+                found[f.parent.name] = (read_json(f, {}), True)
+        archived = []
+        for name, (rec, tidied) in sorted(found.items()):
+            closed = rec.get("closed") or {}
+            archived.append({"stage": name, "closed_at": closed.get("at"), "last_gate": rec.get("last_gate"),
+                             "owner_ack": closed.get("owner_ack"), "tidied": tidied, "archive": str(repo.archive_dir(name))})
+        payload["archived"] = archived
+        lines.append("Archived:")
+        lines += [f"  {a['stage']}: closed {a['closed_at']} | gate {gate_label(a['last_gate'])}"
+                  + (" | owner_ack" if a["owner_ack"] else "") + ("" if a["tidied"] else " | tidying (rerun stage-close)")
+                  for a in archived] or ["  (none)"]
+    return emit(args, payload, lines)
 
 
 
 def cmd_set_role(args: argparse.Namespace) -> int:
-    """Create or update a role; a new role is only proposed until the Owner confirms it."""
+    """Create or update a stage's role; a new role is only proposed until the Owner confirms it."""
     repo = Repo(args.project)
     if not ROLE_NAME_RE.fullmatch(args.role):
         print(f"Error: role name '{args.role}' must match {ROLE_NAME_RE.pattern}", file=sys.stderr)
         return 1
     with repo.lock():
         cfg = repo.load_config()
-        roles = cfg.setdefault("roles", {})
+        state = repo.load_state()
+        stage_rec = (state.get("stages") or {}).get(args.stage)
+        if stage_rec is None:
+            print(f"Error: stage '{args.stage}' not found; run stage-new first", file=sys.stderr)
+            return 1
+        if stage_phase(repo, state, args.stage) == "closed":
+            return refuse_closed(args, args.stage)
+        roles = stage_rec.setdefault("roles", {})
         cur = roles.get(args.role)
         kind = args.kind or (cur or {}).get("kind")
         if not kind:
@@ -356,17 +431,17 @@ def cmd_set_role(args: argparse.Namespace) -> int:
             # The script cannot ask a person: return the proposal so the Router asks the Owner, then reruns with --confirm.
             return emit(args, {"ok": False, "error_code": "ROLE_CONFIRM_REQUIRED", "role": args.role, "proposal": entry,
                                "from_kind_defaults": inherited},
-                        [f"Proposed role '{args.role}' ({kind}): ade={entry['ade']} cli={entry['cli']} "
+                        [f"Proposed role '{args.role}' ({kind}) for stage '{args.stage}': ade={entry['ade']} cli={entry['cli']} "
                          f"model={entry['model']} effort={entry['effort']}"
                          + (f" (suggested from '{kind}' defaults: {', '.join(inherited)})" if inherited else ""),
                          "Ask the Owner to accept or change these values, then rerun with the agreed values and --confirm."],
                         exit_code=3)
         roles[args.role] = entry
-        atomic_write_json(repo.config, cfg)
+        repo.save_state(state)
     action = "Created" if cur is None else "Updated"
-    lines = [f"{action} role '{args.role}' ({kind}) -> ade={entry['ade']} cli={entry['cli']} "
+    lines = [f"{action} role '{args.role}' ({kind}) for stage '{args.stage}' -> ade={entry['ade']} cli={entry['cli']} "
              f"model={entry['model']} effort={entry['effort']}"]
-    return emit(args, {"ok": True, "role": args.role, "created": cur is None, "assignment": entry,
+    return emit(args, {"ok": True, "stage": args.stage, "role": args.role, "created": cur is None, "assignment": entry,
                        "inherited_from_kind": inherited}, lines)
 
 

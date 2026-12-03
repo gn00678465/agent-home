@@ -1,6 +1,6 @@
 # ADE 對照：hc、Orca、native
 
-每個角色在 `config.json` 的 `roles.<role>.ade` 指定 worker 跑在哪個 ADE。角色由 `set-role` 建立，沒給的欄位沿用 `kinds.write` 或 `kinds.review` 的預設。`dispatch` 只讀設定檔決定怎麼啟動，Router 不用記。
+每個角色在 `state.json` 的 `stages.<stage>.roles.<role>.ade` 指定 worker 跑在哪個 ADE。角色由 `set-role --stage` 建立，沒給的欄位沿用 `config.json` 的 `kinds.write` 或 `kinds.review` 預設。`dispatch` 只讀設定檔決定怎麼啟動，Router 不用記。
 
 | | `hc`（herdr-core） | `orca` | `native` |
 |---|---|---|---|
