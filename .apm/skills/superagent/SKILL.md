@@ -131,7 +131,9 @@ worker 執行 `post --kind done` 時，會先在本地檢查完成標記與佔�
 - Orca：Router 在 Orca chat 時，通知直接出現在對話中；在 Orca terminal 時，先出現一行 `You have 1 orchestration message…`，跑 `orca orchestration check` 後才看得到通知。
 - native：subagent 結束時由 harness 通知。
 
-不管哪一種，都照通知裡的指令跑 `read --as router` 讀全文。
+不管哪一種，都照通知裡的指令跑 `read --as router` 讀全文。通知寫著「另有 N 則未讀」時，代表還有其他沒讀的 post，可能包含推送被拒的那幾則。`read` 會一起列出。
+
+Router 停在對話框時，hc 會拒收推送。watch 每輪比對 board 與 `last_notified_seq`，找出還沒通知到的未讀 post，在下一輪補推一則附未讀數的提醒；watch 只在沒有 `active`、`ready` worker，且（Router 有推送通道時）沒有尚未通知到的未讀 post 時休眠，三者在同一次加鎖讀取中確認。watch 的警報依階段分則發送，每則帶 `stage`。細節見 [watchdog_protocol.md](references/watchdog_protocol.md)。
 
 - 收到 `done`：跑 `verify-gate`，沒過就退回補齊。
 - 收到 `ask`：決定後用 `post --as router --to <worker> --kind answer --reply-to <seq>` 回覆，worker 會收到推送。

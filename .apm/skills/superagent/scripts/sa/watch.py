@@ -13,7 +13,7 @@ from typing import Any
 
 from .adaptors import ADAPTORS
 from .ade import ensure_watcher, notify, probe_worker
-from .board import cli_cmd, follow_new_refs, post_message
+from .board import cli_cmd, follow_new_refs, notice_text, post_message
 from .constants import DEFAULT_WATCHDOG, ROUTER, WATCHER
 from .store import Repo, atomic_write_json, emit, iso_str, parse_iso, utc_now
 
@@ -77,6 +77,18 @@ def _alert(w: dict[str, Any], sig: str, now: datetime, wd: dict[str, Any]) -> tu
         w["last_alert_sig"], w["last_alert_at"] = sig, iso_str(now)
         return True, muted, suppressed
     return False, muted, suppressed
+
+
+
+def unnotified(members: dict[str, Any], posts: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Posts for the Router it has neither read nor been told about by a delivered notice.
+
+    Every notice to the Router carries its unread count, so a delivered one covers all seqs up to its own:
+    last_notified_seq (advanced only on success) is the reconciliation cursor, and nothing else needs recording.
+    """
+    r = members.get("router") or {}
+    floor = max(int(r.get("last_read_seq", 0)), int(r.get("last_notified_seq", 0)))
+    return [p for p in posts if ROUTER in p.get("to", []) and p["seq"] > floor]
 
 
 
@@ -171,10 +183,6 @@ def watch_tick(repo: Repo, args: argparse.Namespace) -> dict[str, Any]:
             events.append({"worker_id": ROUTER, "event": "ROUTER_UNREAD", "tier": 1, "should_notify": True,
                            "unread_seqs": [p["seq"] for p in pending]})
         repo.save_members(members)
-        active = sum(1 for w in workers.values() if w.get("status") == "active")
-        state = repo.load_state()
-        state["idle_ticks"] = 0 if active else int(state.get("idle_ticks", 0)) + 1
-        repo.save_state(state)
 
     nudge_results = {}
     for w, msg in nudges:
@@ -187,14 +195,40 @@ def watch_tick(repo: Repo, args: argparse.Namespace) -> dict[str, Any]:
             members = repo.load_members()
             follow_new_refs(members, nudge_results)
             repo.save_members(members)
-    for wid, text in marker_posts:
-        post_message(repo, wid, [ROUTER], "done", text, extra={"by": WATCHER}, dry_run=bool(mock))
+    sent = [post_message(repo, wid, [ROUTER], "done", text, extra={"by": WATCHER}, dry_run=bool(mock)) for wid, text in marker_posts]
     alerts = [e for e in events if e.get("should_notify") and e["event"] != "MARKER_WITHOUT_POST"]
-    if alerts:
-        body = "；".join(f"{e['worker_id']}:{e['event']}" + (f" {e['incident_path']}" if e.get("incident_path") else "") for e in alerts)
-        post_message(repo, WATCHER, [ROUTER], "alert", f"巡檢警報：{body}", dry_run=bool(mock))
+    # One alert per stage, tagged with it: post_message would otherwise label a watch post with active_stage.
+    by_stage: dict[str | None, list[dict[str, Any]]] = {}
+    for e in alerts:
+        by_stage.setdefault((workers.get(e["worker_id"]) or {}).get("stage"), []).append(e)
+    for alert_stage, group in by_stage.items():
+        body = "；".join(f"{e['worker_id']}:{e['event']}" + (f" {e['incident_path']}" if e.get("incident_path") else "") for e in group)
+        sent.append(post_message(repo, WATCHER, [ROUTER], "alert", f"巡檢警報：{body}", stage=alert_stage, dry_run=bool(mock)))
+    # Re-check under the lock: the Router may have read during nudges or posts, and this tick's posts may have been refused.
+    with repo.lock():
+        router = repo.load_members()["router"]
+        backlog = unnotified({"router": router}, repo.read_board())
+    # This tick's own posts already pushed to the Router with the unread count, so one reminder at most.
+    pushed = backlog and not sent and notify(router.get("ade"), router.get("ref"), notice_text(repo, backlog[-1], ROUTER),
+                                             dry_run=bool(mock)).get("sent")
+    # Decide sleep from one locked read taken after every unlocked action: a post for the Router comes from an active or
+    # ready worker or from watch, and stays unnotified until a push succeeds, so this read sees either its sender or the post.
+    with repo.lock():
+        members = repo.load_members()
+        router = members["router"]
+        if pushed:
+            router["last_notified_seq"] = max(int(router.get("last_notified_seq", 0)), backlog[-1]["seq"])
+            repo.save_members(members)
+        statuses = [w.get("status") for w in (members.get("workers") or {}).values()]
+        active, ready = statuses.count("active"), statuses.count("ready")
+        adaptor = ADAPTORS.get(router.get("ade") or "")
+        # Without a push channel (same test as notify) staying awake reconciles nothing; init + dispatch's ensure_watcher resume it.
+        waiting = bool(adaptor and adaptor.can_push and router.get("ref") and unnotified(members, repo.read_board()))
+        state = repo.load_state()
+        state["idle_ticks"] = 0 if active or ready else int(state.get("idle_ticks", 0)) + 1
+        repo.save_state(state)
     return {"checked_at": now_iso, "active_workers": active, "idle_ticks": state["idle_ticks"],
-            "should_sleep": active == 0 and state["idle_ticks"] >= int(wd["dormant_idle_ticks"]),
+            "should_sleep": not (active or ready or waiting) and state["idle_ticks"] >= int(wd["dormant_idle_ticks"]),
             "notify_count": len([e for e in events if e.get("should_notify")]), "events": events}
 
 

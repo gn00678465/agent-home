@@ -51,7 +51,13 @@ def notice_text(repo: Repo, post: dict[str, Any], reader: str) -> str:
     first = (post.get("text") or "").strip().splitlines()[0:1]
     head = (first[0] if first else "")[:140]
     to_label = ",".join(post["to"]) if post.get("to") else "(stage)"
-    return (f"[superagent {repo.key}] #{post['seq']} {post['from']} → {to_label} ({post['kind']}): {head} "
+    more = ""
+    if reader == ROUTER:
+        # watch reconciles on this: a delivered notice must cover every earlier post the Router has not read.
+        last_read = int((repo.load_members().get("router") or {}).get("last_read_seq", 0))
+        n = sum(1 for p in repo.read_board() if p["seq"] > last_read and p["from"] != ROUTER and p["seq"] != post["seq"])
+        more = f"（另有 {n} 則未讀）" if n else ""
+    return (f"[superagent {repo.key}] #{post['seq']} {post['from']} → {to_label} ({post['kind']}): {head}{more} "
             f"— 讀全文：{cli_cmd('read', repo, '--as', reader)}")
 
 
