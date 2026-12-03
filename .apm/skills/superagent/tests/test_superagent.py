@@ -38,6 +38,10 @@ class Base(unittest.TestCase):
         subprocess.run(["git", "-C", str(self.proj), "remote", "add", "origin", "git@github.com:own/demo.git"], check=True)
         self.env = {k: os.environ.pop(k, None) for k in ("SUPERAGENT_HOME", "HC_TERMINAL_ID", "ORCA_TERMINAL_HANDLE")}
         os.environ["SUPERAGENT_HOME"] = str(self.home)
+        # A worker or router ref can name a live hc terminal on this machine (the Router's own); tests never type into one.
+        hc_send = mock.patch("sa.adaptors.hc_adaptor.HcAdaptor.send", return_value={"sent": False, "stderr": "hc send disabled in tests"})
+        hc_send.start()
+        self.addCleanup(hc_send.stop)
         self.run_cli("init", "--use-defaults")
         self.run_cli("stage-new", "--stage", "s1", "--goal", "g", "--base", "HEAD")
         self.repo = Repo(self.proj)
@@ -52,11 +56,11 @@ class Base(unittest.TestCase):
     def run_cli(self, *argv: str) -> int:
         return main([argv[0], "--project", str(self.proj), *argv[1:]])
 
-    def add_worker(self, wid: str, ade: str = "hc", marker: str | None = None) -> None:
+    def add_worker(self, wid: str, ade: str = "hc", marker: str | None = None, stage: str = "s1") -> None:
         with self.repo.lock():
             m = self.repo.load_members()
-            m["workers"][wid] = {"id": wid, "stage": "s1", "role": "impl", "ade": ade, "backend_ref": wid,
-                                 "report_path": str(self.repo.stage_dir("s1") / f"{wid}.md"), "expected_marker": marker,
+            m["workers"][wid] = {"id": wid, "stage": stage, "role": "impl", "ade": ade, "backend_ref": wid,
+                                 "report_path": str(self.repo.stage_dir(stage) / f"{wid}.md"), "expected_marker": marker,
                                  "watch_logs": [], "status": "active", "last_progress_at": "2026-01-01T00:00:00Z",
                                  "last_read_seq": 0, "alert_count": 0}
             self.repo.save_members(m)
@@ -158,6 +162,200 @@ class Watch(Base):
         r = self.tick("2026-01-01T00:11:00Z", probe)
         self.assertEqual(r["events"][0]["event"], "SILENT_HANG")
         self.assertTrue(Path(r["events"][0]["incident_path"]).is_file())
+
+    def test_alerts_split_by_worker_stage(self) -> None:
+        self.run_cli("stage-new", "--stage", "s2", "--goal", "g", "--base", "HEAD")
+        self.assertEqual(self.repo.load_state()["active_stage"], "s2")
+        self.add_worker("w1")
+        self.add_worker("w2", stage="s2")
+        probe = {w: {"agent_status": "working", "screen_text": "same"} for w in ("w1", "w2")}
+        self.tick("2026-01-01T00:00:00Z", probe)
+        self.tick("2026-01-01T00:11:00Z", probe)
+        alerts = [p for p in self.repo.read_board() if p["kind"] == "alert"]
+        self.assertEqual([(p["stage"], "w1:" in p["text"], "w2:" in p["text"]) for p in alerts],
+                         [("s1", True, False), ("s2", False, True)])
+
+
+BLOCKED = {"sent": False, "stderr": '{"error":{"kind":"blocked","message":"t16b is blocked (question)"}}'}
+
+
+class NoticeReconcile(Base):
+    HANG = {"w1": {"agent_status": "working", "screen_text": "same"}}
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.set_router("hc", "t-test-router")
+        self.add_worker("w1")
+
+    def set_router(self, ade: str, ref: str | None) -> None:
+        with self.repo.lock():
+            m = self.repo.load_members()
+            m["router"].update(ade=ade, ref=ref)
+            self.repo.save_members(m)
+
+    def notified(self) -> int:
+        return int(self.repo.load_members()["router"].get("last_notified_seq", 0))
+
+    def refused_alert(self) -> int:
+        self.tick("2026-01-01T00:00:00Z", self.HANG)
+        with mock.patch("sa.board.notify", return_value=BLOCKED), mock.patch("sa.watch.notify", return_value=BLOCKED):
+            self.tick("2026-01-01T00:11:00Z", self.HANG)
+        seq = self.repo.read_board()[-1]["seq"]
+        self.assertLess(self.notified(), seq)
+        return seq
+
+    def test_refused_alert_is_pushed_by_a_fresh_tick(self) -> None:
+        seq = self.refused_alert()
+        head = len(self.repo.read_board())
+        # A new watch_tick call carries no memory: a restarted watcher recovers from the board alone.
+        with mock.patch("sa.watch.notify", return_value={"sent": True}) as m:
+            self.tick("2026-01-01T00:12:00Z", self.HANG)  # inside the cooldown: no new alert
+        self.assertEqual(m.call_count, 1)
+        self.assertIn(f"#{seq} watch → router (alert)", m.call_args.args[2])
+        self.assertEqual(len(self.repo.read_board()), head)
+        self.assertEqual(self.notified(), seq)
+        with mock.patch("sa.watch.notify", return_value={"sent": True}) as m:
+            self.tick("2026-01-01T00:13:00Z", self.HANG)
+        m.assert_not_called()
+
+    def test_read_alert_is_not_pushed(self) -> None:
+        self.refused_alert()
+        self.run_cli("read", "--as", "router")
+        with mock.patch("sa.watch.notify") as m:
+            self.tick("2026-01-01T00:12:00Z", self.HANG)
+        m.assert_not_called()
+
+    def test_read_during_tick_cancels_push(self) -> None:
+        idle = {"w1": {"agent_status": "idle", "screen_text": "same"}}
+        self.tick("2026-01-01T00:00:00Z", idle)
+        with mock.patch("sa.board.notify", return_value=BLOCKED):
+            post_message(self.repo, "w1", ["router"], "ask", "?")
+        refs = []
+
+        def fake(ade, ref, text, dry_run=False):
+            refs.append(ref)
+            if ref == "w1":  # the nudge runs outside the lock; the Router reads meanwhile
+                self.run_cli("read", "--as", "router")
+            return {"sent": True}
+
+        with mock.patch("sa.watch.notify", side_effect=fake):
+            r = self.tick("2026-01-01T00:04:00Z", idle)
+        self.assertEqual(r["events"][0]["event"], "AUTO_NUDGED")
+        self.assertEqual(refs, ["w1"])
+
+    def test_still_blocked_one_attempt_per_tick_without_new_posts(self) -> None:
+        seq = self.refused_alert()
+        head = len(self.repo.read_board())
+        count = self.repo.load_members()["workers"]["w1"]["alert_count"]
+        for t in ("2026-01-01T00:12:00Z", "2026-01-01T00:13:00Z", "2026-01-01T00:14:00Z"):
+            with mock.patch("sa.watch.notify", return_value=BLOCKED) as m, mock.patch("sa.board.notify", return_value=BLOCKED):
+                self.tick(t, self.HANG)
+            self.assertEqual(m.call_count, 1)
+        self.assertEqual(len(self.repo.read_board()), head)
+        self.assertEqual(self.repo.load_members()["workers"]["w1"]["alert_count"], count)
+        self.assertLess(self.notified(), seq)
+
+    def test_watcher_stays_awake_until_last_done_is_delivered(self) -> None:
+        self.add_worker("w1", marker="IMPL DONE")
+        Path(self.repo.load_members()["workers"]["w1"]["report_path"]).write_text("IMPL DONE\n")
+        with mock.patch("sa.board.notify", return_value=BLOCKED):
+            self.tick("2026-01-01T00:00:00Z", {})
+        done = self.repo.read_board()[-1]
+        self.assertEqual((done["kind"], self.repo.load_members()["workers"]["w1"]["status"]), ("done", "ready"))
+        self.close_w1()  # a ready worker alone keeps the watcher awake; isolate the undelivered done
+        for i in range(7):  # dormant_idle_ticks is 5
+            with mock.patch("sa.watch.notify", return_value=BLOCKED):
+                r = self.tick(f"2026-01-01T00:{i + 1:02d}:00Z", {})
+            self.assertFalse(r["should_sleep"])
+        self.assertGreaterEqual(r["idle_ticks"], 5)
+        with mock.patch("sa.watch.notify", return_value={"sent": True}) as m:
+            r = self.tick("2026-01-01T00:09:00Z", {})
+        self.assertIn(f"#{done['seq']} w1 → router (done)", m.call_args.args[2])
+        self.assertTrue(r["should_sleep"])
+
+    def test_push_resumes_when_router_gains_a_channel(self) -> None:
+        self.set_router("none", None)
+        self.tick("2026-01-01T00:00:00Z", self.HANG)
+        self.tick("2026-01-01T00:11:00Z", self.HANG)  # no push channel: notify refuses, cursor stays
+        seq = self.repo.read_board()[-1]["seq"]
+        self.assertLess(self.notified(), seq)
+        self.set_router("hc", "t-test-router")  # as `init` reconnecting the Router would
+        with mock.patch("sa.watch.notify", wraps=notify) as m:
+            self.tick("2026-01-01T00:12:00Z", self.HANG)
+        self.assertIn(f"#{seq} watch → router (alert)", m.call_args.args[2])
+        self.assertEqual(self.notified(), seq)
+
+    def test_watcher_sleeps_with_unread_when_router_has_no_channel(self) -> None:
+        self.set_router("none", None)
+        self.add_worker("w1", marker="IMPL DONE")
+        Path(self.repo.load_members()["workers"]["w1"]["report_path"]).write_text("IMPL DONE\n")
+        self.tick("2026-01-01T00:00:00Z", {})
+        self.close_w1()
+        rs = [self.tick(f"2026-01-01T00:{i:02d}:00Z", {}) for i in range(1, 7)]
+        self.assertLess(self.notified(), self.repo.read_board()[-1]["seq"])  # the done is still unnotified
+        self.assertTrue(rs[-1]["should_sleep"])
+
+    def close_w1(self) -> None:
+        self.assertEqual(self.run_cli("close-worker", "--worker", "w1", "--skip-backend"), 0)
+
+    def post_during_reminder(self, close: bool) -> dict:
+        with mock.patch("sa.board.notify", return_value=BLOCKED):
+            post_message(self.repo, "w1", ["router"], "done", "d")  # w1 is ready; the refused done awaits a reminder
+        with self.repo.lock():
+            st = self.repo.load_state()
+            st["idle_ticks"] = 5  # dormant_idle_ticks
+            self.repo.save_state(st)
+
+        def deliver(ade, ref, text, dry_run=False):
+            with mock.patch("sa.board.notify", return_value=BLOCKED):
+                post_message(self.repo, "w1", ["router"], "note", "late")
+            if close:  # the Router closes w1 without reading: only the late post is left to keep the watcher up
+                self.close_w1()
+            return {"sent": True}
+
+        with mock.patch("sa.watch.notify", side_effect=deliver) as m:
+            r = self.tick("2026-01-01T00:00:00Z", {})
+        m.assert_called_once()
+        return r
+
+    def test_post_during_reminder_keeps_ready_worker_watch_awake(self) -> None:
+        self.assertFalse(self.post_during_reminder(close=False)["should_sleep"])
+
+    def test_post_during_reminder_keeps_watch_awake_after_close(self) -> None:
+        r = self.post_during_reminder(close=True)
+        self.assertGreaterEqual(r["idle_ticks"], 5)
+        self.assertFalse(r["should_sleep"])
+
+    def test_ready_worker_keeps_watch_awake_until_closed(self) -> None:
+        with mock.patch("sa.board.notify", return_value={"sent": True}):
+            post_message(self.repo, "w1", ["router"], "done", "d")  # delivered: nothing to reconcile
+        rs = [self.tick(f"2026-01-01T00:{i:02d}:00Z", {}) for i in range(7)]
+        self.assertEqual({(r["should_sleep"], r["idle_ticks"]) for r in rs}, {(False, 0)})
+        self.close_w1()
+        rs = [self.tick(f"2026-01-01T00:{i:02d}:00Z", {}) for i in range(10, 15)]
+        self.assertEqual([r["should_sleep"] for r in rs], [False] * 4 + [True])
+
+    def test_router_unread_and_reconcile_push_once(self) -> None:
+        self.add_worker("w2", ade="native")
+        with mock.patch("sa.board.notify", return_value=BLOCKED):
+            post_message(self.repo, "w2", ["router"], "ask", "?")
+        with mock.patch("sa.board.notify", return_value={"sent": True}) as posted, mock.patch("sa.watch.notify") as reminded:
+            events = [e["event"] for e in self.tick("2099-01-01T00:00:00Z", self.HANG)["events"]]  # first probe: w1 healthy
+        self.assertIn("ROUTER_UNREAD", events)
+        self.assertEqual(posted.call_count, 1)
+        reminded.assert_not_called()
+
+    def test_router_notice_counts_what_read_lists(self) -> None:
+        self.add_worker("w2")
+        first = post_message(self.repo, "w1", ["router"], "ask", "a")["post"]
+        self.assertNotIn("未讀", notice_text(self.repo, first, "router"))
+        post_message(self.repo, "router", ["w1"], "ruling", "r")  # the Router's own post is not unread to it
+        self.assertNotIn("未讀", notice_text(self.repo, first, "router"))
+        note = post_message(self.repo, "w2", ["w1"], "note", "n")["post"]  # addressed to a worker, still listed by `read --as router`
+        self.assertIn("另有 1 則未讀", notice_text(self.repo, first, "router"))
+        self.assertNotIn("未讀", notice_text(self.repo, note, "w1"))
+        self.run_cli("read", "--as", "router")
+        self.assertNotIn("未讀", notice_text(self.repo, first, "router"))
 
 
 class Stage(Base):

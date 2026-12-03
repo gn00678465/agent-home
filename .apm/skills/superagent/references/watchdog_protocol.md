@@ -35,7 +35,17 @@ hook 出錯時一律放行，不會把 worker 卡住。
 | 有裝 hc（不論 Router 在哪） | `dispatch` 自動啟動 hc 背景 terminal `sa-watch-<repo>`，執行 `watch --auto-nudge --loop`，每 `poll_interval_sec`（預設 180 秒）跑一次。警報以 board post 經 Router 的端點推送（hc 用 `hc send`，Orca 用 `orchestration send`），不需要 LLM 排程 |
 | 沒裝 hc | Router 用自己 harness 的排程工具，每 3 分鐘跑一次 `watch --auto-nudge` |
 
-迴圈在 `should_sleep: true` 時自行結束：沒有任何 `active` worker，且連續 `dormant_idle_ticks`（預設 5）次巡檢都是如此。下一次 `dispatch` 會再啟動它。
+迴圈在 `should_sleep: true` 時自行結束。條件如下，在本輪所有推送之後的同一次加鎖讀取中確認：
+
+- 沒有 `active` worker；
+- 沒有 `ready` worker（已 `done` 但還沒 `close-worker`，仍可能再發 post）；
+- Router 有推送通道時，沒有尚未通知到它的未讀 post（見[推送被拒時的通知對帳](#推送被拒時的通知對帳)）。
+
+另外，「沒有 `active` 也沒有 `ready` worker」要連續 `dormant_idle_ticks`（預設 5）次巡檢。下一次 `dispatch` 會再啟動 watch。
+
+寄給 Router 的 post 只來自 `active`／`ready` worker 和 watch 自己。post 在推送成功前一直留在對帳集合，所以最後那次讀取一定會看到發送者還在，或看到那則 post。已 `close-worker` 的 worker 再發 post 不在此保證內。
+
+已知限制：watch 已決定休眠、行程還沒結束時，`dispatch` 呼叫 `ensure_watcher` 會看到 watch 仍在執行而不啟動新的。新派的 worker 要等下一次 `dispatch` 才有人巡檢。這是既有行為。
 
 ## 每個 active worker 收集的證據
 
@@ -70,7 +80,21 @@ native worker 只檢查第 1 項。
 - 告警簽章：`<worker>:<事件>:<畫面 hash 前 12 碼>`。
 - 同一個簽章在 `repeat_cooldown_sec`（600 秒）內不重發。
 - 同一個簽章發滿 `max_alerts`（3 次）後就不再發，直到簽章改變。
-- 同一輪巡檢的所有警報合成一則 `alert` post，寄給 Router。
+- 同一輪巡檢的警報依 worker 的階段分組，每個階段一則 `alert` post，帶該階段的 `stage`，寄給 Router。`ROUTER_UNREAD` 不屬於任何 worker，照舊不指定 `stage`。
+
+## 推送被拒時的通知對帳
+
+Router 的 terminal 停在對話框（例如權限詢問）時，`hc send` 會拒收通知（`t16b is blocked (question)`）。post 仍在 board 上，只有即時推送遺失。watch 不另外記錄失敗，而是每輪從 board 推導哪些 post 還沒通知到 Router。
+
+- 游標：`members.router.last_notified_seq` 表示 Router 已經由一則送達的通知得知到哪個 seq。只有推送成功時才往前移，只增不減。
+- 每則推給 Router 的通知都附上當下的未讀數（「另有 N 則未讀」），算法與 `read --as router` 列出的範圍相同：所有 post 中 `seq > last_read_seq`、不是 Router 自己發的、不是本則。所以一則通知送達後，seq 不大於它的未讀 post 都已告知。
+- 對帳集合：寄給 Router、`seq` 大於 `last_read_seq` 也大於 `last_notified_seq` 的 post，包含 watch 自己的警報和代發的 `done`。
+- 每輪在發完本輪的 post 之後，在鎖內計算對帳集合。非空時，對其中最新一則推一次提醒，用同樣的通知文字，不新增 post。推送成功就在鎖內把 `last_notified_seq` 推到該則 seq。
+- 每輪最多推一次。本輪已發過給 Router 的 post（新警報、`ROUTER_UNREAD`、代發的 `done`）時不再另推，因為那些 post 的通知已附未讀數。
+- Router 停在對話框多輪時，每輪各試一次，不新增 post，不累加告警計數，也不受冷卻和 `max_alerts` 限制。Router 離開對話框後的下一輪會送達。
+- Router 有推送通道時，集合非空 watch 就不休眠，即使已經沒有 `active` 或 `ready` worker。休眠前用推送之後重新讀到的集合判斷，不用推送前算出的那份。
+- Router 沒有推送通道（`ade` 為 `none` 或 `native`，或沒有 ref）時不推，也不動游標，集合非空也照常休眠。之後 `init` 重新登記 Router，`dispatch` 再啟動 watch，下一輪就會補送。
+- 鎖只包住「計算集合」和「推進游標」，推送本身在鎖外。Router 剛好在推送期間讀完時，最多多收一則無害的通知。
 
 ## 鑑識包
 
