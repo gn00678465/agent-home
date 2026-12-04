@@ -171,6 +171,7 @@ class Repo:
         self.members = self.dir / "members.json"
         self.state = self.dir / "state.json"
         self.board = self.dir / "board.jsonl"
+        self.pushes = self.dir / "pushes.jsonl"  # one line per push attempt: what was sent and what hc saw
         self.stages = self.dir / "stages"
         self.archive = self.dir / "archive"
 

@@ -22,7 +22,7 @@
 | `launch(LaunchRequest)` | 回傳要執行的指令，或給 Router 的 subagent prompt | `hc run …` | `worker-start …` | `native_spawn` |
 | `parse_ref(stdout, wid)` | 從啟動輸出取出 `backend_ref` | `address` | `result.dispatchId` | 無 |
 | `parse_workdir(stdout)` | ADE 自己開 worktree 時，取出實際路徑 | 無 | `result.workspace` 的 `::` 後半 | 無 |
-| `send(ref, text)` | 推送通知；回傳 `new_ref` 時，board 和 watch 會把 worker 的 `backend_ref` 改成它 | `hc send` | `orchestration send` | 不支援 |
+| `send(ref, text, defer_busy)` | 推送通知；`defer_busy`（推給 Router 時）遇到 working 就不送；回傳 `new_ref` 時，board 和 watch 會把 worker 的 `backend_ref` 改成它 | `hc send --json`，看 `started` | `orchestration send` | 不支援 |
 | `probe(worker)` | 給 `watch` 的狀態、畫面、子行程 | `hc get` + `hc read` + CPU | `worker-show` + `worker-read` | 不支援 |
 | `stop(ref)` | 收尾 | `kill` + `rm` | `worker-stop`（+ `worker-release`） | 無 |
 | `can_push`／`can_probe`／`needs_pinned_model`／`creates_worktree`／`passes_cli_args` | 能力旗標 | 是／是／是／否／是 | 是／是／是／是／否 | 否／否／否／否／否 |
@@ -40,7 +40,8 @@
 | Orca terminal | `ORCA_TERMINAL_HANDLE`（`term_<uuid>`） | `orchestration send --to term_<uuid>` | 只會出現一行提示：`You have 1 orchestration message. Run orca orchestration check --terminal term_…`。要跑 `check` 才看得到通知原文，再照原文跑 `read` |
 | 都沒有 | | 無推送 | Router 要定期跑 `read --as router`；沒裝 hc 時還要自己排程 `watch` |
 
-- `hc send` 會等該 terminal 裡使用者還沒送出的輸入，最多約 60 秒。
+- `hc send` 會等該 terminal 裡使用者還沒送出的輸入，最多約 60 秒。等完會把通知接在那段草稿後面一起送出。
+- 結束碼 0 不代表送到。superagent 用 `hc send --json` 的 `started` 判斷，`false` 算沒送到。
 - Orca 的 `check` 不帶參數時，會把讀到的訊息標成已讀。只想看不標已讀，用 `check --peek`。
 - 不要用 Orca 的 `terminal send` 對 agent 發訊息，那是給 shell 用的。
 

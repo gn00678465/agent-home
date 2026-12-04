@@ -2,13 +2,16 @@
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
+import json
 from typing import Any
 
 from .adaptors import ADAPTORS, ROUTER_ORDER, get_adaptor
 from .adaptors.hc_adaptor import HcAdaptor
+from .constants import ROUTER
 from .screen import probe_result
-from .store import SCRIPT, Repo, default_home, hc_name, home_env_argv, run_cmd, runner_argv
+from .store import SCRIPT, Repo, default_home, hc_name, home_env_argv, iso_str, run_cmd, runner_argv, utc_now
 
 
 def detect_router() -> dict[str, Any]:
@@ -20,13 +23,20 @@ def detect_router() -> dict[str, Any]:
     return {"ade": "none", "ref": None}
 
 
-def notify(ade: str | None, ref: str | None, text: str, dry_run: bool = False) -> dict[str, Any]:
+def notify(ade: str | None, ref: str | None, text: str, dry_run: bool = False, *,
+           repo: Repo | None = None, to: str | None = None, seq: int | None = None) -> dict[str, Any]:
     adaptor = ADAPTORS.get(ade or "")
     if not adaptor or not adaptor.can_push or not ref:
         return {"sent": False, "reason": f"no push channel (ade={ade})"}
     if dry_run:
         return {"sent": True, "dry_run": True, "ade": ade, "ref": ref, "text": text}
-    return {**adaptor.send(ref, text), "ade": ade, "ref": ref}
+    # Only the Router defers: watch re-pushes its unnotified posts, while nothing re-pushes a worker's.
+    res = {**adaptor.send(ref, text, defer_busy=to == ROUTER), "ade": ade, "ref": ref}
+    if repo is not None:
+        # Best-effort: the post already stands, and the log only answers "was this delivered, and to what state".
+        with contextlib.suppress(OSError), repo.pushes.open("a", encoding="utf-8") as fh:
+            fh.write(json.dumps({"time": iso_str(utc_now()), "to": to, "seq": seq, **res}, ensure_ascii=False) + "\n")
+    return res
 
 
 def probe_worker(worker: dict[str, Any], mock_probes: dict[str, Any] | None = None) -> dict[str, Any]:

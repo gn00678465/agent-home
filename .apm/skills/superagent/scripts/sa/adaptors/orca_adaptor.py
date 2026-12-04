@@ -69,7 +69,7 @@ class OrcaAdaptor(Adaptor):
         ws = str(self._result(stdout).get("workspace") or "")
         return Path(ws.split("::", 1)[1]) if "::" in ws else None
 
-    def send(self, ref: str, text: str) -> dict[str, Any]:
+    def send(self, ref: str, text: str, *, defer_busy: bool = False) -> dict[str, Any]:
         if not self.bin():
             return {"sent": False, "reason": "orca CLI not found"}
         # A worker ref is a dispatch id (ctx_…); the Router's ORCA_TERMINAL_HANDLE (term_… or structworker_…) goes as-is.

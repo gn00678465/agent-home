@@ -60,12 +60,26 @@ class HcAdaptor(Adaptor):
     def is_live(self, ref: str) -> bool:
         return (self.get(ref) or {}).get("state") == "live"
 
-    def send(self, ref: str, text: str) -> dict[str, Any]:
-        if not self.bin():
+    def send(self, ref: str, text: str, *, defer_busy: bool = False) -> dict[str, Any]:
+        hbin = self.bin()
+        if not hbin:
             return {"sent": False, "reason": "hc not found"}
+        if defer_busy:
+            word = ((self.get(ref) or {}).get("status") or {}).get("state")
+            # A paste into a running turn is queued until it ends and arrives a turn late; watch pushes it once idle.
+            # Not `hc send --if`: it takes only idle|working, and Claude Code sits at `done` after a turn.
+            if word == "working":
+                return {"sent": False, "reason": "target working; left for watch", "status": word}
         # hc send waits up to ~60s for a person's unfinished draft in that terminal.
-        res = run_cmd([self.bin() or "hc", "send", ref, text], timeout=90.0)
-        return {"sent": res["ok"], "stderr": res["stderr"].strip()[:400]}
+        res = run_cmd([hbin, "send", "--json", ref, text], timeout=90.0)
+        out: dict[str, Any] = {}
+        with contextlib.suppress(json.JSONDecodeError):
+            out = json.loads(res["stdout"]) or {}
+        # Exit 0 is not delivery: a paste into an overlay such as Claude Code's ctrl+o transcript is dropped
+        # and hc reports started=false (None: the program reports no status, so the exit code is all there is).
+        err = res["stderr"].strip() or (json.dumps(out["error"]) if out.get("error") else "")
+        return {"sent": res["ok"] and out.get("started") is not False, "status": out.get("status"),
+                "started": out.get("started"), "stderr": err[:400]}
 
     def probe(self, worker: dict[str, Any]) -> dict[str, Any]:
         ref = worker.get("backend_ref")

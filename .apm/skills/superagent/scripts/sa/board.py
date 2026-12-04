@@ -310,7 +310,8 @@ def post_message(repo: Repo, sender: str, to: list[str], kind: str, text: str, *
     if push:
         for name in to:
             ade, ref = member_endpoint(members, name)
-            results[name] = notify(ade, ref, notice_text(repo, post, name), dry_run=dry_run)
+            results[name] = notify(ade, ref, notice_text(repo, post, name), dry_run=dry_run, repo=repo, to=name,
+                                   seq=post["seq"])
         with repo.lock():
             members = repo.load_members()
             for name, res in results.items():
