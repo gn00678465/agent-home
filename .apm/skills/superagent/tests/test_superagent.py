@@ -3,12 +3,12 @@
 from __future__ import annotations
 
 import contextlib
-import io
 import json
 import os
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from argparse import Namespace
 from datetime import timedelta
@@ -400,11 +400,45 @@ class NoticeReconcile(Base):
             with mock.patch("sa.watch.notify", return_value={"sent": False}) as m:
                 self.tick(at(60), healthy)
             self.assertTrue(m.call_args.kwargs["defer_busy"])  # a fresh post may still be inside a running turn
-            self.tick(at(200), healthy)  # ROUTER_UNREAD posts an alert this tick, so no separate reminder
+            # ROUTER_UNREAD posts an alert this tick; its push is deferred too, so the reminder still goes, undeferred.
             with mock.patch("sa.watch.notify", return_value={"sent": True}) as m:
-                self.tick(at(400), healthy)
+                self.assertIn("ROUTER_UNREAD", [e["event"] for e in self.tick(at(200), healthy)["events"]])
         self.assertFalse(m.call_args.kwargs["defer_busy"])
+        self.assertEqual(m.call_args.kwargs["dismiss_question_after"], 180)
         self.assertEqual(self.notified(), self.repo.read_board()[-1]["seq"])
+
+    def hc_dialog(self, kind: str, held_sec: int) -> tuple[list, dict]:
+        """hc as seen while the Router sits in a dialog; Esc moves it to working (the declined turn goes on)."""
+        calls: list = []
+        state = {"state": "blocked", "kind": kind}
+
+        def run(argv, cwd=None, timeout=15.0):
+            calls.append(argv[1])
+            if argv[1] == "keys":
+                state.clear()
+                state["state"] = "working"
+            if argv[1] == "get":
+                return ok(json.dumps({"state": "live", "status": dict(state), "status_ms": (time.time() - held_sec) * 1000}))
+            if argv[1] == "send" and state["state"] == "blocked":
+                return {"ok": False, "returncode": 9, "stderr": "",
+                        "stdout": json.dumps({"error": {"kind": "blocked", "message": "t is blocked (question)"}})}
+            return ok(json.dumps({"started": True, "status": state["state"], "turn": 3}))
+        with mock.patch.object(HcAdaptor, "bin", return_value="hc"), \
+                mock.patch("sa.adaptors.hc_adaptor.run_cmd", side_effect=run), \
+                mock.patch("sa.adaptors.hc_adaptor.time.sleep"):
+            res = REAL_HC_SEND(HcAdaptor(), "t-test-router", "notice", defer_busy=True, dismiss_question_after=180)
+        return calls, res
+
+    def test_long_open_question_is_declined_before_the_push(self) -> None:
+        calls, res = self.hc_dialog("question", 600)
+        self.assertEqual(calls, ["get", "keys", "get", "send"])
+        self.assertEqual((res["sent"], res.get("dismissed")), (True, "question"))
+        calls, res = self.hc_dialog("question", 30)  # just opened: the Owner may be answering it
+        self.assertNotIn("keys", calls)
+        self.assertFalse(res["sent"])
+        calls, res = self.hc_dialog("permission", 600)  # never answer a permission dialog
+        self.assertNotIn("keys", calls)
+        self.assertFalse(res["sent"])
 
     def test_router_notice_counts_what_read_lists(self) -> None:
         self.add_worker("w2")
@@ -417,34 +451,6 @@ class NoticeReconcile(Base):
         self.assertNotIn("未讀", notice_text(self.repo, note, "w1"))
         self.run_cli("read", "--as", "router")
         self.assertNotIn("未讀", notice_text(self.repo, first, "router"))
-
-
-class RouterDialogHook(Base):
-    def hook(self, ref: str) -> dict | None:
-        out = []
-        with mock.patch("sa.hooks.detect_router", return_value={"ade": "hc", "ref": ref}), \
-                mock.patch("sys.stdin", io.StringIO('{"tool_name": "AskUserQuestion"}')), \
-                mock.patch("sys.stdout.write", side_effect=out.append):
-            self.assertEqual(main(["hook-router-dialog"]), 0)
-        text = "".join(out).strip()
-        return json.loads(text) if text else None
-
-    def test_dialog_refused_while_a_worker_is_active(self) -> None:
-        with self.repo.lock():
-            m = self.repo.load_members()
-            m["router"].update(ade="hc", ref="t-router")
-            self.repo.save_members(m)
-        self.assertIsNone(self.hook("t-router"))  # no worker yet
-        self.add_worker("w1")
-        out = self.hook("t-router")["hookSpecificOutput"]
-        self.assertEqual((out["hookEventName"], out["permissionDecision"]), ("PreToolUse", "deny"))
-        self.assertIn("own-demo: w1", out["permissionDecisionReason"])
-        self.assertIsNone(self.hook("t-other"))  # another terminal is not this store's Router
-        with self.repo.lock():
-            m = self.repo.load_members()
-            m["workers"]["w1"]["status"] = "ready"
-            self.repo.save_members(m)
-        self.assertIsNone(self.hook("t-router"))
 
 
 class Stage(Base):

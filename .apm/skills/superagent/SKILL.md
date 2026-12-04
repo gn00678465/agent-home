@@ -9,14 +9,6 @@ description: >-
   prompt, or hang silently. Use when delegating isolated worktree
   implementation plus independent cross-model review, running a multi-round
   review/fix loop with a stop-loss, or supervising long-running agent workers.
-hooks:
-  PreToolUse:
-    - matcher: "AskUserQuestion"
-      hooks:
-        - type: command
-          # ${CLAUDE_SKILL_DIR} is not expanded in hook commands (tested); apm installs the skill under the project.
-          command: 'python3 "${CLAUDE_PROJECT_DIR}/.claude/skills/superagent/scripts/superagent.py" hook-router-dialog'
-          timeout: 15
 ---
 
 # superagent：Router–Worker 交付流程
@@ -68,7 +60,6 @@ Router 守則：
 | `read --as <me> [--peek] [--since N]` | 讀未讀的 post，並把游標推到最新 |
 | `watch [--auto-nudge] [--loop]` / `watch-start` | 巡檢；詳見 [watchdog_protocol.md](references/watchdog_protocol.md) |
 | `hook-stop --as <worker>` | worker CLI 的 Stop hook 呼叫，Router 不必手動執行 |
-| `hook-router-dialog`（不帶 `--project`） | 本 skill 的 PreToolUse hook 呼叫，有 `active` worker 時擋下 Router 的 AskUserQuestion，Router 不必手動執行 |
 | `diagnose --worker <id>` | 單一 worker 的畫面、日誌、子行程樹 |
 | `verify-gate --stage <s> --report <f> --marker <m> [--commit] [--round N]` | 檢查完成標記、佔位符、本輪日誌 `exit=`、commit、未解 `objection`、待確認 `ruling`；帶 `--commit` 時另擋未處理的 `VERDICT: FAIL` |
 | `next-round --stage <s> --ruling <ruling_r<n>.md>` | 審查沒過時開下一輪修正並自動把 `ruling` 寫上 board；已到 `max_review_rounds`（預設 3）就回 exit 2 和 `ROUND_LIMIT` |
@@ -143,7 +134,7 @@ worker 執行 `post --kind done` 時，會先在本地檢查完成標記與佔�
 
 不管哪一種，都照通知裡的指令跑 `read --as router` 讀全文。通知寫著「另有 N 則未讀」時，代表還有其他沒讀的 post，可能包含推送被拒的那幾則。`read` 會一起列出。
 
-Router 停在對話框時，hc 會拒收推送，所以本 skill 帶一個 PreToolUse hook（`hook-router-dialog`）：Router 登記的任一 store 還有 `active` worker 時，擋下它的 AskUserQuestion，要它改用一般文字提問。Router 正在 working 時，post 當下不推，免得通知排到回合結束才出現。Claude Code 閒置但背景有 Monitor 等工作時也回報 working，所以最舊的未通知 post 等滿 `state_stall_sec` 後，watch 就不管狀態直接推。`hc send` 結束碼 0 但回報 `started: false`（例如貼進 ctrl+o 對話紀錄檢視）也算沒送到。這幾種都不前進 `last_notified_seq`。watch 每輪比對 board 與 `last_notified_seq`，找出還沒通知到的未讀 post，在下一輪補推一則附未讀數的提醒；watch 只在沒有 `active`、`ready` worker，且（Router 有推送通道時）沒有尚未通知到的未讀 post 時休眠，三者在同一次加鎖讀取中確認。watch 的警報依階段分則發送，每則帶 `stage`。細節見 [watchdog_protocol.md](references/watchdog_protocol.md)。
+Router 停在對話框時，hc 會拒收推送。提問框（hc 回報 `blocked`、`kind: question`）開超過 `state_stall_sec` 又有沒送到的 post 時，watch 補推前會先按 Esc 取消提問，Router 會看到提問被拒，可以改用文字再問；權限框不碰。Router 正在 working 時，post 當下不推，免得通知排到回合結束才出現。Claude Code 閒置但背景有 Monitor 等工作時也回報 working，所以最舊的未通知 post 等滿 `state_stall_sec` 後，watch 就不管狀態直接推。`hc send` 結束碼 0 但回報 `started: false`（例如貼進 ctrl+o 對話紀錄檢視）也算沒送到。這幾種都不前進 `last_notified_seq`。watch 每輪比對 board 與 `last_notified_seq`，找出還沒通知到的未讀 post，在下一輪補推一則附未讀數的提醒；watch 只在沒有 `active`、`ready` worker，且（Router 有推送通道時）沒有尚未通知到的未讀 post 時休眠，三者在同一次加鎖讀取中確認。watch 的警報依階段分則發送，每則帶 `stage`。細節見 [watchdog_protocol.md](references/watchdog_protocol.md)。
 
 - 收到 `done`：跑 `verify-gate`，沒過就退回補齊。
 - 收到 `ask`：決定後用 `post --as router --to <worker> --kind answer --reply-to <seq>` 回覆，worker 會收到推送。

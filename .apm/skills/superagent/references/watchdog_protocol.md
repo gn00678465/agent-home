@@ -96,7 +96,8 @@ Router 的 terminal 停在對話框（例如權限詢問）時，`hc send` 會�
 - 對帳集合：寄給 Router、`seq` 大於 `last_read_seq` 也大於 `last_notified_seq` 的 post，包含 watch 自己的警報和代發的 `done`。
 - 每輪在發完本輪的 post 之後，在鎖內計算對帳集合。非空時，對其中最新一則推一次提醒，用同樣的通知文字，不新增 post。推送成功就在鎖內把 `last_notified_seq` 推到該則 seq。
 - 每輪最多推一次。本輪已發過給 Router 的 post（新警報、`ROUTER_UNREAD`、代發的 `done`）時不再另推，因為那些 post 的通知已附未讀數。
-- Router 停在對話框多輪時，每輪各試一次，不新增 post，不累加告警計數，也不受冷卻和 `max_alerts` 限制。Router 離開對話框後的下一輪會送達。Router 持續回報 working 時，最舊的 post 等滿 `state_stall_sec` 後的那一輪直接推。
+- Router 停在對話框多輪時，每輪各試一次，不新增 post，不累加告警計數，也不受冷卻和 `max_alerts` 限制。Router 離開對話框後的下一輪會送達。
+- 提問框（`blocked`、`kind: question`）依 hc 的 `status_ms` 已開滿 `state_stall_sec` 時，watch 補推前先送 Esc 取消提問，等 Router 離開 `blocked`（最多約 10 秒）再貼上通知，推送紀錄記 `dismissed: question`。這是 Owner 的決定：曾有 Router 開著提問框 12 小時，期間 worker 的 post 全被拒收。權限框（`kind: permission`）不碰。Router 持續回報 working 時，最舊的 post 等滿 `state_stall_sec` 後的那一輪直接推。
 - Router 有推送通道時，集合非空 watch 就不休眠，即使已經沒有 `active` 或 `ready` worker。休眠前用推送之後重新讀到的集合判斷，不用推送前算出的那份。
 - Router 沒有推送通道（`ade` 為 `none` 或 `native`，或沒有 ref）時不推，也不動游標，集合非空也照常休眠。之後 `init` 重新登記 Router，`dispatch` 再啟動 watch，下一輪就會補送。
 - 鎖只包住「計算集合」和「推進游標」，推送本身在鎖外。Router 剛好在推送期間讀完時，最多多收一則無害的通知。

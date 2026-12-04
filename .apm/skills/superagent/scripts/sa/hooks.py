@@ -11,10 +11,9 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from .ade import detect_router
 from .board import cli_cmd
 from .constants import ROUTER
-from .store import Repo, atomic_write_json, read_json, superagent_home
+from .store import Repo, atomic_write_json
 
 # Posts that hand the worker work or require confirmation; after one of these the worker owes a post before stopping.
 NEEDS_REPLY = ("brief", "answer", "ruling")
@@ -66,40 +65,6 @@ def cmd_hook_stop(args: argparse.Namespace) -> int:
         return 0
     if reason:
         print(json.dumps({"decision": "block", "reason": reason}, ensure_ascii=False))
-    return 0
-
-
-def router_dialog_decision(endpoint: dict[str, Any]) -> str | None:
-    """The reason to refuse a Router's dialog tool, or None. A dialog holds the terminal `blocked`, and hc refuses
-    every push until someone answers: a Router once sat 12 hours in AskUserQuestion while its worker's posts bounced."""
-    if not endpoint.get("ref"):
-        return None
-    busy = []
-    for path in sorted((superagent_home() / ".superagent").glob("*/members.json")):
-        members = read_json(path, {})
-        router = members.get("router") or {}
-        if (router.get("ade"), router.get("ref")) != (endpoint.get("ade"), endpoint["ref"]):
-            continue
-        active = sorted(w for w, rec in (members.get("workers") or {}).items() if rec.get("status") == "active")
-        if active:
-            busy.append(f"{path.parent.name}: {', '.join(active)}")
-    if not busy:
-        return None
-    return (f"[superagent] 還有 active worker（{'；'.join(busy)}）。對話框開著時 hc 會拒收所有推送，worker 之後的 post 都進不來。"
-            "改用一般文字向 Owner 提問，然後結束回合。")
-
-
-def cmd_hook_router_dialog(args: argparse.Namespace) -> int:
-    if not sys.stdin.isatty():
-        sys.stdin.read()  # the CLI's hook payload; the decision only needs the stores
-    try:  # fail open: a broken hook must not take the Router's tools away
-        reason = router_dialog_decision(detect_router())
-    except Exception as exc:  # noqa: BLE001
-        print(f"superagent hook-router-dialog: {exc}", file=sys.stderr)
-        return 0
-    if reason:
-        print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny",
-                                                 "permissionDecisionReason": reason}}, ensure_ascii=False))
     return 0
 
 

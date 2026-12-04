@@ -60,8 +60,10 @@ class Adaptor:
         """Where the ADE put the worker when it chose the worktree itself."""
         return None
 
-    def send(self, ref: str, text: str, *, defer_busy: bool = False) -> dict[str, Any]:
-        """defer_busy: do not type into a running turn (sent=False instead); an adaptor without a status read ignores it."""
+    def send(self, ref: str, text: str, *, defer_busy: bool = False,
+             dismiss_question_after: float | None = None) -> dict[str, Any]:
+        """defer_busy: do not type into a running turn (sent=False instead). dismiss_question_after: decline a question
+        dialog open at least that many seconds, then send. An adaptor without a status read ignores both."""
         return {"sent": False, "reason": f"{self.name} has no push channel"}
 
     def probe(self, worker: dict[str, Any]) -> dict[str, Any]:

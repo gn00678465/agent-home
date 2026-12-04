@@ -23,13 +23,15 @@ def detect_router() -> dict[str, Any]:
 
 
 def notify(ade: str | None, ref: str | None, text: str, dry_run: bool = False, *, defer_busy: bool = False,
+           dismiss_question_after: float | None = None,
            repo: Repo | None = None, to: str | None = None, seq: int | None = None) -> dict[str, Any]:
     adaptor = ADAPTORS.get(ade or "")
     if not adaptor or not adaptor.can_push or not ref:
         return {"sent": False, "reason": f"no push channel (ade={ade})"}
     if dry_run:
         return {"sent": True, "dry_run": True, "ade": ade, "ref": ref, "text": text}
-    res = {**adaptor.send(ref, text, defer_busy=defer_busy), "ade": ade, "ref": ref}
+    res = {**adaptor.send(ref, text, defer_busy=defer_busy, dismiss_question_after=dismiss_question_after),
+           "ade": ade, "ref": ref}
     if repo is not None:
         # Best-effort: the post already stands, and the log only answers "was this delivered, and to what state".
         with contextlib.suppress(OSError), repo.pushes.open("a", encoding="utf-8") as fh:

@@ -22,7 +22,7 @@
 | `launch(LaunchRequest)` | 回傳要執行的指令，或給 Router 的 subagent prompt | `hc run …` | `worker-start …` | `native_spawn` |
 | `parse_ref(stdout, wid)` | 從啟動輸出取出 `backend_ref` | `address` | `result.dispatchId` | 無 |
 | `parse_workdir(stdout)` | ADE 自己開 worktree 時，取出實際路徑 | 無 | `result.workspace` 的 `::` 後半 | 無 |
-| `send(ref, text, defer_busy)` | 推送通知；`defer_busy`（推給 Router 時）遇到 working 就不送；回傳 `new_ref` 時，board 和 watch 會把 worker 的 `backend_ref` 改成它 | `hc send --json`，看 `started` | `orchestration send` | 不支援 |
+| `send(ref, text, defer_busy, dismiss_question_after)` | 推送通知；`defer_busy`（推給 Router 時）遇到 working 就不送；`dismiss_question_after`（watch 補推時）先對開了這麼久的提問框按 Esc；回傳 `new_ref` 時，board 和 watch 會把 worker 的 `backend_ref` 改成它 | `hc send --json`，看 `started` | `orchestration send` | 不支援 |
 | `probe(worker)` | 給 `watch` 的狀態、畫面、子行程 | `hc get` + `hc read` + CPU | `worker-show` + `worker-read` | 不支援 |
 | `stop(ref)` | 收尾 | `kill` + `rm` | `worker-stop`（+ `worker-release`） | 無 |
 | `can_push`／`can_probe`／`needs_pinned_model`／`creates_worktree`／`passes_cli_args` | 能力旗標 | 是／是／是／否／是 | 是／是／是／是／否 | 否／否／否／否／否 |
