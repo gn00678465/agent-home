@@ -18,7 +18,7 @@
 
 ### Skills
 
-`done-or-not`、`issue-template`、`pull-request`、`review-forge`、`slim-agents-md`、`subtractive-engineering`、`superagent`、`ui-design`。
+`be-delusional`、`done-or-not`、`issue-template`、`pull-request`、`review-forge`、`slim-agents-md`、`subtractive-engineering`、`superagent`、`ui-design`。
 
 ### Agents
 
