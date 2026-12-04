@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import io
 import json
 import os
 import subprocess
@@ -10,6 +11,7 @@ import sys
 import tempfile
 import unittest
 from argparse import Namespace
+from datetime import timedelta
 from pathlib import Path
 from typing import Iterator
 from unittest import mock
@@ -22,7 +24,7 @@ from sa.adaptors.hc_adaptor import HcAdaptor  # noqa: E402
 from sa.ade import ensure_watcher, notify  # noqa: E402
 from sa.board import cli_cmd, notice_text, post_message  # noqa: E402
 from sa.hooks import stop_decision  # noqa: E402
-from sa.store import Repo, parse_remote_key, stage_phase  # noqa: E402
+from sa.store import Repo, iso_str, parse_iso, parse_remote_key, stage_phase  # noqa: E402
 from sa.watch import watch_tick  # noqa: E402
 from superagent import main  # noqa: E402
 
@@ -389,6 +391,21 @@ class NoticeReconcile(Base):
         self.assertEqual(calls[-1][:3], ["send", "--json", "w1"])
         self.assertEqual([(p["to"], p["sent"]) for p in self.pushes()], [("router", False), ("w1", True)])
 
+    def test_deferred_router_push_is_forced_once_overdue(self) -> None:
+        # A Router idle at its prompt with a Monitor running reports `working` (seen on the live Router, t4n).
+        with mock.patch("sa.board.notify", return_value={"sent": False, "reason": "target working; left for watch"}):
+            t0 = parse_iso(post_message(self.repo, "w1", ["router"], "ask", "?")["post"]["time"])
+            at = lambda sec: iso_str(t0 + timedelta(seconds=sec))  # noqa: E731
+            healthy = {"w1": {"agent_status": "working", "screen_text": "same"}}
+            with mock.patch("sa.watch.notify", return_value={"sent": False}) as m:
+                self.tick(at(60), healthy)
+            self.assertTrue(m.call_args.kwargs["defer_busy"])  # a fresh post may still be inside a running turn
+            self.tick(at(200), healthy)  # ROUTER_UNREAD posts an alert this tick, so no separate reminder
+            with mock.patch("sa.watch.notify", return_value={"sent": True}) as m:
+                self.tick(at(400), healthy)
+        self.assertFalse(m.call_args.kwargs["defer_busy"])
+        self.assertEqual(self.notified(), self.repo.read_board()[-1]["seq"])
+
     def test_router_notice_counts_what_read_lists(self) -> None:
         self.add_worker("w2")
         first = post_message(self.repo, "w1", ["router"], "ask", "a")["post"]
@@ -400,6 +417,34 @@ class NoticeReconcile(Base):
         self.assertNotIn("未讀", notice_text(self.repo, note, "w1"))
         self.run_cli("read", "--as", "router")
         self.assertNotIn("未讀", notice_text(self.repo, first, "router"))
+
+
+class RouterDialogHook(Base):
+    def hook(self, ref: str) -> dict | None:
+        out = []
+        with mock.patch("sa.hooks.detect_router", return_value={"ade": "hc", "ref": ref}), \
+                mock.patch("sys.stdin", io.StringIO('{"tool_name": "AskUserQuestion"}')), \
+                mock.patch("sys.stdout.write", side_effect=out.append):
+            self.assertEqual(main(["hook-router-dialog"]), 0)
+        text = "".join(out).strip()
+        return json.loads(text) if text else None
+
+    def test_dialog_refused_while_a_worker_is_active(self) -> None:
+        with self.repo.lock():
+            m = self.repo.load_members()
+            m["router"].update(ade="hc", ref="t-router")
+            self.repo.save_members(m)
+        self.assertIsNone(self.hook("t-router"))  # no worker yet
+        self.add_worker("w1")
+        out = self.hook("t-router")["hookSpecificOutput"]
+        self.assertEqual((out["hookEventName"], out["permissionDecision"]), ("PreToolUse", "deny"))
+        self.assertIn("own-demo: w1", out["permissionDecisionReason"])
+        self.assertIsNone(self.hook("t-other"))  # another terminal is not this store's Router
+        with self.repo.lock():
+            m = self.repo.load_members()
+            m["workers"]["w1"]["status"] = "ready"
+            self.repo.save_members(m)
+        self.assertIsNone(self.hook("t-router"))
 
 
 class Stage(Base):

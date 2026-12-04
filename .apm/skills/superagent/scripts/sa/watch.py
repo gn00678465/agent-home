@@ -210,8 +210,12 @@ def watch_tick(repo: Repo, args: argparse.Namespace) -> dict[str, Any]:
         router = repo.load_members()["router"]
         backlog = unnotified({"router": router}, repo.read_board())
     # This tick's own posts already pushed to the Router with the unread count, so one reminder at most.
+    # Claude Code also reports `working` while idle at its prompt with a background task (a Monitor), so a deferral
+    # ends once the oldest post has waited state_stall_sec: a turn that long is rare, an idle Router must not wait forever.
+    overdue = bool(backlog) and (now - (parse_iso(backlog[0]["time"]) or now)).total_seconds() >= int(wd["state_stall_sec"])
     pushed = backlog and not sent and notify(router.get("ade"), router.get("ref"), notice_text(repo, backlog[-1], ROUTER),
-                                             dry_run=bool(mock), repo=repo, to=ROUTER, seq=backlog[-1]["seq"]).get("sent")
+                                             dry_run=bool(mock), defer_busy=not overdue, repo=repo, to=ROUTER,
+                                             seq=backlog[-1]["seq"]).get("sent")
     # Decide sleep from one locked read taken after every unlocked action: a post for the Router comes from an active or
     # ready worker or from watch, and stays unnotified until a push succeeds, so this read sees either its sender or the post.
     with repo.lock():

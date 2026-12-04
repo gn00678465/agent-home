@@ -19,7 +19,7 @@ from typing import Any
 from sa.adaptors import ADAPTORS
 from sa.commands import cmd_board, cmd_close_worker, cmd_dispatch, cmd_init, cmd_post, cmd_read, cmd_set_role
 from sa.constants import CLI_CHOICES, EFFORT_CHOICES, POST_KINDS, ROLE_KINDS
-from sa.hooks import cmd_hook_stop
+from sa.hooks import cmd_hook_router_dialog, cmd_hook_stop
 from sa.stage import cmd_next_round, cmd_reset_stage, cmd_stage_close, cmd_stage_new, cmd_verify_gate
 from sa.store import superagent_home
 from sa.watch import cmd_diagnose, cmd_watch, cmd_watch_start
@@ -90,6 +90,10 @@ def build_parser() -> argparse.ArgumentParser:
 
     sp = add("hook-stop", cmd_hook_stop, "Stop hook for a worker's CLI: block turn end while the board expects a post")
     sp.add_argument("--as", dest="as_", required=True)
+
+    # No --project: the hook comes from the skill itself and checks every store this Router is registered in.
+    sub.add_parser("hook-router-dialog", help="PreToolUse hook for the Router: refuse a dialog while a worker is active"
+                   ).set_defaults(func=cmd_hook_router_dialog, output=None)
 
     sp = add("watch", cmd_watch, "Run one watchdog tick, or keep ticking with --loop")
     sp.add_argument("--auto-nudge", action="store_true")
