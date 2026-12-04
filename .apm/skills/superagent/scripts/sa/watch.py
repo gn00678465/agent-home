@@ -186,7 +186,8 @@ def watch_tick(repo: Repo, args: argparse.Namespace) -> dict[str, Any]:
 
     nudge_results = {}
     for w, msg in nudges:
-        res = nudge_results[w["id"]] = notify(w.get("ade"), w.get("backend_ref"), msg, dry_run=bool(mock))
+        res = nudge_results[w["id"]] = notify(w.get("ade"), w.get("backend_ref"), msg, dry_run=bool(mock),
+                                             repo=repo, to=w["id"])
         for e in events:
             if e["worker_id"] == w["id"] and e["event"] == "AUTO_NUDGED":
                 e["nudge_result"] = res
@@ -208,9 +209,15 @@ def watch_tick(repo: Repo, args: argparse.Namespace) -> dict[str, Any]:
     with repo.lock():
         router = repo.load_members()["router"]
         backlog = unnotified({"router": router}, repo.read_board())
-    # This tick's own posts already pushed to the Router with the unread count, so one reminder at most.
-    pushed = backlog and not sent and notify(router.get("ade"), router.get("ref"), notice_text(repo, backlog[-1], ROUTER),
-                                             dry_run=bool(mock)).get("sent")
+    # A post this tick delivered to the Router carried the unread count; only then is a reminder redundant.
+    delivered = any((p.get("notified") or {}).get(ROUTER, {}).get("sent") for p in sent)
+    # Claude Code also reports `working` while idle at its prompt with a background task (a Monitor), so a deferral
+    # ends once the oldest post has waited state_stall_sec: a turn that long is rare, an idle Router must not wait forever.
+    overdue = bool(backlog) and (now - (parse_iso(backlog[0]["time"]) or now)).total_seconds() >= int(wd["state_stall_sec"])
+    pushed = backlog and not delivered and notify(router.get("ade"), router.get("ref"), notice_text(repo, backlog[-1], ROUTER),
+                                             dry_run=bool(mock), defer_busy=not overdue,
+                                             dismiss_question_after=int(wd["state_stall_sec"]), repo=repo, to=ROUTER,
+                                             seq=backlog[-1]["seq"]).get("sent")
     # Decide sleep from one locked read taken after every unlocked action: a post for the Router comes from an active or
     # ready worker or from watch, and stays unnotified until a push succeeds, so this read sees either its sender or the post.
     with repo.lock():

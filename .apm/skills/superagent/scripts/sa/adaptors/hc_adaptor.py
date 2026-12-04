@@ -6,6 +6,7 @@ import contextlib
 import json
 import os
 import shutil
+import time
 from typing import Any
 
 from ..clis import build_cli_argv
@@ -60,12 +61,40 @@ class HcAdaptor(Adaptor):
     def is_live(self, ref: str) -> bool:
         return (self.get(ref) or {}).get("state") == "live"
 
-    def send(self, ref: str, text: str) -> dict[str, Any]:
-        if not self.bin():
+    def send(self, ref: str, text: str, *, defer_busy: bool = False,
+             dismiss_question_after: float | None = None) -> dict[str, Any]:
+        hbin = self.bin()
+        if not hbin:
             return {"sent": False, "reason": "hc not found"}
+        info = (self.get(ref) or {}) if defer_busy or dismiss_question_after is not None else {}
+        st = info.get("status") or {}
+        dismissed = False
+        if (dismiss_question_after is not None and st.get("state") == "blocked" and st.get("kind") == "question"
+                and time.time() - int(info.get("status_ms") or 0) / 1000 >= dismiss_question_after):
+            # Owner's choice: an open question refuses every push (a Router once sat in one for 12 hours while its
+            # worker's posts bounced), so Esc declines it. Permission dialogs are never touched.
+            run_cmd([hbin, "keys", ref, "esc"], timeout=10.0)
+            dismissed = True
+            for _ in range(20):
+                time.sleep(0.5)
+                st = (self.get(ref) or {}).get("status") or {}
+                if st.get("state") != "blocked":
+                    break
+        # A paste into a running turn is queued until it ends and arrives a turn late; watch pushes it once idle.
+        # Not `hc send --if`: it takes only idle|working, and Claude Code sits at `done` after a turn.
+        # After a dismissal the declined turn is still running: queue behind it rather than wait another tick.
+        if defer_busy and st.get("state") == "working" and not dismissed:
+            return {"sent": False, "reason": "target working; left for watch", "status": "working"}
         # hc send waits up to ~60s for a person's unfinished draft in that terminal.
-        res = run_cmd([self.bin() or "hc", "send", ref, text], timeout=90.0)
-        return {"sent": res["ok"], "stderr": res["stderr"].strip()[:400]}
+        res = run_cmd([hbin, "send", "--json", ref, text], timeout=90.0)
+        out: dict[str, Any] = {}
+        with contextlib.suppress(json.JSONDecodeError):
+            out = json.loads(res["stdout"]) or {}
+        # Exit 0 is not delivery: a paste into an overlay such as Claude Code's ctrl+o transcript is dropped
+        # and hc reports started=false (None: the program reports no status, so the exit code is all there is).
+        err = res["stderr"].strip() or (json.dumps(out["error"]) if out.get("error") else "")
+        return {"sent": res["ok"] and out.get("started") is not False, "status": out.get("status"),
+                "started": out.get("started"), "stderr": err[:400], **({"dismissed": "question"} if dismissed else {})}
 
     def probe(self, worker: dict[str, Any]) -> dict[str, Any]:
         ref = worker.get("backend_ref")

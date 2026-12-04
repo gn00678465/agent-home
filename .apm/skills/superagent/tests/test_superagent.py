@@ -8,8 +8,10 @@ import os
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from argparse import Namespace
+from datetime import timedelta
 from pathlib import Path
 from typing import Iterator
 from unittest import mock
@@ -18,12 +20,16 @@ SCRIPTS = Path(__file__).resolve().parent.parent / "scripts"
 sys.path.insert(0, str(SCRIPTS))
 
 from sa.adaptors import ADAPTORS, LaunchRequest, get_adaptor  # noqa: E402
+from sa.adaptors.hc_adaptor import HcAdaptor  # noqa: E402
 from sa.ade import ensure_watcher, notify  # noqa: E402
 from sa.board import cli_cmd, notice_text, post_message  # noqa: E402
 from sa.hooks import stop_decision  # noqa: E402
-from sa.store import Repo, parse_remote_key, stage_phase  # noqa: E402
+from sa.store import Repo, iso_str, parse_iso, parse_remote_key, stage_phase  # noqa: E402
 from sa.watch import watch_tick  # noqa: E402
 from superagent import main  # noqa: E402
+
+
+REAL_HC_SEND = HcAdaptor.send  # Base patches it out; delivery tests put it back over a fake hc
 
 
 class Base(unittest.TestCase):
@@ -232,7 +238,7 @@ class NoticeReconcile(Base):
             post_message(self.repo, "w1", ["router"], "ask", "?")
         refs = []
 
-        def fake(ade, ref, text, dry_run=False):
+        def fake(ade, ref, text, dry_run=False, **_):
             refs.append(ref)
             if ref == "w1":  # the nudge runs outside the lock; the Router reads meanwhile
                 self.run_cli("read", "--as", "router")
@@ -306,7 +312,7 @@ class NoticeReconcile(Base):
             st["idle_ticks"] = 5  # dormant_idle_ticks
             self.repo.save_state(st)
 
-        def deliver(ade, ref, text, dry_run=False):
+        def deliver(ade, ref, text, dry_run=False, **_):
             with mock.patch("sa.board.notify", return_value=BLOCKED):
                 post_message(self.repo, "w1", ["router"], "note", "late")
             if close:  # the Router closes w1 without reading: only the late post is left to keep the watcher up
@@ -344,6 +350,95 @@ class NoticeReconcile(Base):
         self.assertIn("ROUTER_UNREAD", events)
         self.assertEqual(posted.call_count, 1)
         reminded.assert_not_called()
+
+    def fake_hc(self, state: str, sent: dict) -> tuple[list, contextlib.ExitStack]:
+        calls: list = []
+
+        def run(argv, cwd=None, timeout=15.0):
+            calls.append(argv[1:])
+            return ok(json.dumps({"state": "live", "status": {"app": "claude-code", "state": state}} if argv[1] == "get" else sent))
+        stack = contextlib.ExitStack()
+        stack.enter_context(mock.patch.object(HcAdaptor, "send", REAL_HC_SEND))
+        stack.enter_context(mock.patch.object(HcAdaptor, "bin", return_value="hc"))
+        stack.enter_context(mock.patch("sa.adaptors.hc_adaptor.run_cmd", side_effect=run))
+        return calls, stack
+
+    def pushes(self) -> list[dict]:
+        return [json.loads(ln) for ln in self.repo.pushes.read_text(encoding="utf-8").splitlines()]
+
+    def test_hc_exit_zero_without_a_turn_is_not_delivered(self) -> None:
+        # hc's answer to a paste into Claude Code's ctrl+o transcript view (logs/repro.log case 6): exit 0, text dropped.
+        calls, stack = self.fake_hc("done", {"started": False, "status": "done", "turn": 6})
+        with stack:
+            seq = post_message(self.repo, "w1", ["router"], "ask", "?")["post"]["seq"]
+        self.assertEqual(calls[-1][:3], ["send", "--json", "t-test-router"])
+        self.assertLess(self.notified(), seq)
+        self.assertEqual({k: self.pushes()[-1][k] for k in ("to", "seq", "sent", "started", "status")},
+                         {"to": "router", "seq": seq, "sent": False, "started": False, "status": "done"})
+        _, stack = self.fake_hc("done", {"started": True, "status": "done", "turn": 6})
+        with stack:
+            seq = post_message(self.repo, "w1", ["router"], "ask", "?")["post"]["seq"]
+        self.assertEqual(self.notified(), seq)
+        self.assertTrue(self.pushes()[-1]["sent"])
+
+    def test_busy_router_is_left_for_watch(self) -> None:
+        calls, stack = self.fake_hc("working", {"started": True, "status": "working", "turn": 1})
+        with stack:
+            seq = post_message(self.repo, "w1", ["router"], "ask", "?")["post"]["seq"]
+            self.assertEqual([c[0] for c in calls], ["get"])  # nothing typed into the running turn
+            self.assertLess(self.notified(), seq)
+            post_message(self.repo, "router", ["w1"], "answer", "a")  # a worker's push is not deferred: nothing re-pushes it
+        self.assertEqual(calls[-1][:3], ["send", "--json", "w1"])
+        self.assertEqual([(p["to"], p["sent"]) for p in self.pushes()], [("router", False), ("w1", True)])
+
+    def test_deferred_router_push_is_forced_once_overdue(self) -> None:
+        # A Router idle at its prompt with a Monitor running reports `working` (seen on the live Router, t4n).
+        with mock.patch("sa.board.notify", return_value={"sent": False, "reason": "target working; left for watch"}):
+            t0 = parse_iso(post_message(self.repo, "w1", ["router"], "ask", "?")["post"]["time"])
+            at = lambda sec: iso_str(t0 + timedelta(seconds=sec))  # noqa: E731
+            healthy = {"w1": {"agent_status": "working", "screen_text": "same"}}
+            with mock.patch("sa.watch.notify", return_value={"sent": False}) as m:
+                self.tick(at(60), healthy)
+            self.assertTrue(m.call_args.kwargs["defer_busy"])  # a fresh post may still be inside a running turn
+            # ROUTER_UNREAD posts an alert this tick; its push is deferred too, so the reminder still goes, undeferred.
+            with mock.patch("sa.watch.notify", return_value={"sent": True}) as m:
+                self.assertIn("ROUTER_UNREAD", [e["event"] for e in self.tick(at(200), healthy)["events"]])
+        self.assertFalse(m.call_args.kwargs["defer_busy"])
+        self.assertEqual(m.call_args.kwargs["dismiss_question_after"], 180)
+        self.assertEqual(self.notified(), self.repo.read_board()[-1]["seq"])
+
+    def hc_dialog(self, kind: str, held_sec: int) -> tuple[list, dict]:
+        """hc as seen while the Router sits in a dialog; Esc moves it to working (the declined turn goes on)."""
+        calls: list = []
+        state = {"state": "blocked", "kind": kind}
+
+        def run(argv, cwd=None, timeout=15.0):
+            calls.append(argv[1])
+            if argv[1] == "keys":
+                state.clear()
+                state["state"] = "working"
+            if argv[1] == "get":
+                return ok(json.dumps({"state": "live", "status": dict(state), "status_ms": (time.time() - held_sec) * 1000}))
+            if argv[1] == "send" and state["state"] == "blocked":
+                return {"ok": False, "returncode": 9, "stderr": "",
+                        "stdout": json.dumps({"error": {"kind": "blocked", "message": "t is blocked (question)"}})}
+            return ok(json.dumps({"started": True, "status": state["state"], "turn": 3}))
+        with mock.patch.object(HcAdaptor, "bin", return_value="hc"), \
+                mock.patch("sa.adaptors.hc_adaptor.run_cmd", side_effect=run), \
+                mock.patch("sa.adaptors.hc_adaptor.time.sleep"):
+            res = REAL_HC_SEND(HcAdaptor(), "t-test-router", "notice", defer_busy=True, dismiss_question_after=180)
+        return calls, res
+
+    def test_long_open_question_is_declined_before_the_push(self) -> None:
+        calls, res = self.hc_dialog("question", 600)
+        self.assertEqual(calls, ["get", "keys", "get", "send"])
+        self.assertEqual((res["sent"], res.get("dismissed")), (True, "question"))
+        calls, res = self.hc_dialog("question", 30)  # just opened: the Owner may be answering it
+        self.assertNotIn("keys", calls)
+        self.assertFalse(res["sent"])
+        calls, res = self.hc_dialog("permission", 600)  # never answer a permission dialog
+        self.assertNotIn("keys", calls)
+        self.assertFalse(res["sent"])
 
     def test_router_notice_counts_what_read_lists(self) -> None:
         self.add_worker("w2")

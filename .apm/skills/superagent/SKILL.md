@@ -40,6 +40,7 @@ Router 守則：
   members.json    Router 端點、每個 worker 的位置、讀取游標、告警計數
   state.json      目前階段；各階段的輪次、狀態、角色、最後一次 verify-gate、重做紀錄
   board.jsonl     所有 post，一行一則，seq 遞增；階段歸檔後也整份保留
+  pushes.jsonl    每次推送一行：時間、對象、seq、ade、是否送達、hc 回報的對方狀態與 started、stderr
   stages/<stage>/ brief.md、<worker>.prompt.md、report-<角色>[-r<n>].md、logs/、logs-attempt<n>/、watchdog/
   archive/<stage>/ stage-close 歸檔的階段：stage.json（含收尾決定與 worker 紀錄）、files/（原 stages/<stage>/）
   archive/_legacy-roles.json  init 從舊 config.roles 搬來的角色
@@ -133,7 +134,7 @@ worker 執行 `post --kind done` 時，會先在本地檢查完成標記與佔�
 
 不管哪一種，都照通知裡的指令跑 `read --as router` 讀全文。通知寫著「另有 N 則未讀」時，代表還有其他沒讀的 post，可能包含推送被拒的那幾則。`read` 會一起列出。
 
-Router 停在對話框時，hc 會拒收推送。watch 每輪比對 board 與 `last_notified_seq`，找出還沒通知到的未讀 post，在下一輪補推一則附未讀數的提醒；watch 只在沒有 `active`、`ready` worker，且（Router 有推送通道時）沒有尚未通知到的未讀 post 時休眠，三者在同一次加鎖讀取中確認。watch 的警報依階段分則發送，每則帶 `stage`。細節見 [watchdog_protocol.md](references/watchdog_protocol.md)。
+Router 停在對話框時，hc 會拒收推送。提問框（hc 回報 `blocked`、`kind: question`）開超過 `state_stall_sec` 又有沒送到的 post 時，watch 補推前會先按 Esc 取消提問，Router 會看到提問被拒，可以改用文字再問；權限框不碰。Router 正在 working 時，post 當下不推，免得通知排到回合結束才出現。Claude Code 閒置但背景有 Monitor 等工作時也回報 working，所以最舊的未通知 post 等滿 `state_stall_sec` 後，watch 就不管狀態直接推。`hc send` 結束碼 0 但回報 `started: false`（例如貼進 ctrl+o 對話紀錄檢視）也算沒送到。這幾種都不前進 `last_notified_seq`。watch 每輪比對 board 與 `last_notified_seq`，找出還沒通知到的未讀 post，在下一輪補推一則附未讀數的提醒；watch 只在沒有 `active`、`ready` worker，且（Router 有推送通道時）沒有尚未通知到的未讀 post 時休眠，三者在同一次加鎖讀取中確認。watch 的警報依階段分則發送，每則帶 `stage`。細節見 [watchdog_protocol.md](references/watchdog_protocol.md)。
 
 - 收到 `done`：跑 `verify-gate`，沒過就退回補齊。
 - 收到 `ask`：決定後用 `post --as router --to <worker> --kind answer --reply-to <seq>` 回覆，worker 會收到推送。

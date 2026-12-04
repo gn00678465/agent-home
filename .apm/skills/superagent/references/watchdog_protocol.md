@@ -84,7 +84,12 @@ native worker 只檢查第 1 項。
 
 ## 推送被拒時的通知對帳
 
-Router 的 terminal 停在對話框（例如權限詢問）時，`hc send` 會拒收通知（`t16b is blocked (question)`）。post 仍在 board 上，只有即時推送遺失。watch 不另外記錄失敗，而是每輪從 board 推導哪些 post 還沒通知到 Router。
+Router 的 terminal 停在對話框（例如權限詢問）時，`hc send` 會拒收通知（`t16b is blocked (question)`）。post 仍在 board 上，只有即時推送遺失。下面兩種也算沒送到：
+
+- Router 正在 working：推給 Router 前先用 `hc get` 看狀態，working 就不貼上。貼進進行中的回合會排到回合結束才出現，晚一回合，也會和 Router 用 Monitor 等管道讀到的重複。`hc send --if` 只接受 `idle`／`working`，而 Claude Code 回合結束後是 `done`，所以不用它；`hc get` 之後才開始的回合，通知最多晚一回合到。推給 worker 不延後，因為沒有人會補推 worker 的通知。Claude Code 停在輸入框、背景還有 Monitor 等工作時，也回報 `working`（實測：`{"msg": "1 monitor still running", "state": "working"}`），所以 watch 補推時，對帳集合中最舊的 post 已等滿 `state_stall_sec`，就不再延後。
+- `hc send` 結束碼 0，但 `--json` 回報 `started: false`：文字貼上後目標沒有開始回合。已實測：Claude Code 開著 ctrl+o 對話紀錄檢視時，貼上的文字直接消失。
+
+每次推送的結果都附加到 store 的 `pushes.jsonl`，供事後查證。對帳不讀這個檔，而是每輪從 board 推導哪些 post 還沒通知到 Router。
 
 - 游標：`members.router.last_notified_seq` 表示 Router 已經由一則送達的通知得知到哪個 seq。只有推送成功時才往前移，只增不減。
 - 每則推給 Router 的通知都附上當下的未讀數（「另有 N 則未讀」），算法與 `read --as router` 列出的範圍相同：所有 post 中 `seq > last_read_seq`、不是 Router 自己發的、不是本則。所以一則通知送達後，seq 不大於它的未讀 post 都已告知。
@@ -92,6 +97,7 @@ Router 的 terminal 停在對話框（例如權限詢問）時，`hc send` 會�
 - 每輪在發完本輪的 post 之後，在鎖內計算對帳集合。非空時，對其中最新一則推一次提醒，用同樣的通知文字，不新增 post。推送成功就在鎖內把 `last_notified_seq` 推到該則 seq。
 - 每輪最多推一次。本輪已發過給 Router 的 post（新警報、`ROUTER_UNREAD`、代發的 `done`）時不再另推，因為那些 post 的通知已附未讀數。
 - Router 停在對話框多輪時，每輪各試一次，不新增 post，不累加告警計數，也不受冷卻和 `max_alerts` 限制。Router 離開對話框後的下一輪會送達。
+- 提問框（`blocked`、`kind: question`）依 hc 的 `status_ms` 已開滿 `state_stall_sec` 時，watch 補推前先送 Esc 取消提問，等 Router 離開 `blocked`（最多約 10 秒）再貼上通知，推送紀錄記 `dismissed: question`。這是 Owner 的決定：曾有 Router 開著提問框 12 小時，期間 worker 的 post 全被拒收。權限框（`kind: permission`）不碰。Router 持續回報 working 時，最舊的 post 等滿 `state_stall_sec` 後的那一輪直接推。
 - Router 有推送通道時，集合非空 watch 就不休眠，即使已經沒有 `active` 或 `ready` worker。休眠前用推送之後重新讀到的集合判斷，不用推送前算出的那份。
 - Router 沒有推送通道（`ade` 為 `none` 或 `native`，或沒有 ref）時不推，也不動游標，集合非空也照常休眠。之後 `init` 重新登記 Router，`dispatch` 再啟動 watch，下一輪就會補送。
 - 鎖只包住「計算集合」和「推進游標」，推送本身在鎖外。Router 剛好在推送期間讀完時，最多多收一則無害的通知。

@@ -310,7 +310,9 @@ def post_message(repo: Repo, sender: str, to: list[str], kind: str, text: str, *
     if push:
         for name in to:
             ade, ref = member_endpoint(members, name)
-            results[name] = notify(ade, ref, notice_text(repo, post, name), dry_run=dry_run)
+            # Only the Router defers: watch re-pushes its unnotified posts, while nothing re-pushes a worker's.
+            results[name] = notify(ade, ref, notice_text(repo, post, name), dry_run=dry_run, defer_busy=name == ROUTER,
+                                   repo=repo, to=name, seq=post["seq"])
         with repo.lock():
             members = repo.load_members()
             for name, res in results.items():
