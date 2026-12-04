@@ -1,2 +1,7 @@
+interface:
+  display_name: "Be Delusional"
+  short_description: "Rewrite a modest task into a 10x–100x verifiable prompt"
+  default_prompt: "Use $be-delusional to rewrite this task before we start."
+
 policy:
   allow_implicit_invocation: false
