@@ -108,8 +108,8 @@ def hc_name(text: str) -> str:
 
 def default_home() -> Path | None:
     """The git repo holding this script; the home unless SUPERAGENT_HOME overrides it."""
-    res = run_cmd(["git", "-C", str(SCRIPT.parent), "rev-parse", "--show-toplevel"], timeout=5.0)
-    return Path(res["stdout"].strip()).resolve() if res["ok"] else None
+    # Found by `.git`, not by asking git: codex's Windows sandbox runs as another user and git refuses the repo there.
+    return next((p for p in SCRIPT.parents if (p / ".git").exists()), None)
 
 
 def superagent_home() -> Path:
@@ -149,11 +149,17 @@ def parse_remote_key(url: str) -> str | None:
 
 
 
-def repo_key(project: Path) -> str:
-    res = run_cmd(["git", "-C", str(project), "remote", "get-url", "origin"], timeout=5.0)
-    key = parse_remote_key(res["stdout"]) if res["ok"] else None
-    key = key or project.name
+def store_key(remote_url: str | None, folder: str) -> str:
+    key = (parse_remote_key(remote_url) if remote_url else None) or folder
     return re.sub(r"[^A-Za-z0-9._-]+", "-", key).strip("-") or "repo"
+
+
+def repo_key(project: Path) -> str:
+    # A codex worker in a worktree reads another user's repo; refused, the key would fall back to the folder name
+    # and the post would land in a different store. Reading the remote URL runs no hooks, so allow this one call.
+    res = run_cmd(["git", "-c", f"safe.directory={project.as_posix()}", "-C", str(project),
+                   "remote", "get-url", "origin"], timeout=5.0)
+    return store_key(res["stdout"] if res["ok"] else None, project.name)
 
 
 

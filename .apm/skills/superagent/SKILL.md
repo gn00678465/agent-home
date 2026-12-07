@@ -119,7 +119,7 @@ superagent.py dispatch --project $P --stage 01-x --role impl --marker "IMPL DONE
 
 - 啟動 worker，並在 board 記一則帶 `stage`、`round`、`attempt` 的 `brief` post；若本階段（同 `attempt`）已有 `ruling`，會自動注入 worker 的 prompt 檔。
 - hc 上的 claude worker 會掛上 stop hook：沒 post 就結束回合會被擋回去。其他組合靠 watch。
-- 機器上有 hc 時，自動以 hc 背景 terminal 啟動 `watch` 迴圈，不論 Router 在 hc 或 Orca。
+- 自動啟動 `watch` 迴圈。Router 在 Orca 時開一個 Orca terminal 來跑，其他情況用 hc 背景 terminal。
 - 角色是 `native` 時，輸出 `native_spawn.prompt`。Router 用自己的 subagent 工具把它原樣交給 subagent。
 
 `dispatch` 輸出的 `Report:` 就是這次的報告路徑，`verify-gate --report` 用它。同一個角色再派一次（例如關掉卡死的 worker 後重派）時，報告依序改成 `report-<角色>-r2.md`、`-r3.md`，舊報告保留，它的完成標記也不會讓 `watch` 把新 worker 當成已完成。`--report` 指定的檔案已經存在時，`dispatch` 回 `REPORT_EXISTS`。
@@ -129,7 +129,7 @@ worker 執行 `post --kind done` 時，會先在本地檢查完成標記與佔�
 派完工就結束這一回合。worker 發 post 時，通知會推到 Router：
 
 - hc：通知直接出現在對話中。
-- Orca：Router 在 Orca chat 時，通知直接出現在對話中；在 Orca terminal 時，先出現一行 `You have 1 orchestration message…`，跑 `orca orchestration check` 後才看得到通知。
+- Orca：hc worker 沒有 Orca 身分，post 當下推不到 Router，由 Orca terminal 裡的 `watch` 在下一輪（最多 `poll_interval_sec`，預設 180 秒）補推。Router 在 Orca chat 時，通知直接出現在對話中；在 Orca terminal 時，先出現一行 `You have 1 orchestration message…`，跑 `orca orchestration check` 後才看得到通知。
 - native：subagent 結束時由 harness 通知。
 
 不管哪一種，都照通知裡的指令跑 `read --as router` 讀全文。通知寫著「另有 N 則未讀」時，代表還有其他沒讀的 post，可能包含推送被拒的那幾則。`read` 會一起列出。

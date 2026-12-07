@@ -21,10 +21,12 @@ sys.path.insert(0, str(SCRIPTS))
 
 from sa.adaptors import ADAPTORS, LaunchRequest, get_adaptor  # noqa: E402
 from sa.adaptors.hc_adaptor import HcAdaptor  # noqa: E402
-from sa.ade import ensure_watcher, notify  # noqa: E402
+from sa.ade import ensure_watcher, notify, watcher_name  # noqa: E402
 from sa.board import cli_cmd, notice_text, post_message  # noqa: E402
 from sa.hooks import stop_decision  # noqa: E402
-from sa.store import Repo, iso_str, parse_iso, parse_remote_key, stage_phase  # noqa: E402
+from sa.screen import detect_interactive_block  # noqa: E402
+from sa.store import (SCRIPT, Repo, default_home, iso_str, parse_iso, parse_remote_key, repo_key,  # noqa: E402
+                      stage_phase)
 from sa.watch import watch_tick  # noqa: E402
 from superagent import main  # noqa: E402
 
@@ -107,7 +109,9 @@ class Board(Base):
             post_message(self.repo, "router", ["ghost"], "note", "x")
 
     def test_home_override_travels_with_commands(self) -> None:
-        self.assertTrue(cli_cmd("read", self.repo, "--as", "w1").startswith(f"env SUPERAGENT_HOME={self.home}"))
+        cmd = cli_cmd("read", self.repo, "--as", "w1")
+        self.assertEqual(cmd.split(" ", 1)[0], "env")
+        self.assertIn(f"SUPERAGENT_HOME={self.home.resolve()}", cmd.split(" uv run ")[0])
 
     def test_worker_commands_prefer_uv_without_cache(self) -> None:
         # A sandboxed worker cannot write uv's cache: uv must skip it, and python3 is the fallback without uv.
@@ -129,7 +133,11 @@ class Board(Base):
             self.repo.save_members(m)
         res = ensure_watcher(self.repo, dry_run=True)
         self.assertTrue(res["started"])
-        self.assertIn("--loop", res["command"])
+        # Orca takes mail only from its own terminals, so the loop for an Orca Router runs in one.
+        self.assertEqual(res["command"][1:3], ["terminal", "create"])
+        script = res["command"][res["command"].index("--command") + 1]
+        self.assertIn("--loop", script)
+        self.assertTrue(script.endswith("; exit"))
 
 class Watch(Base):
     def test_stopped_worker_nudged_once_then_alerts(self) -> None:
@@ -699,7 +707,7 @@ class Adaptors(unittest.TestCase):
         # new-child nests under the Router's workspace (another repo); the project must own the new worktree.
         self.assertNotIn("new-child", cmd)
         i = cmd.index("--worktree")
-        self.assertEqual(cmd[i + 1:i + 6], ["new-top-level", "--repo", "path:/p", "--name", "feat/x"])
+        self.assertEqual(cmd[i + 1:i + 6], ["new-top-level", "--repo", f"path:{Path('/p')}", "--name", "feat/x"])
         self.assertNotIn("--effort", orca.launch(self.req(effort="none")).command)
         self.assertNotIn("--effort", get_adaptor("hc").launch(self.req(effort="none")).command)
 
@@ -803,7 +811,7 @@ class Orca(Base):
         # Orca makes the worktree, so the start runs from the project and the path comes from the receipt.
         self.assertEqual(Path(run.call_args.kwargs["cwd"]), self.proj.resolve())
         w = json.loads(out.read_text())["worker"]
-        self.assertEqual((w["backend_ref"], w["workdir"]), ("ctx_3f7057003a90", "/home/u/orca/workspaces/demo/sa-wt-probe"))
+        self.assertEqual((w["backend_ref"], w["workdir"]), ("ctx_3f7057003a90", str(Path("/home/u/orca/workspaces/demo/sa-wt-probe"))))
 
 
 class RulingsAndObjections(Base):
@@ -1492,7 +1500,7 @@ class StageCloseInterrupted(Base):
                 return
             n[0] += 1
             if ops is not None:
-                ops.append(f"{op} {Path(dst).resolve().relative_to(store)}")
+                ops.append(f"{op} {Path(dst).resolve().relative_to(store).as_posix()}")
             if n[0] == k:
                 raise Crash(f"before write #{k}")
 
@@ -1732,6 +1740,66 @@ class StageCloseInterrupted(Base):
         outside = Path(self.tmp.name) / "board.json"
         self.assertEqual(self.run_cli("board", "--output", str(outside)), 0)
         self.assertIn("stages", json.loads(outside.read_text()))
+
+
+class CodexSandbox(Base):
+    """codex's Windows sandbox is another user: git refuses repos it does not own."""
+
+    def test_home_is_found_without_running_git(self) -> None:
+        with mock.patch("sa.store.run_cmd", side_effect=AssertionError("git called")):
+            self.assertEqual(default_home(), next(p for p in SCRIPT.parents if (p / ".git").exists()))
+
+    def test_origin_is_read_with_the_project_marked_safe(self) -> None:
+        with mock.patch("sa.store.run_cmd", return_value=ok("git@github.com:own/demo.git\n")) as run:
+            self.assertEqual(repo_key(self.proj), "own-demo")
+        self.assertEqual(run.call_args.args[0][1:3], ["-c", f"safe.directory={self.proj.as_posix()}"])
+
+
+class StartupDialogs(unittest.TestCase):
+    def test_mcp_and_hook_trust_screens_are_interactive(self) -> None:
+        for lines in (["  New MCP server found in this project: noop", "  Enter to confirm · Esc to reject"],
+                      ["  Hooks need review", "  1 hook is new or changed.", "› 1. Review hooks"]):
+            with self.subTest(lines=lines[0]):
+                self.assertEqual((detect_interactive_block(lines) or {}).get("pattern"), "trust_or_auth")
+
+
+class OrcaWatcher(Base):
+    def setUp(self) -> None:
+        super().setUp()
+        with self.repo.lock():
+            m = self.repo.load_members()
+            m["router"].update(ade="orca", ref="term_router")
+            self.repo.save_members(m)
+
+    def test_handle_is_recorded_and_a_live_one_is_reused(self) -> None:
+        created = ok(json.dumps({"ok": True, "result": {"terminal": {"handle": "term_w"}}}))
+        with mock.patch("sa.ade.run_cmd", return_value=created) as run, \
+                mock.patch("sa.adaptors.hc_adaptor.HcAdaptor.bin", return_value=None):
+            self.assertEqual(ensure_watcher(self.repo)["name"], "term_w")
+            with mock.patch("sa.adaptors.orca_adaptor.OrcaAdaptor.terminal_live", return_value=True):
+                self.assertEqual(ensure_watcher(self.repo)["reason"], "already running")
+        self.assertEqual(run.call_count, 1)
+        self.assertEqual(self.repo.load_members()["watcher"]["ref"], "term_w")
+        # The Router's handle is never lent to the watcher: it sends as its own terminal.
+        self.assertNotIn("term_router", " ".join(run.call_args.args[0]))
+
+    def test_leftover_hc_watcher_is_stopped(self) -> None:
+        created = ok(json.dumps({"ok": True, "result": {"terminal": {"handle": "term_w"}}}))
+        with mock.patch("sa.ade.run_cmd", return_value=created), \
+                mock.patch("sa.adaptors.hc_adaptor.HcAdaptor.bin", return_value="hc"), \
+                mock.patch("sa.adaptors.hc_adaptor.HcAdaptor.is_live", return_value=True), \
+                mock.patch("sa.adaptors.hc_adaptor.HcAdaptor.stop") as stop:
+            self.assertTrue(ensure_watcher(self.repo)["started"])
+        stop.assert_called_once_with(watcher_name(self.repo))
+
+    def test_create_failure_is_reported_not_hidden(self) -> None:
+        failed = {"ok": False, "returncode": 1, "stdout": "", "stderr": "runtime_unavailable"}
+        with mock.patch("sa.ade.run_cmd", return_value=failed), \
+                mock.patch("sa.adaptors.hc_adaptor.HcAdaptor.bin", return_value=None):
+            res = ensure_watcher(self.repo)
+        self.assertFalse(res["started"])
+        self.assertIn("runtime_unavailable", res["reason"])
+        self.assertNotIn("watcher", self.repo.load_members())
 
 
 if __name__ == "__main__":

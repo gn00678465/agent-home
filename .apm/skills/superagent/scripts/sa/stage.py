@@ -429,6 +429,9 @@ def cmd_stage_close(args: argparse.Namespace) -> int:
             repo.save_members(members)
         if repo.stage_dir(stage).exists():
             adir.mkdir(parents=True, exist_ok=True)
+            # Windows refuses to rename onto an existing directory, even the empty one left after clearing it.
+            if (adir / "files").is_dir() and not any((adir / "files").iterdir()):
+                (adir / "files").rmdir()
             repo.stage_dir(stage).rename(adir / "files")
         # Written before the entry goes, so the name always stays taken.
         atomic_write_json(adir / "stage.json", rec)
