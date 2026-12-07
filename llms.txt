@@ -19,6 +19,7 @@
 - [slim-agents-md](.apm/skills/slim-agents-md/SKILL.md): 精簡 AGENTS.md 與 CLAUDE.md
 - [subtractive-engineering](.apm/skills/subtractive-engineering/SKILL.md): 減法工程
 - [superagent](.apm/skills/superagent/SKILL.md): 跨 Claude Code、Codex、Antigravity 的交付編排
+- [superagent-pstack](.apm/skills/superagent-pstack/SKILL.md): superagent 編排搭配 worker 端 pstack，多工 Swarm、時間盒自治與斷點續跑
 - [ui-design](.apm/skills/ui-design/SKILL.md): UI 設計委派
 
 ## Agents（.apm/agents/）

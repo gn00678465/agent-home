@@ -1,0 +1,7 @@
+interface:
+  display_name: "Superagent × Pstack"
+  short_description: "Orchestrate multi-stage Swarm & time-boxed runs with superagent and worker-side pstack"
+  default_prompt: "Use $superagent-pstack to run this task across isolated stages with worker-side pstack."
+
+policy:
+  allow_implicit_invocation: false

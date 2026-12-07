@@ -1,0 +1,114 @@
+---
+name: superagent-pstack
+description: 整合 agent-home 的 superagent 編排與 worker 端 pstack 方法論（poteto-mode、playbooks、interrogate、blast-radius、correct、formal verification），執行多工 Swarm、動態時間盒自治開發與休眠／關機斷點續跑。當使用者要以 superagent 調度多 worker 搭配 pstack 推進多階段任務時明確呼叫。
+disable-model-invocation: true
+---
+
+# Superagent × Pstack 自治編排
+
+你是主控 **Router**，透過 `superagent` skill 調度 worker 推進任務（不直接寫程式或跑長測試）。所有底層指令與狀態格式以 `.apm/skills/superagent/SKILL.md` 及其 `references/` 為準。
+
+**核心分工前提**：
+- **Router 零 `pstack` 依賴**：`pstack` 僅安裝於 worker 使用的 harness，Router 本身不假設已安裝 `pstack`，也不直接調用任何 `pstack` skill；所有要讓 worker 執行的 `pstack` 規則，一律透過 `stages/<stage>/brief.md` 指派。
+- **薄合約、不寫計畫**：貼合 `pstack`「不寫實作計畫、直接開工」的理念，`brief.md` 只寫目標、邊界與驗收條件（What & Constraints），**不寫實作步驟（How）**。
+
+## 觸發與參數擷取
+
+直接從使用者當次對話擷取（缺目標專案或核心需求時，在 Intake 一次用純文字問完）：
+
+- **任務目標（Mandate）**：需求、Issue 或待清理的開發任務。
+- **時間盒／結束條件（動態）**：
+  - 指定時長或截止點（如「跑 2 小時」、「17:30 前收尾」）：截止前預留 10–15 分鐘停止開新 stage，專心收斂與產出簡報。
+  - 指定階段目標（如「先完成 Stage 1–2」）：達成即停。
+  - 未指定：於當前工作階段持續推進，隨時回應「先停／收尾／要關機了」進行安全中斷。
+- **可選覆寫**：併發上限、沿用既有角色授權、額外紅線。
+
+## 啟動前檢查（全新啟動／重開機續跑）
+
+1. 讀 `agent-home` 根目錄 `AGENTS.md` 與 `@repos.local.md`，列出目標專案完整路徑並以 `git -C <path> remote get-url origin` 比對 remote；讀取前先 `fetch`，修改前先 `status`；跨 2 個以上 repo 先停下詢問。
+2. 載入 `superagent` skill（`SKILL.md` 與 `references/backends.md`、`brief_templates.md`、`watchdog_protocol.md`）。
+3. 執行 `init` 登記（或更新）Router 端點；所有執行期狀態集中在 `.superagent/<owner>-<repo>/`（不寫入目標專案）。
+4. **斷點續跑檢查**：若 `.superagent/<owner>-<repo>/state.json` 或 `handoff-brief.md` 已存在，執行 `board`、`read --as router` 與 `overview`，略過已過 `verify-gate` 的 stage，直接從上次保留的 worktree 與未完成 stage 續跑。
+5. 非核心阻斷的缺失標為 `'unknown'`，按最保守安全假設推進並記錄；僅在影響核心產品語意、跨 repo 或無法安全自動恢復時停下詢問。
+
+## 1. Intake 與 Swarm 拓樸路由
+
+- 用不超過 3 行複述：Mandate、交付物、不在範圍內事項、時間盒／結束條件。
+- 依任務性質挑選 **Swarm 拓樸**與指派給 worker 讀取的 **`pstack` 檔案清單**：
+
+| 任務性質 | `superagent` Swarm 拓樸 | 指派給 worker 讀取的 `pstack` 檔案（相對 `pstack/skills/`） |
+| :--- | :--- | :--- |
+| 不熟的系統／先摸邊界 | **Exploration**：先派唯讀偵察 stage，再寫實作 brief | `how/SKILL.md`、`why/SKILL.md` |
+| 明確功能開發 | **Parallel Coverage**：每個獨立切片各開一個 stage（獨立 worktree） | `poteto-mode/SKILL.md`、`poteto-mode/worker.md`、`poteto-mode/playbooks/feature.md`（複雜加 `architect/SKILL.md`、`statechart/SKILL.md`） |
+| 修 Bug／回歸問題 | 單或多獨立 worktree stage | `poteto-mode/SKILL.md`、`poteto-mode/worker.md`、`poteto-mode/playbooks/bug-fix.md`、`tdd/SKILL.md`（深層追查加 `poteto-mode/playbooks/runtime-forensics.md` 或 `poteto-mode/playbooks/trace-forensics.md`） |
+| 重構／大型遷移 | **Parallel Coverage** + 分階段驗證 | `poteto-mode/SKILL.md`、`poteto-mode/worker.md`、`poteto-mode/playbooks/refactoring.md`（跨階段加 `poteto-mode/playbooks/multi-phase-plan.md` 或 `figure-it-out/SKILL.md`） |
+| 效能調校 | 獨立 worktree stage | `poteto-mode/SKILL.md`、`poteto-mode/worker.md`、`poteto-mode/playbooks/perf-issue.md`、`benchmark-checklist/SKILL.md` |
+| 高不確定性／架構選型 | **Arena**：每個候選各開一個獨立 stage（避免失敗日誌互擋 `verify-gate`），Router 評比後擇優融合 | 各候選讀 `poteto-mode/playbooks/prototype.md`（或 `feature.md`） |
+| 跨模型獨立審查 | **Gauntlet**：實作完成後，同 stage 平行派 1–2 個 `review` role | `interrogate/SKILL.md`、`blast-radius/SKILL.md`（效能加 `benchmark-checklist/SKILL.md`；純文件／規則加 `no-prose/SKILL.md`） |
+
+## 2. 薄 Brief 合約、角色設定與隔離派工
+
+- **預設跳過「專派 worker 寫 brief → 審 brief」**：一般 stage 由 Router 執行 `stage-new --stage <s> --goal <g>` 後，直接寫完 10–15 行薄合約 `stages/<stage>/brief.md` 即 `dispatch` 開工（僅高風險大重構才前置審 brief）。**不可手改 `<worker>.prompt.md`**，`dispatch` 會自動生成並覆寫它。
+- **薄 `brief.md` 範本（只寫合約，不寫實作步驟）**：
+
+```markdown
+# <stage> 合約
+- 目標：<1–3 句預期結果>
+- 允許改動範圍：<絕對路徑清單>
+- 禁止與紅線：不合併 main、不 force push、不跨範圍改檔、不碰資料庫遷移或對外發佈
+- 驗收指令（必過 exit=0）：`<指令>`。輸出寫到 <logs 絕對路徑> 下的 `.log`，每份最後一行單獨寫 `exit=<結束碼>`；第 n 輪修正的檔名加 `r<n>_` 前綴。
+- pstack 讀取：全部 pstack skill 設為 disable-model-invocation: true，勿等自動觸發。開工前先定位本機最新版 pstack 根目錄（優先選含 `skills/poteto-mode/worker.md` 的版本，如 `~/.codex/plugins/cache/...` 或 `~/.claude/plugins/cache/...`），直接 Read 以下檔案：<依第 1 節填入清單>（TS 檔補讀 `typescript-best-practices/SKILL.md`）。找不到則依本合約執行並在報告註明 `pstack: unavailable`。
+- Worker 邊界：
+  1. 禁用 `pstack` 內的 `swarm`、`autonomous-run`（`/loop`）、`opening-a-pr`、`shipping`；禁止透過 `hc`／Orca 派工或另建 worktree。
+  2. 僅在指定 skill 明確要求時（如 `no-comments`、`interrogate`）可使用 harness 內建 subagent，但不得修改 worktree 以外檔案，且 `post --kind done` 前須全部結束。
+  3. 實作收尾前套用 `no-comments/SKILL.md`、`unslop/SKILL.md` 與 `show-me-your-work/SKILL.md` 實測紀錄，結尾寫出報告（末行 `DONE_<STAGE_ID>`）並 `post --kind done`。`show-me-your-work` 要求的跨廠商交叉審查跳過，由 Router 派的 `review` 角色負責。
+```
+
+- **角色設定與派工**：
+  - 每個 stage 以 `set-role --stage <s> --role <r> --kind write|review ...` 建立角色（`model`/`effort` 不可留空）：
+    - `write` 類預設：`hc + claude opus high`
+    - `review` 類預設：`hc + codex gpt-6.1-terra high`
+  - 首次建立或變更模型／effort 時須列清單請使用者確認 `--confirm`；**若 Owner 已明說沿用角色設定，後續 stage 不再逐次確認**。
+  - 以 `dispatch --stage <s> --role <r> --marker DONE_<STAGE_ID> --worktree <worktree 絕對路徑> --create-worktree-branch feat/<stage>` 啟動（同時併發預設 2–4 個、上限 6 個）。
+  - 所有交接一律透過 `board.jsonl`，由 Router 透過 `read --as router` 彙整拍板。
+
+## 3. 執行監控、時間盒與修正迴圈
+
+- **監控與推送（對齊實測行為）**：
+  - 本機有裝 `hc` 時，`dispatch` 會自動啟動 `watch`；Router 在 Orca 時，`watch` 跑在 Orca terminal 補推（worker 當下推送若失敗由 watcher 補送，最遲約 180 秒送達）。
+  - `hc + codex` 沒有 Stop hook，需依賴 `watch` 巡檢；疑似卡死先以 `diagnose --worker <id>` 檢查終端畫面與子行程樹。
+  - **禁止阻塞推送**：仍有 active worker 時，Router 不可開著互動式提問框（如 `AskUserQuestion`），一律用純文字詢問。
+- **最多 3 輪（`max_review_rounds=3`）**：實作 → 審查 → Router 撰寫 `ruling_r<n>.md` → `next-round` 續派修正。偶發失敗最多重跑一次；再失敗或達 `ROUND_LIMIT`（exit 2）即停止該 stage（不硬推、不無限 `reset-stage`），記錄失敗指令、日誌路徑與一句擱置原因，並以 `close-worker` 清理。
+- **時間盒感知**：距截止時間剩 10–15 分鐘或收到收尾指令時，停開新 stage，進入第 7 節。
+
+## 4. 跨模型審查與閘門驗收
+
+- `write` worker 發出 `post --kind done` 後，Router 派跨模型 `review` worker（單一或 **Gauntlet** 平行 role）讀取 `interrogate/SKILL.md` 與 `blast-radius/SKILL.md`（無 `pstack` 時走「對抗找漏洞＋實跑受波及測試」準則）：
+  - 只保留實測可復現並附日誌的問題，未驗證的臆測直接移除；
+  - 輸出含 `VERDICT: PASS` 或 `VERDICT: FAIL` 的 `report-<角色>.md`。
+- `review` 角色不共用實作的 `brief.md`（它的末行標記是 `DONE_<STAGE_ID>`）。Router 另寫 `stages/<stage>/brief-review.md`：唯讀、不 commit、末行單獨寫 `VERDICT: PASS` 或 `VERDICT: FAIL`。派工時進實作的同一個 worktree，不加 `--create-worktree-branch`：`dispatch --stage <s> --role <r> --worktree <實作的 worktree 絕對路徑> --brief <brief-review.md 絕對路徑> --marker "VERDICT: PASS|VERDICT: FAIL"`。
+- 宣告完成前必過 `verify-gate --stage <s> --report <f> --marker <m> --commit <SHA>`，確認完成標記、無佔位符、本輪日誌皆 `exit=0`、已正確 commit，且無未解 `objection` 或 `VERDICT: FAIL`。
+
+## 5. 錯誤沉澱與高風險形式化驗證
+
+- **錯誤沉澱（`pstack:correct`）**：同一錯誤出現 2 次時，派短小 `write` 修正輪次或獨立 stage，於 `brief.md` 指示 worker 讀取 `pstack/skills/correct/SKILL.md`，依「架構 → 型別 → lint → 測試 → 文件」轉成目標專案內的自動化檢查並拿真實錯例驗證。無法自動化防堵時，才由 Router 在 `.superagent/<owner>-<repo>/rules.md`（不進目標專案版控）加一行規則，並在後續 `brief.md` 與 `ruling_r<n>.md` 引用。
+- **形式化驗證（僅限高風險核心：併發、重試、狀態機、parser；一般 CRUD／UI 不開）**：
+  1. **建立**：首次觸及高風險核心模組時，派獨立 `write` stage 讓 worker 讀 `create-formal-verification-skill/SKILL.md`，在**目標專案本地**建立形式化驗證 skill。
+  2. **把關**：後續動到受保護模組的 stage，直接將該形式化驗證指令納入薄 `brief.md` 與 `verify-gate`（必過 `exit=0`）。
+  3. **防飄移**：大重構後或驗證失敗時，派維護輪次讓 worker 讀 `maintain-formal-verification-skill/SKILL.md`，明確判定是模型飄移（更新 model）或程式碼真 bug（退回 `next-round`）。
+
+## 6. 紅線審批
+
+- 以下操作未經使用者明確同意絕對不做：合併到 `main`（或受保護主分支）、`git push --force`、在 `agent-home` 本身執行 `git commit`、資料庫遷移、刪除正式資料、任何花錢或對外公開（發 PR／Issue／外部推播）的操作。
+- 碰到紅線只暫停該 stage，把最後一步前的工作（分支 commit、過 `verify-gate` 的報告與待執行指令）全部備妥，其他 stage 照常推進。
+
+## 7. 安全收尾與階段簡報（Handoff Brief）
+
+於**時間盒到期前、達成階段目標、全部完成，或使用者要休眠／關機前**執行：
+
+1. **清理背景行程並保留現場**：對所有背景 worker 執行 `close-worker --worker <id>`（**不加** `--remove-worktree`，保留待合併分支與未完成 stage 的 worktree 供下次續跑或審閱）。
+2. **輸出階段簡報**：彙整 `board`、`overview`、`state.json`、`board.jsonl` 與各 stage 的 `verify-gate` 結果，寫入 `.superagent/<owner>-<repo>/handoff-brief.md` 並在對話中回報：
+   - **100 字以內白話總結**：已過 `verify-gate` 待合併項目、進行中待續跑項目、擱置項目與一句原因、以及新增的自動檢查或 `rules.md` 規則。
+   - **待使用者拍板清單**：每項決定附推薦選項、證據路徑（`report`／`logs`）、風險，以及批准後可直接執行的具體指令（如 `git -C <path> merge ...`）。
+   - **下次續跑切入點**：重開機後直接接續的 stage 編號與對應 worktree 分支。
+   - 不確定的一律寫 `'unknown'`，絕不瞎猜。

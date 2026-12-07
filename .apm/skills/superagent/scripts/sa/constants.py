@@ -17,7 +17,7 @@ VOLATILE_LINE_RES = [
 INTERACTIVE_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
     ("permission_prompt", re.compile(r"Do you want to proceed|Allow once|Allow for this session|Permission required|Approve this", re.I)),
     ("yn_prompt", re.compile(r"\[y/N\]|\[Y/n\]|\(y/n\)|Press Enter to continue", re.I)),
-    ("trust_or_auth", re.compile(r"Do you trust the files|trust this folder|trust the contents|one you trust|Adding a new directory|Please login|Sign in to|Enter password|Enter passphrase", re.I)),
+    ("trust_or_auth", re.compile(r"Do you trust the files|trust this folder|trust the contents|one you trust|Adding a new directory|New MCP server found|Hooks need review|Please login|Sign in to|Enter password|Enter passphrase", re.I)),
     ("quota_or_rate_limit", re.compile(r"rate limit|quota exceeded|usage limit|hit your limit|overloaded|try again at", re.I)),
 ]
 

@@ -9,6 +9,7 @@ from typing import Any
 
 from .adaptors import ADAPTORS, ROUTER_ORDER, get_adaptor
 from .adaptors.hc_adaptor import HcAdaptor
+from .adaptors.orca_adaptor import OrcaAdaptor
 from .screen import probe_result
 from .store import SCRIPT, Repo, default_home, hc_name, home_env_argv, iso_str, run_cmd, runner_argv, utc_now
 
@@ -58,17 +59,48 @@ def watcher_name(repo: Repo) -> str:
 
 
 def ensure_watcher(repo: Repo, dry_run: bool = False) -> dict[str, Any]:
-    """Run watch as an hc background loop so stalls need no LLM cron; alerts reach the Router over its own ADE."""
-    hc = ADAPTORS["hc"]
-    assert isinstance(hc, HcAdaptor)
+    """Run watch as a background loop so stalls need no LLM cron; alerts reach the Router over its own ADE.
+
+    The loop is an hc terminal, except for a Router on Orca: Orca takes mail only from a process in an Orca terminal,
+    so hc workers cannot push to it and the watcher delivers their posts on its next tick.
+    """
+    hc, orca = ADAPTORS["hc"], ADAPTORS["orca"]
+    assert isinstance(hc, HcAdaptor) and isinstance(orca, OrcaAdaptor)
+    members = repo.load_members()
+    on_orca = (members.get("router") or {}).get("ade") == "orca"
+    name = watcher_name(repo)
+    recorded = (members.get("watcher") or {}).get("ref")
+    if not dry_run and recorded and orca.terminal_live(recorded):
+        return {"started": False, "reason": "already running", "name": recorded}
+    if not dry_run and hc.bin() and hc.is_live(name):
+        if not on_orca:
+            return {"started": False, "reason": "already running", "name": name}
+        hc.stop(name)  # left over from an hc Router: it cannot reach this one
+    if on_orca:
+        return _start_orca_watcher(repo, orca, name, dry_run)
     if not hc.bin() and not dry_run:
         return {"started": False, "reason": "hc not installed; schedule `watch` with the harness scheduler"}
-    name = watcher_name(repo)
-    if not dry_run and hc.is_live(name):
-        return {"started": False, "reason": "already running", "name": name}
     argv = [*home_env_argv(), *runner_argv(), str(SCRIPT), "watch", "--project", str(repo.project), "--auto-nudge", "--loop"]
     cmd = hc.run_background(name, str(repo.project), argv, notify=False)
     if dry_run:
         return {"started": True, "dry_run": True, "command": cmd}
     res = run_cmd(cmd, timeout=20.0)
     return {"started": res["ok"], "name": name, "command": cmd, "stderr": res["stderr"].strip()[:400]}
+
+
+def _start_orca_watcher(repo: Repo, orca: OrcaAdaptor, name: str, dry_run: bool) -> dict[str, Any]:
+    from .board import cli_cmd  # board imports notify from here
+
+    cmd = orca.terminal_argv(name, cli_cmd("watch", repo, "--auto-nudge", "--loop"))
+    if dry_run:
+        return {"started": True, "dry_run": True, "command": cmd}
+    res = run_cmd(cmd, timeout=30.0)
+    handle = orca.parse_terminal(res["stdout"]) if res["ok"] else None
+    if not handle:
+        why = (res["stderr"].strip() or res["stdout"].strip())[:400]
+        return {"started": False, "reason": f"FAILED to start an Orca watcher terminal: {why}", "command": cmd}
+    with repo.lock():
+        members = repo.load_members()
+        members["watcher"] = {"ade": orca.name, "ref": handle, "started_at": iso_str(utc_now())}
+        repo.save_members(members)
+    return {"started": True, "name": handle, "command": cmd}
