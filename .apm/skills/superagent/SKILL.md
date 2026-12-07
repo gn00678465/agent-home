@@ -48,7 +48,7 @@ Router 守則：
 
 ## 指令
 
-一律以 `uv run <skill>/scripts/superagent.py <子命令> --project <目標專案>` 執行。加 `--output <檔案>` 會另外寫出完整 JSON；stdout 只印摘要。這個路徑不能在 superagent store（`<home>/.superagent/`）之內，否則子命令不會執行，什麼都不寫，結束碼為 1。給 worker 的回報指令是 `uv run --no-cache`，因為 codex 的 sandbox 不能寫 uv 的快取；機器上沒有 uv 時改用 `python3`，腳本只用標準函式庫。
+除了 `overview`，一律以 `uv run <skill>/scripts/superagent.py <子命令> --project <目標專案>` 執行。加 `--output <檔案>` 會另外寫出完整 JSON；stdout 只印摘要。這個路徑不能在 superagent store（`<home>/.superagent/`）之內，否則子命令不會執行，什麼都不寫，結束碼為 1。給 worker 的回報指令是 `uv run --no-cache`，因為 codex 的 sandbox 不能寫 uv 的快取；機器上沒有 uv 時改用 `python3`，腳本只用標準函式庫。
 
 | 子命令 | 用途 |
 |---|---|
@@ -66,6 +66,7 @@ Router 守則：
 | `board [--stage <s>] [--all]` | 回答「進度如何」用。每個未歸檔階段一行：狀態、輪次、gate、worker 數、未解異議；`--stage` 加列 worker 與角色，`--all` 加列已歸檔階段 |
 | `reset-stage --stage <s> --reason <r>` / `--owner-ack <裁定>` | 記一次從 base 重做（遞增 `attempt`，隔離舊異議與舊裁定）；達上限就停下交給 Owner |
 | `close-worker --worker <id> [--remove-worktree]` | 結束 worker 並清理 |
+| `overview [--watch [秒]] [--json]` | 跨專案總覽，不帶 `--project`。每個 store 一行：專案、分支與 worktree 數、最需要注意的 stage／round、active worker 數、燈號（待 Owner 拍板／卡住或 `ROUND_LIMIT`／已過 `verify-gate` 待合併／待驗收：沒有 active worker，但有已回報、還沒 `close-worker` 的 worker／執行中：有 active worker／閒置）、最後一次工作事件時間。專案路徑取自 `repos.local.md`，沒列的用 `config.json` 的 `project_root`。`--watch` 預設每 3 秒刷新 |
 | `stage-close --stage <s> [--owner-ack <裁定>]` | 把結束的階段移到 `archive/<s>/`；條件見「5. 收尾」 |
 
 各 ADE 的差異見 [backends.md](references/backends.md)，brief 範本見 [brief_templates.md](references/brief_templates.md)。

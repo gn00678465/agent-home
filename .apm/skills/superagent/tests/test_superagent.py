@@ -24,6 +24,7 @@ from sa.adaptors.hc_adaptor import HcAdaptor  # noqa: E402
 from sa.ade import ensure_watcher, notify, watcher_name  # noqa: E402
 from sa.board import cli_cmd, notice_text, post_message  # noqa: E402
 from sa.hooks import stop_decision  # noqa: E402
+from sa.overview import collect, format_row, repo_index  # noqa: E402
 from sa.screen import detect_interactive_block  # noqa: E402
 from sa.store import (SCRIPT, Repo, default_home, iso_str, parse_iso, parse_remote_key, repo_key,  # noqa: E402
                       stage_phase)
@@ -1800,6 +1801,107 @@ class OrcaWatcher(Base):
         self.assertFalse(res["started"])
         self.assertIn("runtime_unavailable", res["reason"])
         self.assertNotIn("watcher", self.repo.load_members())
+
+
+class Overview(Base):
+    def setUp(self) -> None:
+        super().setUp()
+        (self.home / "repos.local.md").write_text(
+            f"- Demo (說明: 含冒號) [關鍵字: a, b] [remote: git@github.com:own/demo.git]: {self.proj}\n"
+            f"- NoRemote (說明) [關鍵字: c]: {self.proj}-other\n", encoding="utf-8")
+
+    def git(self, argv: list[str], **_: object) -> dict:
+        self.assertEqual(argv[:2], ["git", "-C"])
+        if argv[3:] == ["status", "-sb"]:
+            return ok("## feat/x...origin/feat/x [ahead 2]\n M a\n")
+        self.assertEqual(argv[3:], ["worktree", "list"])
+        return ok("/a 111 [main]\n/b 222 [feat/x]\n")
+
+    def row(self) -> dict:
+        with mock.patch("sa.overview.run_cmd", side_effect=self.git):
+            projects = collect(self.home)["projects"]
+        self.assertEqual(len(projects), 1)
+        return projects[0]
+
+    def edit_stage(self, **fields: object) -> None:
+        with self.repo.lock():
+            state = self.repo.load_state()
+            state["stages"]["s1"].update(fields)
+            self.repo.save_state(state)
+
+    def edit_worker(self, **fields: object) -> None:
+        with self.repo.lock():
+            m = self.repo.load_members()
+            m["workers"]["w1"].update(fields)
+            self.repo.save_members(m)
+
+    def test_repos_local_entries_map_to_store_keys(self) -> None:
+        index = repo_index(self.home)
+        self.assertEqual(index["own-demo"], {"name": "Demo", "path": str(self.proj)})
+        self.assertEqual(index["proj-other"]["name"], "NoRemote")
+
+    def test_row_fields_and_idle(self) -> None:
+        r = self.row()
+        self.assertEqual((r["name"], r["branch"], r["worktrees"], r["stage"], r["round"], r["active_workers"], r["light"]),
+                         ("Demo", "feat/x", 2, "s1", 1, 0, "idle"))
+        line = format_row(r)
+        self.assertNotIn("\n", line)
+        for part in ("Demo", "feat/x wt=2", "s1 r1", "active=0", "閒置"):
+            self.assertIn(part, line)
+
+    def test_lights_follow_stage_and_worker_state(self) -> None:
+        self.add_worker("w1")
+        self.assertEqual((self.row()["light"], self.row()["active_workers"]), ("running", 1))
+        self.edit_worker(alert_count=1)
+        self.assertEqual(self.row()["light"], "stuck")
+        self.edit_worker(alert_count=0, status="ready")
+        r = self.row()
+        self.assertEqual((r["light"], r["active_workers"]), ("review", 0))
+        self.assertIn("待驗收", format_row(r))
+        # One worker still running keeps the stage at running, whatever the others have reported.
+        self.add_worker("w2")
+        self.assertEqual(self.row()["light"], "running")
+        with self.repo.lock():
+            m = self.repo.load_members()
+            m["workers"]["w2"]["status"] = "closed"
+            self.repo.save_members(m)
+        self.assertEqual(self.row()["light"], "review")
+        self.edit_stage(last_gate={"pass": True, "round": 1, "attempt": 1, "at": "2026-02-01T00:00:00Z"})
+        self.assertEqual(self.row()["light"], "merge")
+        self.edit_stage(status="round_limit")
+        self.assertEqual(self.row()["light"], "stuck")
+        self.edit_stage(status="halted:owner_required")
+        self.assertEqual(self.row()["light"], "owner")
+
+    def test_escalated_objection_waits_for_the_owner(self) -> None:
+        for wid in ("w1", "w2"):
+            self.add_worker(wid)
+        ruling = post_message(self.repo, "router", ["w1", "w2"], "ruling", "r", push=False)["post"]["seq"]
+        for wid in ("w1", "w2"):
+            post_message(self.repo, wid, ["router"], "objection", "no", reply_to=ruling, push=False)
+        self.assertEqual(self.row()["light"], "owner")
+
+    def test_the_most_urgent_stage_is_shown(self) -> None:
+        self.edit_stage(status="round_limit")
+        self.run_cli("stage-new", "--stage", "s2", "--goal", "g", "--base", "HEAD")
+        r = self.row()
+        self.assertEqual((r["stage"], r["light"], len(r["open_stages"])), ("s1", "stuck", 2))
+        self.assertIn("(+1)", format_row(r))
+
+    def test_unreadable_store_is_reported_in_its_own_row(self) -> None:
+        self.repo.board.write_text('{"seq": 1', encoding="utf-8")
+        self.assertIn("讀取失敗", format_row(self.row()))
+
+    def test_unlisted_project_uses_the_configured_root(self) -> None:
+        (self.home / "repos.local.md").unlink()
+        r = self.row()
+        self.assertEqual((r["name"], r["path"]), ("own-demo", str(self.proj.resolve())))
+
+    def test_cli_needs_no_project_and_writes_json(self) -> None:
+        out = Path(self.tmp.name) / "overview.json"
+        with mock.patch("sa.overview.run_cmd", side_effect=self.git):
+            self.assertEqual(main(["overview", "--json", "--output", str(out)]), 0)
+        self.assertEqual(json.loads(out.read_text(encoding="utf-8"))["projects"][0]["key"], "own-demo")
 
 
 if __name__ == "__main__":
