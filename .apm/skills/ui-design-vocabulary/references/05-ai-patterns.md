@@ -1,123 +1,93 @@
 # AI Patterns (#86–100)
 
-> Source: Topinspo Design Vocabulary (https://topinspo.design/vocabulary) — Synced 2026-12-01
+> 整理為繁體中文原創 UI 工程規格（色票、圓角與間距數值一律繼承專案 `DESIGN.md`）。概念分類參考：https://topinspo.design/vocabulary
 
 ## 86. Prompt Composer / AI 輸入框 [AI Patterns]
-- **ID**: `prompt-composer` | **Problems**: `ai-ui`, `hard-to-name` | **Link**: https://topinspo.design/vocabulary?term=prompt-composer
-- **EN**: The multi-line AI input with attachments, model choice, and a send button built in.
-- **ZH**: 多行输入，附件、模型选择和发送按钮都在框里
-- **Say to AI (EN)**: Turn the one-line input into a composer: a multi-line box with Attach and model chips, plus a round send button.
-- **Say to AI (ZH)**: 把单行输入框改成多行 AI 输入框，左下角放附件和模型选择两个小标签，右下角放圆形发送按钮
-- **Confused with**: `suggested-prompts`, `slash-command`
+- **ID**: `prompt-composer` | **症狀**: `ai-ui`, `hard-to-name`
+- **定義**：整合多行輸入、附件上傳、模型切換與送出按鈕於一體的複合式 AI 輸入容器。
+- **實作指引**：上方為自適應多行文字區，底部左側排列附件與模式小標籤，右側固定主送出／停止按鈕。
+- **易混淆**：`suggested-prompts`、`slash-command`
 
-## 87. Streaming Text / 流式輸出 [AI Patterns]
-- **ID**: `streaming-text` | **Problems**: `ai-ui`, `stiff` | **Link**: https://topinspo.design/vocabulary?term=streaming-text
-- **EN**: Showing the answer word by word as it's generated, instead of all at once.
-- **ZH**: 边生成边显示回答，而不是等全部写完
-- **Say to AI (EN)**: Stream the reply word by word with a blinking caret, so the first words show within 0.15s instead of a blank wait.
-- **Say to AI (ZH)**: 回答改成逐字流式输出并带闪烁光标，第一批字在 0.15 秒内出现，不要先空白等很久再一次给全
-- **Confused with**: `skeleton`, `thinking-disclosure`
+## 87. Streaming Text / 串流輸出 [AI Patterns]
+- **ID**: `streaming-text` | **症狀**: `ai-ui`, `stiff`
+- **定義**：模型生成內容時逐字即時呈現並搭配輕量游標提示，取代長時間空白等待。
+- **實作指引**：首字到達即刻渲染並自動平順捲動，生成結束後移除閃爍游標並顯示操作列。
+- **易混淆**：`skeleton`、`thinking-disclosure`
 
 ## 88. Thinking Disclosure / 折疊思考過程 [AI Patterns]
-- **ID**: `thinking-disclosure` | **Problems**: `ai-ui`, `cramped` | **Link**: https://topinspo.design/vocabulary?term=thinking-disclosure
-- **EN**: Folding the model's reasoning into a small "Thought for 4s" row you can open.
-- **ZH**: 把推理过程折成一行“思考了 4 秒”，想看再展开
-- **Say to AI (EN)**: Fold the reasoning into a single "Thought for 4s" row above the answer that opens on click, so the answer leads.
-- **Say to AI (ZH)**: 把推理过程折成回答上方的一行“思考了 4 秒”，点击才展开，让答案排在最前面先被看到
-- **Confused with**: `tool-call-steps`, `streaming-text`
+- **ID**: `thinking-disclosure` | **症狀**: `ai-ui`, `cramped`
+- **定義**：將冗長的模型推理過程收合為單行「思考耗時」折疊列，讓最終答案優先呈現在眼前。
+- **實作指引**：預設收合置於答案上方，顯示簡短耗時與展開箭頭，點擊才顯示完整推理細節。
+- **易混淆**：`tool-call-steps`、`streaming-text`
 
 ## 89. Citation Pill / 引用標註 [AI Patterns]
-- **ID**: `citation-pill` | **Problems**: `ai-ui`, `muddy` | **Link**: https://topinspo.design/vocabulary?term=citation-pill
-- **EN**: Small numbered markers in the text that link each claim to its source.
-- **ZH**: 正文里的小编号，把每句话和来源连起来
-- **Say to AI (EN)**: Replace raw URLs with numbered citation pills at the end of the claim and a small source card below the reply.
-- **Say to AI (ZH)**: 把正文里的长网址换成句末的小编号引用，回答下方再放一张带标题和网站名的来源小卡片，方便核对
-- **Confused with**: `diff-view`, `popover-vs-tooltip`
+- **ID**: `citation-pill` | **症狀**: `ai-ui`, `muddy`
+- **定義**：以精巧句末編號標記取代正文中的冗長原始網址，並連結至可核對的來源清單。
+- **實作指引**：內文論點末尾放置微型引用編號膠囊，懸停預覽或點擊跳轉，並在回覆下方附精簡來源卡。
+- **易混淆**：`diff-view`、`popover-vs-tooltip`
 
 ## 90. Slash Command / 斜槓指令 [AI Patterns]
-- **ID**: `slash-command` | **Problems**: `ai-ui`, `hard-to-name` | **Link**: https://topinspo.design/vocabulary?term=slash-command
-- **EN**: Typing / in an editor to open a menu of actions right where you're writing.
-- **ZH**: 在编辑器里输入 /，就地弹出操作菜单
-- **Say to AI (EN)**: Let people type / at the cursor to open Summarize, Translate and Rewrite right there, not under Insert ▸ AI.
-- **Say to AI (ZH)**: 支持在光标处输入 / 直接弹出总结、翻译、改写菜单，不用再去顶部菜单栏的插入里一层层翻找
-- **Confused with**: `command-palette`, `prompt-composer`
+- **ID**: `slash-command` | **症狀**: `ai-ui`, `hard-to-name`
+- **定義**：在輸入或編輯游標處鍵入 `/` 就地彈出動作選單，免去切換頂部工具列。
+- **實作指引**：偵測 `/` 觸發跟隨游標的可過濾選單，支援方向鍵選取與 `Enter` 插入或執行動作。
+- **易混淆**：`command-palette`、`prompt-composer`
 
 ## 91. Diff View / 行內對比 [AI Patterns]
-- **ID**: `diff-view` | **Problems**: `ai-ui`, `no-hierarchy` | **Link**: https://topinspo.design/vocabulary?term=diff-view
-- **EN**: Showing an AI edit inline: removed words struck in red, added words in green.
-- **ZH**: 把 AI 的修改标在原文里：删掉的划红线，新加的标绿
-- **Say to AI (EN)**: Show the AI rewrite inline in one line: strike removed words in red, tint added words green, with Accept below.
-- **Say to AI (ZH)**: 把 AI 改写合成一行显示，删掉的词标红划线，新加的词标绿，下面放接受和拒绝两个按钮
-- **Confused with**: `citation-pill`, `semantic-color`
+- **ID**: `diff-view` | **症狀**: `ai-ui`, `no-hierarchy`
+- **定義**：直接在原文脈絡中以語義紅刪除線與語義綠底色標記 AI 改寫內容，並提供接受／拒絕操作。
+- **實作指引**：單一視圖內標示刪減與新增字段，緊鄰底部或行尾提供明確的 Accept 與 Reject 按鈕。
+- **易混淆**：`citation-pill`、`semantic-color`
 
 ## 92. Undo Toast / 可撤銷提示 [AI Patterns]
-- **ID**: `undo-toast` | **Problems**: `ai-ui`, `stiff` | **Link**: https://topinspo.design/vocabulary?term=undo-toast
-- **EN**: Doing the action right away and offering Undo, instead of asking "Are you sure?"
-- **ZH**: 直接执行操作，再给一个撤销，而不是先问“确定吗”
-- **Say to AI (EN)**: Archive the email right away and show a toast with Undo for 5 seconds instead of an "Are you sure?" modal.
-- **Say to AI (ZH)**: 点归档就立刻归档，并弹出一条带撤销按钮的提示停留 5 秒，不要先弹窗问“确定要归档吗”
-- **Confused with**: `modal-vs-drawer`, `press-state`
+- **ID**: `undo-toast` | **症狀**: `ai-ui`, `stiff`
+- **定義**：對可逆操作直接執行並彈出限時「復原」提示條，取代每次都打斷流程的確認彈窗。
+- **實作指引**：執行動作後立即更新畫面，於角落顯示停留數秒的 Toast 並內建可一鍵回滾的 Undo 按鈕。
+- **易混淆**：`modal-vs-drawer`、`press-state`
 
 ## 93. Suggested Prompts / 推薦提問 [AI Patterns]
-- **ID**: `suggested-prompts` | **Problems**: `ai-ui`, `hard-to-name` | **Link**: https://topinspo.design/vocabulary?term=suggested-prompts
-- **EN**: A few ready-made prompts shown on an empty chat, so people know what to ask.
-- **ZH**: 空白对话先给几个现成提问，不用对着输入框发呆
-- **Say to AI (EN)**: On an empty chat, show three suggested prompts as chips under the greeting; tapping one fills the input.
-- **Say to AI (ZH)**: 空白对话时，在问候语下方放 3 个推荐提问标签，比如“总结”“规划行程”，点一下就填进输入框
-- **Confused with**: `empty-state`, `prompt-composer`
+- **ID**: `suggested-prompts` | **症狀**: `ai-ui`, `hard-to-name`
+- **定義**：空白對話狀態下提供 3–4 個具體範例提問膠囊，降低初次使用者的空白頁阻力。
+- **實作指引**：於歡迎語下方呈現精簡提問標籤，點擊直接填入輸入框或立即送出。
+- **易混淆**：`empty-state`、`prompt-composer`
 
-## 94. Tool Call Steps / 工具調用步驟 [AI Patterns]
-- **ID**: `tool-call-steps` | **Problems**: `ai-ui`, `hard-to-name` | **Link**: https://topinspo.design/vocabulary?term=tool-call-steps
-- **EN**: Showing what an agent is doing as a short list of steps with status.
-- **ZH**: 把 Agent 正在做的事列成几步，每步带状态
-- **Say to AI (EN)**: Replace the spinner and raw logs with one row per tool call, each with a status icon and a plain label.
-- **Say to AI (ZH)**: 把转圈和原始日志换成步骤列表，每次工具调用一行，带完成或进行中的状态图标和一句白话说明
-- **Confused with**: `thinking-disclosure`, `streaming-text`
+## 94. Tool Call Steps / 工具呼叫步驟 [AI Patterns]
+- **ID**: `tool-call-steps` | **症狀**: `ai-ui`, `hard-to-name`
+- **定義**：將 Agent 背後執行的多步驟工具呼叫轉譯為帶狀態圖示的白話進度清單。
+- **實作指引**：每次工具呼叫佔一精簡列（進行中／完成／失敗圖示 + 一句白話描述），原始參數折疊隱藏。
+- **易混淆**：`thinking-disclosure`、`streaming-text`
 
 ## 95. Context Chips / 上下文標籤 [AI Patterns]
-- **ID**: `context-chips` | **Problems**: `ai-ui`, `cramped` | **Link**: https://topinspo.design/vocabulary?term=context-chips
-- **EN**: Turning referenced files or snippets into compact removable pills above the prompt so your request stays clean.
-- **ZH**: 把引用的文件收成输入框上方的可删胶囊，不挤占指令正文
-- **Say to AI (EN)**: Display attached files as compact removable context chips (e.g. header.tsx ×) in a neat strip above the prompt text instead of pasting raw file paths inline.
-- **Say to AI (ZH)**: 把引用的文件路径做成紧凑可一键删除的上下文小胶囊（如 header.tsx ×）排在输入框上方，让下面的核心指令保持干净一行
-- **Confused with**: `prompt-composer`, `citation-pill`
+- **ID**: `context-chips` | **症狀**: `ai-ui`, `cramped`
+- **定義**：將附加檔案、選取片段或參考來源收斂成輸入框上方可單獨移除的小膠囊。
+- **實作指引**：以橫排精簡標籤顯示檔名／來源與移除按鈕 `×`，避免長路徑混進使用者指令正文。
+- **易混淆**：`prompt-composer`、`citation-pill`
 
 ## 96. Approval Gate / 人工確認節點 [AI Patterns]
-- **ID**: `approval-gate` | **Problems**: `ai-ui`, `no-hierarchy` | **Link**: https://topinspo.design/vocabulary?term=approval-gate
-- **EN**: Pausing an AI agent with a structured confirmation card before irreversible or external actions run.
-- **ZH**: 高危操作前弹出结构化确认卡，由人点确认再让 AI 执行
-- **Say to AI (EN)**: Before the agent sends external emails or modifies data, pause with a structured approval card listing the exact impact and clear Reject / Approve buttons.
-- **Say to AI (ZH)**: AI 外发或删改等高危动作前，弹出独立结构化确认卡写明影响范围，并配 Reject / Approve 按钮
-- **Confused with**: `tool-call-steps`, `undo-toast`
+- **ID**: `approval-gate` | **症狀**: `ai-ui`, `no-hierarchy`
+- **定義**：Agent 執行外發、刪除或不可逆變更前先暫停，以結構化確認卡列明影響範圍待人工核准。
+- **實作指引**：卡片清楚呈現目標對象、變更內容與明確的「拒絕／核准」按鈕，未核准前不得執行副作用。
+- **易混淆**：`tool-call-steps`、`undo-toast`
 
 ## 97. Structured Output / 結構化輸出 [AI Patterns]
-- **ID**: `structured-output` | **Problems**: `no-hierarchy`, `ai-ui` | **Link**: https://topinspo.design/vocabulary?term=structured-output
-- **EN**: Rendering extracted entities as a typed UI card with direct actions instead of chatty filler prose.
-- **ZH**: 把提取出的日程或数据做成结构化卡片，别吐大段客套废话
-- **Say to AI (EN)**: Render extracted events or receipts as a compact typed card with a direct action button instead of chatty prose.
-- **Say to AI (ZH)**: AI 提取日程、账单等结果时直接渲染成带字段层级与操作按钮的结构化卡片，去掉开头客套废话和散乱长句
-- **Confused with**: `approval-gate`, `tool-call-steps`
+- **ID**: `structured-output` | **症狀**: `no-hierarchy`, `ai-ui`
+- **定義**：將 AI 萃取出的日程、帳單或表單資料渲染為帶明確欄位與按鈕的實體卡片，取代冗長散文。
+- **實作指引**：對高結構度結果採用具視覺層級的卡片元件並附帶直接操作按鈕，刪去多餘開場客套話。
+- **易混淆**：`approval-gate`、`tool-call-steps`
 
 ## 98. Ghost Text / 幽靈補全 [AI Patterns]
-- **ID**: `ghost-text` | **Problems**: `ai-ui`, `cramped` | **Link**: https://topinspo.design/vocabulary?term=ghost-text
-- **EN**: Previewing AI text completions inline in muted gray after the caret with a quiet Tab hint instead of a blocking popup.
-- **ZH**: 把 AI 续写以浅灰接在光标后配 Tab 提示，不弹框挡正文
-- **Say to AI (EN)**: Show inline predictive completions in muted gray after the caret with a quiet Tab cap instead of a blocking popup.
-- **Say to AI (ZH)**: AI 预测补全直接以浅灰字同基线接在光标后，末尾挂极轻 Tab 键帽提示采纳，不弹遮挡下文的下拉菜单
-- **Confused with**: `streaming-text`, `combobox`
+- **ID**: `ghost-text` | **症狀**: `ai-ui`, `cramped`
+- **定義**：在游標後方以同基線弱化灰字預覽 AI 續寫建議，配極輕 `Tab` 提示而不彈框遮擋內容。
+- **實作指引**：與使用者輸入文字同字級同基線銜接，按 `Tab` 採納、繼續打字或按 `Esc` 即自動消失。
+- **易混淆**：`streaming-text`、`combobox`
 
 ## 99. Response Versions / 生成版本切換 [AI Patterns]
-- **ID**: `response-versions` | **Problems**: `ai-ui`, `cramped` | **Link**: https://topinspo.design/vocabulary?term=response-versions
-- **EN**: Keeping regenerated AI drafts inside one message card with a compact ‹ 2/3 › switcher instead of flooding the thread.
-- **ZH**: 重新生成时用 2/3 在原位翻看版本，不覆盖旧稿也不刷屏
-- **Say to AI (EN)**: Keep regenerated AI replies inside one message card with an inline ‹ 2/3 › stepper instead of stacking duplicates.
-- **Say to AI (ZH)**: AI 重新生成时保留单条回复卡，在底部放 ‹ 2/3 › 紧凑步进器原地对照，别堆叠重复消息
-- **Confused with**: `undo-toast`, `structured-output`
+- **ID**: `response-versions` | **症狀**: `ai-ui`, `cramped`
+- **定義**：重新生成 AI 回覆時保留在同張訊息卡片內，以精簡 `‹ 2/3 ›` 切換器原地對照各版本。
+- **實作指引**：不覆蓋舊版也不堆疊重複訊息，於卡片底部提供輕量版本步進器方便前後比較。
+- **易混淆**：`undo-toast`、`structured-output`
 
 ## 100. Voice Input / 語音輸入波形 [AI Patterns]
-- **ID**: `voice-input` | **Problems**: `ai-ui`, `stiff` | **Link**: https://topinspo.design/vocabulary?term=voice-input
-- **EN**: Confirming live audio capture with reactive monochrome waveform bars, elapsed duration, and clear cancel/send controls.
-- **ZH**: 用实时律动的单色声波、等宽计时与取消确认键，反馈语音收音状态
-- **Say to AI (EN)**: Replace static Listening dots with reactive monochrome waveform bars, a tabular timer, and clear cancel/send buttons.
-- **Say to AI (ZH)**: 语音输入条别只放静态红点，改成实时律动的单色微声波条，配等宽计时器和清晰的取消、确认按钮
-- **Confused with**: `prompt-composer`, `streaming-text`
+- **ID**: `voice-input` | **症狀**: `ai-ui`, `stiff`
+- **定義**：收音中以即時律動的單色聲波、等寬計時器與明確取消／確認鍵回饋語音狀態。
+- **實作指引**：以動態微聲波條搭配 `tabular-nums` 錄音秒數取代靜態紅點，並將取消與送出按鈕清楚分開。
+- **易混淆**：`prompt-composer`、`streaming-text`

@@ -1,219 +1,165 @@
 # Color (#21–28), Shape (#29–39) & Depth (#40–47)
 
-> Source: Topinspo Design Vocabulary (https://topinspo.design/vocabulary) — Synced 2026-12-01
+> 整理為繁體中文原創 UI 工程規格（色票、圓角與陰影一律繼承專案 `DESIGN.md`）。概念分類參考：https://topinspo.design/vocabulary
 
 ## 21. Accent / 強調色 [Color]
-- **ID**: `accent` | **Problems**: `no-hierarchy`, `muddy` | **Link**: https://topinspo.design/vocabulary?term=accent
-- **EN**: One color saved for the single most important action.
-- **ZH**: 把颜色只留给最重要的那一个操作
-- **Say to AI (EN)**: Turn secondary actions into neutral white controls and save your one accent color solely for the Publish CTA.
-- **Say to AI (ZH)**: 把筛选、排序等次要按钮退成中性白底细描边，强调色只留给唯一的主按钮 Publish，一眼锁定重点
-- **Confused with**: `semantic-color`, `contrast`
+- **ID**: `accent` | **症狀**: `no-hierarchy`, `muddy`
+- **定義**：將高識別度的強調色集中在畫面上唯一最重要的主要操作。
+- **實作指引**：同區域內僅主按鈕套用專案強調色，篩選、匯出等次要操作全部退為中性表面與細描邊。
+- **易混淆**：`semantic-color`、`contrast`
 
 ## 22. Contrast / 對比度 [Color]
-- **ID**: `contrast` | **Problems**: `muddy` | **Link**: https://topinspo.design/vocabulary?term=contrast
-- **EN**: How clearly text stands out from its background, measured as a ratio.
-- **ZH**: 文字和背景能分得多清楚，用比值来衡量
-- **Say to AI (EN)**: Raise text contrast on white: set titles to #171717 (18:1) and secondary meta to #737373 (4.7:1, above 4.5:1).
-- **Say to AI (ZH)**: 提高白底对比度：标题用 #171717（18:1），次要文字用 #737373（4.7:1，过 4.5:1 底线）
-- **Confused with**: `muted-text`, `accent`
+- **ID**: `contrast` | **症狀**: `muddy`
+- **定義**：前景文字與背景色之間的可讀性比值，屬於無障礙底線。
+- **實作指引**：確保內文與次要說明對背景皆達到 WCAG AA（≥ 4.5:1），大標題與圖形達 ≥ 3:1。
+- **易混淆**：`muted-text`、`accent`
 
 ## 23. Muted Text / 弱化文字 [Color]
-- **ID**: `muted-text` | **Problems**: `no-hierarchy`, `muddy` | **Link**: https://topinspo.design/vocabulary?term=muted-text
-- **EN**: Secondary text in a softer gray, so the main content leads.
-- **ZH**: 次要信息用更浅的灰，让主要内容先被读到
-- **Say to AI (EN)**: Keep comment body #171717, step names and Reply down to #737373, and mute timestamps and counts to #a3a3a3.
-- **Say to AI (ZH)**: 评论正文保持 #171717，作者与操作降到 #737373，时间和回复数退到 #a3a3a3，让正文先跳出来
-- **Confused with**: `contrast`, `hierarchy`
+- **ID**: `muted-text` | **症狀**: `no-hierarchy`, `muddy`
+- **定義**：降低表頭、時間戳與輔助說明的視覺權重，讓核心資料內容先跳出來。
+- **實作指引**：使用 `DESIGN.md` 定義的次要／弱化灰階文字 token，同時守住可讀對比度門檻。
+- **易混淆**：`contrast`、`hierarchy`
 
 ## 24. Semantic Color / 語義色 [Color]
-- **ID**: `semantic-color` | **Problems**: `no-hierarchy` | **Link**: https://topinspo.design/vocabulary?term=semantic-color
-- **EN**: Colors that carry meaning: green for success, amber for warning, red for errors.
-- **ZH**: 带含义的颜色：绿是成功，黄是警告，红是出错
-- **Say to AI (EN)**: Color status pills by meaning: green for Passed, amber for 90% used, red for Failed; keep the rest neutral.
-- **Say to AI (ZH)**: 状态标签按语义上色：通过用绿、90% 额度用琥珀黄、失败用红，卡片其余文字和结构一律保持中性灰
-- **Confused with**: `accent`, `contrast`
+- **ID**: `semantic-color` | **症狀**: `no-hierarchy`
+- **定義**：依系統狀態賦予約定色相（成功綠、警告琥珀、錯誤紅），其餘非狀態元素維持中性。
+- **實作指引**：僅於狀態標籤、告警條與校驗訊息套用專案語義色 token，不把語義色拿來當一般裝飾。
+- **易混淆**：`accent`、`contrast`
 
 ## 25. Tint & Shade / 同色明暗階 [Color]
-- **ID**: `tint-and-shade` | **Problems**: `muddy`, `no-hierarchy` | **Link**: https://topinspo.design/vocabulary?term=tint-and-shade
-- **EN**: Pairing a light tinted surface with a deep shade of the same hue instead of shouting with raw solid fills.
-- **ZH**: 用同一色相的浅底配深字，替代刺眼的纯色块
-- **Say to AI (EN)**: Replace heavy 100% solid fills on status pills, banners, and active tags with a light tint background (~8% hue), a faint matching hairline border, and deep shade text from the same hue.
-- **Say to AI (ZH)**: 把状态标签、提示条和选中态的高饱和纯色底换成同色相的浅底、极细同色描边和深色文字，去掉刺眼色块，保证清晰好读
-- **Confused with**: `accent`, `semantic-color`
+- **ID**: `tint-and-shade` | **症狀**: `muddy`, `no-hierarchy`
+- **定義**：以同色相的淺淡底色搭配深色文字與極淡描邊，取代刺眼的高飽和實心色塊。
+- **實作指引**：狀態膠囊、提示橫幅與選中標籤改採低飽和淺底（約 8–12% 透明）＋同色深字，柔和且清晰。
+- **易混淆**：`accent`、`semantic-color`
 
 ## 26. Disabled State / 禁用態 [Color]
-- **ID**: `disabled-state` | **Problems**: `muddy`, `no-hierarchy` | **Link**: https://topinspo.design/vocabulary?term=disabled-state
-- **EN**: Flattening inactive controls into matte muted surfaces with zero elevation so they never look clickable.
-- **ZH**: 禁用按钮退为浅灰平底并去掉投影，不让人误以为能点
-- **Say to AI (EN)**: Style disabled controls as a flat matte light-gray surface (#f2f2f2) with muted text and zero shadow instead of dimming dark buttons with opacity.
-- **Say to AI (ZH)**: 把禁用控件改成哑光浅灰底（#f2f2f2）、弱化文字并去掉投影，不要只把深色按钮降半透明，让不可点状态与旁边可点控件一眼区分
-- **Confused with**: `muted-text`, `button-hierarchy`
+- **ID**: `disabled-state` | **症狀**: `muddy`, `no-hierarchy`
+- **定義**：將不可操作控制項壓平為無陰影的啞光弱化表面，明確傳達目前不可點擊。
+- **實作指引**：避免只對深色實心按鈕降 `opacity`；改為專案定義的禁用淺底、弱化文字並移除投影與 hover 回饋。
+- **易混淆**：`muted-text`、`button-hierarchy`
 
 ## 27. Destructive Action / 危險操作 [Color]
-- **ID**: `destructive-action` | **Problems**: `no-hierarchy`, `ai-ui` | **Link**: https://topinspo.design/vocabulary?term=destructive-action
-- **EN**: Isolating irreversible actions like Delete behind a divider with restrained crimson styling so users never click them by slip.
-- **ZH**: 把删除等不可逆项用细线隔开并转克制警示红，防止手滑误点
-- **Say to AI (EN)**: Isolate destructive menu items like Delete at the bottom below a hairline divider with restrained crimson text and icon instead of blending them in.
-- **Say to AI (ZH)**: 把操作菜单里的删除项放到底部并用细线留白隔开，文字和图标改用克制警示红，别和常规操作黑字紧挨混排
-- **Confused with**: `semantic-color`, `button-hierarchy`
+- **ID**: `destructive-action` | **症狀**: `no-hierarchy`, `ai-ui`
+- **定義**：將刪除、撤銷等不可逆項目與一般操作隔離，並以克制警示紅標記防誤觸。
+- **實作指引**：選單中的危險操作置於最底部，上方加極細分隔線與留白，文字與圖示套用專案錯誤語義色。
+- **易混淆**：`semantic-color`、`button-hierarchy`
 
 ## 28. Status Dot / 狀態指示點 [Color]
-- **ID**: `status-dot` | **Problems**: `muddy`, `no-hierarchy` | **Link**: https://topinspo.design/vocabulary?term=status-dot
-- **EN**: Pairing a crisp 6px semantic dot with calm neutral text instead of loud full-color status pills.
-- **ZH**: 用 6px 语义小圆点配中性文字，替代满屏喧闹的彩色状态胶囊
-- **Say to AI (EN)**: Replace loud colored status pills with uniform 6px semantic dots, a subtle matching halo, and calm neutral text.
-- **Say to AI (ZH)**: 把大块彩色状态标签换成统一的 6px 语义小圆点配淡色外晕与中性深字，让主标题更清晰
-- **Confused with**: `semantic-color`, `tint-and-shade`
+- **ID**: `status-dot` | **症狀**: `muddy`, `no-hierarchy`
+- **定義**：在密集表格或清單中，以 6px 語義圓點搭配中性文字取代滿屏彩色膠囊。
+- **實作指引**：每列狀態改用統一大小語義圓點配一般內文字色，降低視覺噪音並突顯主欄位內容。
+- **易混淆**：`semantic-color`、`tint-and-shade`
 
 ## 29. Border Radius / 圓角 [Shape]
-- **ID**: `border-radius` | **Problems**: `muddy` | **Link**: https://topinspo.design/vocabulary?term=border-radius
-- **EN**: How rounded the corners are. Smaller, consistent radii look more precise.
-- **ZH**: 边角有多圆，小一点、统一一点会更利落
-- **Say to AI (EN)**: Unify corners to one crisp system: 12px on the card and 8px on inputs and buttons instead of 24px and pills.
-- **Say to AI (ZH)**: 把圆角收到同一套克制体系：卡片统一用 12px，输入框和按钮用 8px，去掉 24px 大圆角与胶囊
-- **Confused with**: `concentric-radius`, `nested-cards`
+- **ID**: `border-radius` | **症狀**: `muddy`
+- **定義**：統一全站容器、輸入框與按鈕的圓角尺度，讓介面呈現克制且一致的輪廓。
+- **實作指引**：嚴格套用專案 `DESIGN.md` 的圓角階梯（外層容器 ≥ 內層控制項），消除混雜的大膠囊與過大圓角。
+- **易混淆**：`concentric-radius`、`nested-cards`
 
 ## 30. Concentric Radius / 同心圓角 [Shape]
-- **ID**: `concentric-radius` | **Problems**: `muddy` | **Link**: https://topinspo.design/vocabulary?term=concentric-radius
-- **EN**: A nested corner's radius equals the outer radius minus the padding between them.
-- **ZH**: 内层圆角等于外层圆角减去两者之间的间距
-- **Say to AI (EN)**: Set the inner cover radius to outer radius minus padding (20 − 10 = 10px) so the corner gap stays uniform.
-- **Say to AI (ZH)**: 把内图圆角设成外卡片圆角减去内边距（20 − 10 = 10px），让四角缝隙与直边一样匀称
-- **Confused with**: `border-radius`, `padding`
+- **ID**: `concentric-radius` | **症狀**: `muddy`
+- **定義**：嵌套元件的內層圓角應等於外層圓角減去兩者內邊距，確保四角間隙均勻。
+- **實作指引**：依 `innerRadius = max(0, outerRadius - padding)` 計算卡片內縮圖或內框圓角，不直接複製相同圓角值。
+- **易混淆**：`border-radius`、`padding`
 
 ## 31. Nested Cards / 卡片套娃 [Shape]
-- **ID**: `nested-cards` | **Problems**: `muddy`, `cramped` | **Link**: https://topinspo.design/vocabulary?term=nested-cards
-- **EN**: Cards inside cards inside cards. Each layer adds a border, a shadow, and lost space.
-- **ZH**: 卡片里套卡片，每多一层就多一圈边框、阴影和浪费的空间
-- **Say to AI (EN)**: Flatten to one card: remove the nested borders and shadows, and group the rows with space and one hairline.
-- **Say to AI (ZH)**: 压平成单层卡片，去掉里面多余的嵌套边框与阴影，用留白和一条 0.5px 细线自然分开各组信息
-- **Confused with**: `hairline-border`, `divider-vs-space`
+- **ID**: `nested-cards` | **症狀**: `muddy`, `cramped`
+- **定義**：避免在卡片內層層嵌套多餘邊框與陰影，導致畫面擁擠且視覺沉重。
+- **實作指引**：壓平為單層外框，移除內層多餘卡片邊框與陰影，改用留白或單條極淡細線分隔區塊。
+- **易混淆**：`hairline-border`、`divider-vs-space`
 
 ## 32. Hairline Border / 極細描邊 [Shape]
-- **ID**: `hairline-border` | **Problems**: `muddy` | **Link**: https://topinspo.design/vocabulary?term=hairline-border
-- **EN**: A very thin, low-contrast border that outlines without weighing anything down.
-- **ZH**: 很细、很淡的边框，勾出轮廓又不显得重
-- **Say to AI (EN)**: Replace the heavy 1.5px #a3a3a3 border with a crisp 0.5px rgb(0 0 0 / 10%) hairline without adding shadow.
-- **Say to AI (ZH)**: 把 1.5px 的 #a3a3a3 粗边框换成 0.5px、10% 黑的极细描边，不额外加阴影，轮廓更轻巧
-- **Confused with**: `layered-shadow`, `divider-vs-space`
+- **ID**: `hairline-border` | **症狀**: `muddy`
+- **定義**：以低對比極細邊框輕巧勾勒容器輪廓，取代厚重深灰邊線。
+- **實作指引**：將粗重邊框替換為專案 `DESIGN.md` 的低對比細描邊 token，無需額外堆疊陰影。
+- **易混淆**：`layered-shadow`、`divider-vs-space`
 
 ## 33. Optical Alignment / 視覺對齊 [Shape]
-- **ID**: `optical-alignment` | **Problems**: `muddy` | **Link**: https://topinspo.design/vocabulary?term=optical-alignment
-- **EN**: Nudging a shape so it looks centered, even if the math says it already is.
-- **ZH**: 把图形挪一点点，让它看起来居中，而不只是数值上居中
-- **Say to AI (EN)**: The play icon looks left-heavy in its circle; nudge it 3px right so its visual weight sits dead center.
-- **Say to AI (ZH)**: 圆按钮里的播放三角看着偏左，向右微调 3px，让视觉重心而不是外框几何中心落在圆心正中
-- **Confused with**: `concentric-radius`, `padding`
+- **ID**: `optical-alignment` | **症狀**: `muddy`
+- **定義**：針對非對稱圖形（如播放三角形）微調位移，使視覺重心而非幾何外框落在中心。
+- **實作指引**：對視覺偏重的圖示依方向微調 1–2px 偏移，確保在圓形或方形按鈕中看起來真正置中。
+- **易混淆**：`concentric-radius`、`padding`
 
 ## 34. Avatar Stack / 疊加頭像組 [Shape]
-- **ID**: `avatar-stack` | **Problems**: `cramped`, `hard-to-name` | **Link**: https://topinspo.design/vocabulary?term=avatar-stack
-- **EN**: Overlapping collaborator avatars with a crisp white cutout ring and overflow counter to save horizontal space.
-- **ZH**: 多人头像负间距叠放并加白边切割，省空间又不粘连
-- **Say to AI (EN)**: Group the collaborator avatars into an overlapping stack (-8px margin) with a crisp 2px white ring around each circle and a compact +3 overflow badge at the end.
-- **Say to AI (ZH)**: 把平铺的成员头像收拢成负间距（-8px）叠加头像组，每颗外圈加 2px 白色切割边避免粘连，多余人数用末尾 +3 胶囊收口
-- **Confused with**: `gap`, `border-radius`
+- **ID**: `avatar-stack` | **症狀**: `cramped`, `hard-to-name`
+- **定義**：多名協作者頭像採負間距重疊並加底色切割外環，末尾以 `+N` 收斂節省橫向空間。
+- **實作指引**：頭像群組設負水平間距，每顆加與背景同色的 2px 外環防粘連，超出上限以精簡計數膠囊收尾。
+- **易混淆**：`gap`、`border-radius`
 
-## 35. Icon Container / 圖標容器 [Shape]
-- **ID**: `icon-container` | **Problems**: `muddy`, `no-hierarchy` | **Link**: https://topinspo.design/vocabulary?term=icon-container
-- **EN**: Placing varied icons inside uniform soft-tinted square tiles so list rows share a steady, grounded left edge.
-- **ZH**: 把形状各异的图标装进统一圆角底托，左侧纵轴整齐稳重
-- **Say to AI (EN)**: Place each list icon inside a uniform 30×30 rounded tile (8px radius, soft gray fill, hairline inner border) so varied silhouettes align cleanly down the column.
-- **Say to AI (ZH)**: 把列表里裸放的图标装进统一 30×30 浅灰圆角底托（8px 圆角 + 极细内描边），让不同形状图标视觉重量统一
-- **Confused with**: `optical-alignment`, `avatar-stack`
+## 35. Icon Container / 圖示容器 [Shape]
+- **ID**: `icon-container` | **症狀**: `muddy`, `no-hierarchy`
+- **定義**：將外型輪廓不一的圖示放進統一尺寸的淺底圓角方格，讓列表左緣齊整穩重。
+- **實作指引**：清單項目左側建立固定寬高（如 28–32px）淺色底托並繼承專案圓角，內置圖示置中呈現。
+- **易混淆**：`optical-alignment`、`avatar-stack`
 
 ## 36. Badge Counter / 數字角標 [Shape]
-- **ID**: `badge-counter` | **Problems**: `cramped`, `muddy` | **Link**: https://topinspo.design/vocabulary?term=badge-counter
-- **EN**: Capping large counts at 99+ in an adaptive pill and hiding zero badges so navigation stays crisp and scannable.
-- **ZH**: 数字角标超 99 封顶且自适应撑开，数量为 0 直接隐藏
-- **Say to AI (EN)**: Cap notification counters at 99+ inside a height-locked adaptive pill (tabular-nums), use calm neutral tones for secondary counts, and hide the badge completely when count is 0.
-- **Say to AI (ZH)**: 把数字角标改成定高自适应胶囊（等宽数字），超 99 封顶为 99+，数量为 0 直接隐藏不占噪点
-- **Confused with**: `tabular-numbers`, `avatar-stack`
+- **ID**: `badge-counter` | **症狀**: `cramped`, `muddy`
+- **定義**：側欄與分頁數字角標採用等寬自適應膠囊，超過 99 顯示 `99+`，為 0 時直接隱藏。
+- **實作指引**：角標開啟 `tabular-nums` 與最小寬度定高設定，次要計數使用中性淺底，零值不渲染元素。
+- **易混淆**：`tabular-numbers`、`avatar-stack`
 
 ## 37. Aspect Ratio / 畫幅比例 [Shape]
-- **ID**: `aspect-ratio` | **Problems**: `cramped`, `muddy` | **Link**: https://topinspo.design/vocabulary?term=aspect-ratio
-- **EN**: Locking media frames to a consistent ratio with cover cropping so artwork never stretches and card grids stay flush.
-- **ZH**: 统一卡片图片长宽比并居中无损裁切，画面不变形且底边齐平
-- **Say to AI (EN)**: Lock media cards to a uniform 4:3 aspect-ratio with object-fit: cover so images never stretch and adjacent card baselines align flush.
-- **Say to AI (ZH)**: 给卡片图片统一锁死 4:3 比例并加 object-fit: cover 居中裁切，别硬拉宽高导致变形与参差不齐
-- **Confused with**: `line-clamp`, `border-radius`
+- **ID**: `aspect-ratio` | **症狀**: `cramped`, `muddy`
+- **定義**：鎖定媒體容器長寬比並採居中裁切，防止圖片拉扯變形與網格高低不齊。
+- **實作指引**：對卡片圖片外框套用統一 `aspect-ratio`（如 `16/9` 或 `4/3`）搭配 `object-cover`。
+- **易混淆**：`line-clamp`、`border-radius`
 
 ## 38. Segmented Bar / 分段占比條 [Shape]
-- **ID**: `segmented-bar` | **Problems**: `cramped`, `no-hierarchy` | **Link**: https://topinspo.design/vocabulary?term=segmented-bar
-- **EN**: Combining multiple category proportions into one segmented capsule track with crisp gaps and a compact legend.
-- **ZH**: 把多项占比合进单条分段胶囊，留 2px 间隙并配一行紧凑图例
-- **Say to AI (EN)**: Merge stacked bars into one 8px segmented capsule with 2px gaps, pill outer caps, 2px inner radii, and one legend row.
-- **Say to AI (ZH)**: 把多条独立进度条合进单条 8px 分段胶囊，段间留 2px 间隙并配外大内小圆角与底部一行紧凑图例
-- **Confused with**: `step-indicator`, `status-dot`
+- **ID**: `segmented-bar` | **症狀**: `cramped`, `no-hierarchy`
+- **定義**：將多項分類占比整合進單條細長分段條，以極小間隙區隔並配一行精簡圖例。
+- **實作指引**：取代多條獨立進度條，改為單行 Flex 分段軌道（段間留 2px 縫隙）搭配底部精簡圖例與等寬數值。
+- **易混淆**：`step-indicator`、`status-dot`
 
 ## 39. Sparkline / 迷你趨勢線 [Shape]
-- **ID**: `sparkline` | **Problems**: `cramped`, `no-hierarchy` | **Link**: https://topinspo.design/vocabulary?term=sparkline
-- **EN**: Stripping axes and gridlines from small metric cards so one clean inline curve communicates the trend at a glance.
-- **ZH**: 去掉小卡片里的坐标轴与网格线，用一条迷你曲线直观呈现走势
-- **Say to AI (EN)**: Strip axes, ticks, and gridlines inside compact KPI cards, leaving a clean 1.5px monochrome sparkline with an end dot.
-- **Say to AI (ZH)**: 紧凑指标卡里去掉纵横坐标轴、刻度和网格线，只保留 1.5px 单色迷你趋势线、淡灰底部渐变和末端当前点
-- **Confused with**: `segmented-bar`, `bento-grid`
+- **ID**: `sparkline` | **症狀**: `cramped`, `no-hierarchy`
+- **定義**：在小型 KPI 卡片內去除座標軸與網格線，只留單條簡潔曲線呈現走勢。
+- **實作指引**：移除軸線、刻度與背景格線，僅保留細趨勢折線與末端當前點標記。
+- **易混淆**：`segmented-bar`、`bento-grid`
 
 ## 40. Layered Shadow / 多層陰影 [Depth]
-- **ID**: `layered-shadow` | **Problems**: `muddy` | **Link**: https://topinspo.design/vocabulary?term=layered-shadow
-- **EN**: Several faint shadows stacked together, so a lifted card looks soft instead of smudged.
-- **ZH**: 几层很淡的阴影叠在一起，浮起来但不发脏
-- **Say to AI (EN)**: Replace the single dark smudge with 4 faint shadow layers (1, 3, 6, 12px at 5%) plus a soft hairline ring.
-- **Say to AI (ZH)**: 把单层黑影换成 4 层极淡投影（1/3/6/12px，5% 透明）加细描边，浮起更通透
-- **Confused with**: `hairline-border`, `scrim`
+- **ID**: `layered-shadow` | **症狀**: `muddy`
+- **定義**：疊加多層低透明度投影，讓浮起元素顯得通透柔和而不發髒。
+- **實作指引**：以專案定義的多層柔陰影搭配極細描邊取代單層重黑投影。
+- **易混淆**：`hairline-border`、`scrim`
 
 ## 41. Scrim / 遮罩層 [Depth]
-- **ID**: `scrim` | **Problems**: `muddy`, `no-hierarchy` | **Link**: https://topinspo.design/vocabulary?term=scrim
-- **EN**: A translucent dark veil behind a dialog that dims the page so focus stays in front.
-- **ZH**: 弹窗背后盖一层半透明深色遮罩，压暗页面让视线聚焦
-- **Say to AI (EN)**: Add a 26% dark scrim behind the open modal so the page recedes and focus locks onto the dialog.
-- **Say to AI (ZH)**: 给弹窗背后加一层 26% 透明度的深色遮罩，压暗底层列表，让视线一眼锁定在弹窗上
-- **Confused with**: `layered-shadow`, `modal-vs-drawer`
+- **ID**: `scrim` | **症狀**: `muddy`, `no-hierarchy`
+- **定義**：在彈窗後方鋪設半透明深色遮罩，壓暗背景並引導視線聚焦於前景對話框。
+- **實作指引**：開啟 Modal 時背景加克制半透明深色遮罩（可選微幅 `backdrop-blur`），點擊遮罩或 `Esc` 可關閉。
+- **易混淆**：`layered-shadow`、`modal-vs-drawer`
 
 ## 42. Edge Fade / 邊緣漸隱 [Depth]
-- **ID**: `edge-fade` | **Problems**: `cramped`, `muddy` | **Link**: https://topinspo.design/vocabulary?term=edge-fade
-- **EN**: A soft gradient mask on scrollable edges that prevents harsh text cuts and hints at more content.
-- **ZH**: 用渐隐遮罩柔化滚动边缘，既不截断文字又提示可滑动
-- **Say to AI (EN)**: Fade the right 56px of the horizontal chip bar with a CSS mask-image gradient so overflowing tags never clip mid-word.
-- **Say to AI (ZH)**: 给横向标签栏右侧加 56px 的 mask-image 渐隐遮罩，避免文字在边缘被生硬截断，同时暗示可以滑动
-- **Confused with**: `line-clamp`, `scrim`
+- **ID**: `edge-fade` | **症狀**: `cramped`, `muddy`
+- **定義**：於橫向或縱向捲動容器邊緣加漸隱遮罩，柔化截斷並暗示尚有更多內容。
+- **實作指引**：對可捲動標籤列邊緣套用 CSS `mask-image` 線性漸層淡出，避免文字在框邊被硬切。
+- **易混淆**：`line-clamp`、`scrim`
 
-## 43. Sticky Header / 吸頂層級 [Depth]
-- **ID**: `sticky-header` | **Problems**: `muddy`, `hard-to-name` | **Link**: https://topinspo.design/vocabulary?term=sticky-header
-- **EN**: Adding a subtle hairline and soft downward shadow to a pinned header once content scrolls underneath.
-- **ZH**: 列表滚动时顶栏固定在顶部，用细边和轻投影压住内容
-- **Say to AI (EN)**: Give the pinned sticky header an opaque background, a 0.5px bottom hairline, and a soft downward shadow once scrolled so passing rows visibly tuck underneath instead of colliding.
-- **Say to AI (ZH)**: 给列表顶栏加上 position: sticky 与不透明背景，在内容向下滚动时浮出 0.5px 底边线和轻柔下投影，让顶栏稳稳压住下方内容
-- **Confused with**: `layered-shadow`, `edge-fade`
+## 43. Sticky Header / 吸頂表頭 [Depth]
+- **ID**: `sticky-header` | **症狀**: `muddy`, `hard-to-name`
+- **定義**：表格或清單向下捲動時固定頂欄，浮出極細底邊與輕微下投影穩穩壓住內容。
+- **實作指引**：表頭設 `position: sticky; top: 0` 與不透明表面背景，捲動後顯示細底邊線防文字重疊。
+- **易混淆**：`layered-shadow`、`edge-fade`
 
 ## 44. Floating Bar / 懸浮操作欄 [Depth]
-- **ID**: `floating-bar` | **Problems**: `cramped`, `hard-to-name` | **Link**: https://topinspo.design/vocabulary?term=floating-bar
-- **EN**: An elevated action pill that rises at the bottom on multi-select so bulk tools stay close without crowding the header.
-- **ZH**: 多选时在底部浮起操作胶囊，就近批处理又不挤占顶栏
-- **Say to AI (EN)**: Keep the header clean and reveal a floating dark action bar (2 selected · Archive · Delete) with a soft elevated shadow at the bottom when items are checked.
-- **Say to AI (ZH)**: 多选条目时不在顶栏硬塞按钮，改为在底部浮起一层带柔和投影的深色悬浮操作胶囊（计数 + 批量操作）
-- **Confused with**: `sticky-header`, `layered-shadow`
+- **ID**: `floating-bar` | **症狀**: `cramped`, `hard-to-name`
+- **定義**：多選清單項目時在底部浮出情境操作條，避免在頂部工具列常駐一堆批量按鈕。
+- **實作指引**：有勾選項目時於視窗底部居中浮出高對比操作膠囊（顯示已選數量、主要批量動作與取消選擇）。
+- **易混淆**：`sticky-header`、`layered-shadow`
 
 ## 45. Card Stack / 層疊堆疊 [Depth]
-- **ID**: `card-stack` | **Problems**: `cramped`, `muddy` | **Link**: https://topinspo.design/vocabulary?term=card-stack
-- **EN**: Tucking queued cards behind the front item with stepped scale and offset instead of flat vertical piles.
-- **ZH**: 多条卡片按逐级缩小收叠在后方，既省空间又有前后景深
-- **Say to AI (EN)**: Stack queued alerts into a 3-layer deck scaling back cards to 0.94 and 0.88 with slight offset instead of a flat pile.
-- **Say to AI (ZH)**: 把多条通知收叠成前后 3 层卡片，后两张逐级缩小到 0.94 和 0.88 并微露顶边，别平铺占满
-- **Confused with**: `layered-shadow`, `floating-bar`
+- **ID**: `card-stack` | **症狀**: `cramped`, `muddy`
+- **定義**：將多條排隊通知或卡片逐級微縮收疊在後方，節省版面並建立前後景深。
+- **實作指引**：限制前景只展開最新 1 張，後方 2 張遞減縮放並微露邊緣，點擊或懸停時展開全部。
+- **易混淆**：`layered-shadow`、`floating-bar`
 
 ## 46. Drag Lift / 拖拽浮起 [Depth]
-- **ID**: `drag-lift` | **Problems**: `muddy`, `stiff` | **Link**: https://topinspo.design/vocabulary?term=drag-lift
-- **EN**: Elevating a grabbed row off the surface with layered shadow while exposing a recessed dashed slot underneath.
-- **ZH**: 拖动条目时微微放大浮起，原位露出虚线凹槽并让邻项轻退拉开景深
-- **Say to AI (EN)**: Lift dragged items with 1.03x scale and layered shadow, expose a dashed origin slot beneath, and dim sibling rows.
-- **Say to AI (ZH)**: 拖拽列表行时让当前项微放大并加多层浮起阴影，原位露出浅灰虚线凹槽，其余邻项轻微降透明度拉开前后景深
-- **Confused with**: `layered-shadow`, `card-stack`
+- **ID**: `drag-lift` | **症狀**: `muddy`, `stiff`
+- **定義**：拖曳排序時將抓起的項目微放大並浮起投影，原位顯示虛線凹槽提示落點。
+- **實作指引**：拖曳中給予微幅縮放與浮起陰影，原位置改為虛線佔位框，其餘相鄰項目輕微退讓。
+- **易混淆**：`layered-shadow`、`card-stack`
 
-## 47. Sticky Column / 凍結首列 [Depth]
-- **ID**: `sticky-column` | **Problems**: `no-hierarchy`, `hard-to-name` | **Link**: https://topinspo.design/vocabulary?term=sticky-column
-- **EN**: Pinning the leftmost identifier column during horizontal table scroll so metrics never lose their row context.
-- **ZH**: 宽表横向滚动时固定首列名称并加细缝投影，数值始终有归属
-- **Say to AI (EN)**: Pin the first table column with position: sticky; left: 0 and reveal a 0.5px seam and soft shadow while scrolled.
-- **Say to AI (ZH)**: 宽表首列设为 sticky 固定在左侧，横向滚动时浮出 0.5px 细缝与轻柔右投影，防止名称滚出视野
-- **Confused with**: `sticky-header`, `edge-fade`
+## 47. Sticky Column / 凍結欄位 [Depth]
+- **ID**: `sticky-column` | **症狀**: `no-hierarchy`, `hard-to-name`
+- **定義**：寬表格橫向捲動時固定首欄識別名稱（或最右操作欄），並於捲動邊界顯示細縫投影。
+- **實作指引**：目標欄設 `position: sticky`（`left: 0` 或 `right: 0`）配不透明底色與邊界細線陰影。
+- **易混淆**：`sticky-header`、`edge-fade`

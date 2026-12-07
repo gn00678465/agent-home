@@ -1,203 +1,153 @@
 # Layout & UI (#61–85)
 
-> Source: Topinspo Design Vocabulary (https://topinspo.design/vocabulary) — Synced 2026-12-01
+> 整理為繁體中文原創 UI 工程規格（色票、圓角與間距數值一律繼承專案 `DESIGN.md`）。概念分類參考：https://topinspo.design/vocabulary
 
 ## 61. Button Hierarchy / 按鈕主次 [Layout & UI]
-- **ID**: `button-hierarchy` | **Problems**: `no-hierarchy` | **Link**: https://topinspo.design/vocabulary?term=button-hierarchy
-- **EN**: One primary button per area; secondary actions step down to outline or text.
-- **ZH**: 一个区域只有一个主按钮，次要操作退成描边或文字链接
-- **Say to AI (EN)**: Keep Start free trial as the one solid button and turn Book a demo into a plain text link right beside it.
-- **Say to AI (ZH)**: 开始试用保留为唯一的实心主按钮，预约演示改成旁边的一行文字链接，让下一步只有一个明显选择
-- **Confused with**: `accent`, `hierarchy`
+- **ID**: `button-hierarchy` | **症狀**: `no-hierarchy`
+- **定義**：每個操作區只保留一個實心主按鈕，其餘次要動作降級為描邊按鈕或純文字連結。
+- **實作指引**：盤點區域內所有動作，唯一首要任務用主按鈕樣式，次要動作退為描邊或幽靈按鈕。
+- **易混淆**：`accent`、`hierarchy`
 
 ## 62. Touch Target / 點擊熱區 [Layout & UI]
-- **ID**: `touch-target` | **Problems**: `cramped`, `hard-to-name` | **Link**: https://topinspo.design/vocabulary?term=touch-target
-- **EN**: Keeping an icon visually small while giving its clickable hitbox at least 40×40px.
-- **ZH**: 保持图标纤细，但把周围的可点击区域扩大到至少 40px
-- **Say to AI (EN)**: Keep the toolbar icons crisp at 15px, but expand each icon button's hit area to 40×40px so tapping never feels cramped.
-- **Say to AI (ZH)**: 顶部图标保持 15px 纤细视觉，但把每个按钮的可点击热区扩大到 40×40px，点按更顺手不容易误触
-- **Confused with**: `padding`, `gap`
+- **ID**: `touch-target` | **症狀**: `cramped`, `hard-to-name`
+- **定義**：維持圖示視覺纖細，但將實際可點擊區域擴大至至少 40×40px，降低誤點率。
+- **實作指引**：小圖示外層按鈕保留足夠內距或最小寬高（≥ 40px），兼顧視覺輕盈與好點。
+- **易混淆**：`padding`、`gap`
 
 ## 63. Empty State / 空狀態 [Layout & UI]
-- **ID**: `empty-state` | **Problems**: `hard-to-name` | **Link**: https://topinspo.design/vocabulary?term=empty-state
-- **EN**: What a screen shows before there's any data: what this is, and how to start.
-- **ZH**: 还没有数据时的页面，说清这是什么、怎么开始
-- **Say to AI (EN)**: Replace the bare empty text with a small icon, one line explaining what goes here, and a New collection button.
-- **Say to AI (ZH)**: 把光秃秃的一行空提示补成小图标、一句说明这里放什么，再加一个“新建收藏夹”按钮引导下一步
-- **Confused with**: `skeleton`, `inline-validation`
+- **ID**: `empty-state` | **症狀**: `hard-to-name`
+- **定義**：無資料或篩選無結果時的引導畫面，說清原因並提供直接的下一步操作。
+- **實作指引**：以精簡圖示、一句白話說明與單一明確行動按鈕（如「重設篩選」或「新增項目」）取代光禿文字。
+- **易混淆**：`skeleton`、`inline-validation`
 
 ## 64. Inline Validation / 即時校驗 [Layout & UI]
-- **ID**: `inline-validation` | **Problems**: `hard-to-name` | **Link**: https://topinspo.design/vocabulary?term=inline-validation
-- **EN**: Showing an error right under the field it belongs to, as soon as it's clear.
-- **ZH**: 报错直接出现在对应输入框下面，不用回头找
-- **Say to AI (EN)**: Show the mismatch error right under the Confirm field and outline that field in red, not at the top of the card.
-- **Say to AI (ZH)**: 把“两次密码不一致”的报错直接放到确认密码框下方，并把这个输入框描红，不要只在卡片顶部提示
-- **Confused with**: `empty-state`, `proximity`
+- **ID**: `inline-validation` | **症狀**: `hard-to-name`
+- **定義**：將欄位錯誤訊息直接顯示在該輸入框正下方，無需回到表單頂部對照。
+- **實作指引**：於出錯欄位下方以語義錯誤色顯示具體修正提示，並將該欄位描邊轉為錯誤狀態且綁定 `aria-describedby`。
+- **易混淆**：`empty-state`、`proximity`
 
 ## 65. Skeleton / 骨架屏 [Layout & UI]
-- **ID**: `skeleton` | **Problems**: `hard-to-name` | **Link**: https://topinspo.design/vocabulary?term=skeleton
-- **EN**: Gray placeholders in the shape of the content while it loads.
-- **ZH**: 加载时先按内容的形状显示灰色占位
-- **Say to AI (EN)**: While the post loads, show placeholders in its final layout (avatar, name, two lines) instead of a spinner.
-- **Say to AI (ZH)**: 内容加载时按最终布局显示灰色占位（头像、名字、两行正文），不要在空卡片里转圈，加载完原位替换
-- **Confused with**: `empty-state`, `streaming-text`
+- **ID**: `skeleton` | **症狀**: `hard-to-name`
+- **定義**：資料載入期間以貼近最終版面形狀的灰色佔位塊呈現，減少版面跳動感。
+- **實作指引**：依實際元件結構（頭像、標題行、內文行）繪製輕柔脈動佔位，取代整頁空白配單一轉圈圖示。
+- **易混淆**：`empty-state`、`streaming-text`
 
 ## 66. Popover vs. Tooltip / 浮層與提示 [Layout & UI]
-- **ID**: `popover-vs-tooltip` | **Problems**: `hard-to-name` | **Link**: https://topinspo.design/vocabulary?term=popover-vs-tooltip
-- **EN**: A tooltip only labels something. Anything you can click belongs in a popover.
-- **ZH**: 提示只放一句说明，能点的东西放进浮层
-- **Say to AI (EN)**: Keep tooltips to a short label, and put the share link field and Copy button in a popover that stays open.
-- **Say to AI (ZH)**: 提示只放一句短说明，分享链接和复制按钮放进点击展开、常驻不消失的浮层里
-- **Confused with**: `modal-vs-drawer`, `command-palette`
+- **ID**: `popover-vs-tooltip` | **症狀**: `hard-to-name`
+- **定義**：Tooltip 只用於純文字簡短標註；凡包含按鈕、輸入框或連結的互動內容都必須放進 Popover。
+- **實作指引**：可點擊或可複製的內容改為點擊開啟、可駐留互動的 Popover，勿塞進懸停即消失的 Tooltip。
+- **易混淆**：`modal-vs-drawer`、`command-palette`
 
 ## 67. Modal vs. Drawer / 彈窗與抽屜 [Layout & UI]
-- **ID**: `modal-vs-drawer` | **Problems**: `hard-to-name` | **Link**: https://topinspo.design/vocabulary?term=modal-vs-drawer
-- **EN**: A modal interrupts everything. A drawer slides in from the side and keeps the page in view.
-- **ZH**: 弹窗会打断一切，抽屉从侧边滑出，页面还看得见
-- **Say to AI (EN)**: Open task details in a drawer on the right so the task list stays readable, and save modals for confirmations.
-- **Say to AI (ZH)**: 任务详情改成从右侧滑出的抽屉，左边的任务列表依然看得清，居中弹窗只留给需要确认的操作
-- **Confused with**: `popover-vs-tooltip`, `shared-element`
+- **ID**: `modal-vs-drawer` | **症狀**: `hard-to-name`
+- **定義**：彈窗會中斷整個頁面流程；抽屜自側邊滑出，讓使用者在檢視詳情或篩選時仍看得見背景列表。
+- **實作指引**：列表詳情與複雜篩選優先採用右側 Drawer；居中 Modal 只留給關鍵確認或獨立建立流程。
+- **易混淆**：`popover-vs-tooltip`、`shared-element`
 
 ## 68. Tabs vs. Segmented / 標籤頁與分段器 [Layout & UI]
-- **ID**: `tabs-vs-segmented` | **Problems**: `hard-to-name`, `no-hierarchy` | **Link**: https://topinspo.design/vocabulary?term=tabs-vs-segmented
-- **EN**: Tabs switch between pages. A segmented control switches the view of the same data.
-- **ZH**: 标签页切换不同页面，分段器切换同一份数据的视图
-- **Say to AI (EN)**: Keep Overview, Reports and Settings as tabs, and make 7D, 30D and 90D a small segmented control by the number.
-- **Say to AI (ZH)**: 页面切换保留为标签页，7D、30D、90D 改成数字旁边的小分段器，别让它看起来像第二排导航
-- **Confused with**: `switch-vs-checkbox`, `button-hierarchy`
+- **ID**: `tabs-vs-segmented` | **症狀**: `hard-to-name`, `no-hierarchy`
+- **定義**：標籤頁切換不同功能頁；分段器切換同一份資料的不同檢視模式或區間。
+- **實作指引**：頂層頁面導覽用 Tabs，列表檢視切換（如表格／卡片）或時間區間用精巧 Segmented Control。
+- **易混淆**：`switch-vs-checkbox`、`button-hierarchy`
 
 ## 69. Switch vs. Checkbox / 開關與複選框 [Layout & UI]
-- **ID**: `switch-vs-checkbox` | **Problems**: `hard-to-name` | **Link**: https://topinspo.design/vocabulary?term=switch-vs-checkbox
-- **EN**: A switch takes effect immediately. A checkbox waits until you submit.
-- **ZH**: 开关立刻生效，复选框要等提交才生效
-- **Say to AI (EN)**: Use a switch for Auto-save because it applies right away, and a checkbox for terms that only count on Save.
-- **Say to AI (ZH)**: 自动保存用开关，拨一下立刻生效；同意条款用复选框，点了保存才算数，别把控件用反
-- **Confused with**: `tabs-vs-segmented`, `inline-validation`
+- **ID**: `switch-vs-checkbox` | **症狀**: `hard-to-name`
+- **定義**：開關代表撥動即刻生效的設定；複選框用於多選或需按提交才生效的表單選項。
+- **實作指引**：即時切換功能改用 Switch；需搭配「儲存」按鈕或批次勾選列表則使用 Checkbox。
+- **易混淆**：`tabs-vs-segmented`、`inline-validation`
 
 ## 70. Command Palette / 命令面板 [Layout & UI]
-- **ID**: `command-palette` | **Problems**: `hard-to-name` | **Link**: https://topinspo.design/vocabulary?term=command-palette
-- **EN**: A searchable list of every action, opened with ⌘K.
-- **ZH**: 按 ⌘K 打开，可以搜索所有操作的列表
-- **Say to AI (EN)**: Add a ⌘K command palette that filters every action as you type, so Export as PDF is one search away.
-- **Say to AI (ZH)**: 加一个 ⌘K 命令面板，输入几个字就能筛出所有操作，导出 PDF 不用再一层层翻菜单
-- **Confused with**: `popover-vs-tooltip`, `tabs-vs-segmented`
+- **ID**: `command-palette` | **症狀**: `hard-to-name`
+- **定義**：透過 `⌘K` / `Ctrl+K` 喚出的全域搜尋動作浮層，鍵入關鍵字即可快速執行功能。
+- **實作指引**：集中常用頁面跳轉與高頻操作，支援鍵盤上下選取、即時過濾與右側快捷鍵徽標提示。
+- **易混淆**：`popover-vs-tooltip`、`tabs-vs-segmented`
 
 ## 71. Bento Grid / 便當盒佈局 [Layout & UI]
-- **ID**: `bento-grid` | **Problems**: `no-hierarchy`, `hard-to-name` | **Link**: https://topinspo.design/vocabulary?term=bento-grid
-- **EN**: A grid of different-sized tiles, sized by how much each item matters.
-- **ZH**: 大小不一的方块网格，越重要的格子越大
-- **Say to AI (EN)**: Turn four equal tiles into a bento grid: make Revenue the large tile with a bigger number, keep the rest small.
-- **Say to AI (ZH)**: 把四个一样大的格子改成便当盒布局，收入做成数字更大的主格，团队、在线率、结算做成旁边的小格
-- **Confused with**: `hierarchy`, `nested-cards`
+- **ID**: `bento-grid` | **症狀**: `no-hierarchy`, `hard-to-name`
+- **定義**：依資訊重要度分配不同格幅大小的非對稱網格，讓主指標自然成為視覺焦點。
+- **實作指引**：以 CSS Grid 跨欄／跨列放大核心 KPI 卡片，次要數據退居旁側小格，取代四格均分的呆板排法。
+- **易混淆**：`hierarchy`、`nested-cards`
 
 ## 72. Progressive Disclosure / 漸進式披露 [Layout & UI]
-- **ID**: `progressive-disclosure` | **Problems**: `cramped`, `no-hierarchy` | **Link**: https://topinspo.design/vocabulary?term=progressive-disclosure
-- **EN**: Showing only the essential choices upfront and tucking rarely used settings behind a quiet toggle.
-- **ZH**: 首屏只留常用项，把低频高级选项收进折叠入口
-- **Say to AI (EN)**: Keep only the 2 most common export controls upfront and fold low-frequency settings (scale, color profile, metadata) behind a clean Advanced options disclosure row.
-- **Say to AI (ZH)**: 首屏只保留最常用的 2 个核心参数，把缩放、色彩配置、元数据这类低频设置收进底部的 Advanced options 折叠入口，减少首屏干扰
-- **Confused with**: `thinking-disclosure`, `empty-state`
+- **ID**: `progressive-disclosure` | **症狀**: `cramped`, `no-hierarchy`
+- **定義**：首屏只露出最高頻的核心選項，將低頻進階設定收納至折疊區或次級入口。
+- **實作指引**：保留 2–3 個最常用篩選／參數於主畫面，其餘進階條件收進可展開區塊，減少認知負擔。
+- **易混淆**：`thinking-disclosure`、`empty-state`
 
 ## 73. Combobox / 可搜下拉框 [Layout & UI]
-- **ID**: `combobox` | **Problems**: `hard-to-name`, `cramped` | **Link**: https://topinspo.design/vocabulary?term=combobox
-- **EN**: A dropdown with a live search box pinned at the top so long option lists narrow down as you type.
-- **ZH**: 把搜索框放进下拉菜单顶部，选项再多也能打字秒找
-- **Say to AI (EN)**: Replace the plain scrolling dropdown with a combobox: pin a live search input at the top of the panel that filters options as you type and highlights the top match.
-- **Say to AI (ZH)**: 把普通长下拉列表换成可搜下拉框（Combobox），在面板顶部固定实时过滤输入框，输入关键词即时筛选选项并高亮匹配项
-- **Confused with**: `command-palette`, `popover-vs-tooltip`
+- **ID**: `combobox` | **症狀**: `hard-to-name`, `cramped`
+- **定義**：在下拉選單頂部固定即時搜尋框，選項繁多時可打字快速過濾定位。
+- **實作指引**：選項超過約 8–10 個的下拉選單改用 Combobox，支援鍵盤導覽與關鍵字即時篩選。
+- **易混淆**：`command-palette`、`popover-vs-tooltip`
 
 ## 74. Input Affix / 輸入框前後綴 [Layout & UI]
-- **ID**: `input-affix` | **Problems**: `cramped`, `hard-to-name` | **Link**: https://topinspo.design/vocabulary?term=input-affix
-- **EN**: Pinning fixed prefixes or units inside an input so users only type the core value without guessing format.
-- **ZH**: 在输入框内固定协议或单位前后缀，只填核心内容不猜格式
-- **Say to AI (EN)**: Move format notes like (USD) or (without https://) out of the field label and into fixed muted prefix/suffix slots inside the input.
-- **Say to AI (ZH)**: 把单位和协议做成输入框内固定的浅灰前后缀（$ / USD、https://），删掉标题括号备注，减少填错
-- **Confused with**: `inline-validation`, `shortcut-hint`
+- **ID**: `input-affix` | **症狀**: `cramped`, `hard-to-name`
+- **定義**：將固定單位、幣別或網址協議直接內嵌於輸入框首尾，使用者只需填核心數值。
+- **實作指引**：把標籤括號內的格式備註移入輸入框弱化前綴／後綴槽位，減少填錯與標籤冗長。
+- **易混淆**：`inline-validation`、`shortcut-hint`
 
 ## 75. Split Button / 組合按鈕 [Layout & UI]
-- **ID**: `split-button` | **Problems**: `cramped`, `no-hierarchy`, `hard-to-name` | **Link**: https://topinspo.design/vocabulary?term=split-button
-- **EN**: Combining a primary action and its secondary variants into one button with a dropdown chevron on the right.
-- **ZH**: 保留常用次级操作，把多余的同组变体收进主按钮下拉
-- **Say to AI (EN)**: Keep common secondary actions like Preview and Save draft outside, and fold extra variants (Schedule, Export) into one right-aligned split button (Publish | ▾).
-- **Say to AI (ZH)**: 保留 Preview 和 Save draft，只把多余的定时与导出变体收进右侧组合主按钮（Publish | ▾）
-- **Confused with**: `button-hierarchy`, `popover-vs-tooltip`
+- **ID**: `split-button` | **症狀**: `cramped`, `no-hierarchy`, `hard-to-name`
+- **定義**：將主操作與其衍生變體合併為單一按鈕，左側直接執行主動作、右側下拉選變體。
+- **實作指引**：收斂同族群重複按鈕（如「匯出 CSV／JSON」），左側點按即預設動作、右側箭頭展開其餘選項。
+- **易混淆**：`button-hierarchy`、`popover-vs-tooltip`
 
 ## 76. Breadcrumb / 麵包屑導航 [Layout & UI]
-- **ID**: `breadcrumb` | **Problems**: `no-hierarchy`, `hard-to-name` | **Link**: https://topinspo.design/vocabulary?term=breadcrumb
-- **EN**: Showing the clickable parent trail above nested pages so users always know where they are and can jump back up.
-- **ZH**: 用轻量的层级路径标清当前位置，深层页面能一键退回上级
-- **Say to AI (EN)**: Add a muted breadcrumb trail (Workspace › Billing › Permissions) to nested pages with subtle chevrons and bold current page text so users can orient and jump back up.
-- **Say to AI (ZH)**: 给深层页面顶部加上面包屑路径（Workspace › Billing › Permissions），上级弱化可点、当前页加粗
-- **Confused with**: `tabs-vs-segmented`, `sticky-header`
+- **ID**: `breadcrumb` | **症狀**: `no-hierarchy`, `hard-to-name`
+- **定義**：於深層子頁面頂部顯示可點擊的層級路徑，讓使用者清楚目前位置並一鍵退回上層。
+- **實作指引**：上層路徑採弱化文字且可點擊，末段當前頁面改為主文字字重且不可點擊。
+- **易混淆**：`tabs-vs-segmented`、`sticky-header`
 
 ## 77. Step Indicator / 步驟條 [Layout & UI]
-- **ID**: `step-indicator` | **Problems**: `no-hierarchy`, `ai-ui` | **Link**: https://topinspo.design/vocabulary?term=step-indicator
-- **EN**: A multi-step progress rail that clearly separates completed, current, and upcoming states so users always know where they are.
-- **ZH**: 用完成、当前与待办三态串联多步流程，一眼看清走到哪一步
-- **Say to AI (EN)**: Style multi-step progress rails with 3 clear states: muted check for done, active progress ring for current, and light dashed ring for upcoming.
-- **Say to AI (ZH)**: 多步流程步骤条按已完成浅灰对勾退让、当前步进度弧环聚焦、待办步虚线细环弱化拉开层级，并用 1px 细轨串联
-- **Confused with**: `breadcrumb`, `tabs-vs-segmented`
+- **ID**: `step-indicator` | **症狀**: `no-hierarchy`, `ai-ui`
+- **定義**：以已完成、進行中、待辦三種清楚狀態串聯多步驟流程，避免使用者迷失進度。
+- **實作指引**：已完成步驟以克制對勾退讓，當前步驟以強調色高亮聚焦，未開始步驟以淡灰細框弱化。
+- **易混淆**：`breadcrumb`、`tabs-vs-segmented`
 
 ## 78. Selection Card / 選項卡片 [Layout & UI]
-- **ID**: `selection-card` | **Problems**: `no-hierarchy`, `hard-to-name`, `ai-ui` | **Link**: https://topinspo.design/vocabulary?term=selection-card
-- **EN**: Turning radio options into full-card click targets with a crisp active ring and subtle surface tint.
-- **ZH**: 把带说明的单选项做成整卡热区，用浅强调底标清当前项
-- **Say to AI (EN)**: Wrap rich radio options in full-width selection cards with a soft accent tint, crisp 1px border, and filled dot.
-- **Say to AI (ZH)**: 带副标题或价格的单选项做成整块可点选项卡片，选中项用浅强调底配 1px 细边与实心点，未选项白底极细边
-- **Confused with**: `switch-vs-checkbox`, `nested-cards`
+- **ID**: `selection-card` | **症狀**: `no-hierarchy`, `hard-to-name`, `ai-ui`
+- **定義**：將附帶說明或方案價格的單選項做成整卡可點擊熱區，並以淺強調底標記選中態。
+- **實作指引**：整張卡片綁定點擊選取，選中項套用同色淺底與清晰描邊，未選項維持一般表面細邊。
+- **易混淆**：`switch-vs-checkbox`、`nested-cards`
 
 ## 79. OTP Input / 分格驗證碼 [Layout & UI]
-- **ID**: `otp-input` | **Problems**: `cramped`, `hard-to-name`, `ai-ui` | **Link**: https://topinspo.design/vocabulary?term=otp-input
-- **EN**: Splitting verification codes into grouped single-character cells with a clear active slot ring.
-- **ZH**: 把六位验证码拆成 3+3 独立字格并高亮当前输入位
-- **Say to AI (EN)**: Split 6-digit verification codes into 3 + 3 character cells with a soft accent focus ring on the active slot.
-- **Say to AI (ZH)**: 六位验证码别塞进普通单行输入框，拆成 3+3 分组的独立圆角字格，并给当前输入格加轻强调聚焦光环
-- **Confused with**: `input-affix`, `tabular-numbers`
+- **ID**: `otp-input` | **症狀**: `cramped`, `hard-to-name`, `ai-ui`
+- **定義**：將 6 位數驗證碼拆分為分組獨立字格（如 3+3），並高亮當前輸入格。
+- **實作指引**：提供等寬獨立字格，支援自動跳下一格、Backspace 退格與整串貼上自動拆分填入。
+- **易混淆**：`input-affix`、`tabular-numbers`
 
 ## 80. Inline Edit / 就地編輯 [Layout & UI]
-- **ID**: `inline-edit` | **Problems**: `cramped`, `muddy`, `hard-to-name` | **Link**: https://topinspo.design/vocabulary?term=inline-edit
-- **EN**: Rendering editable titles as plain text at rest and revealing a quiet focus frame only when clicked.
-- **ZH**: 可改名标题平时保持干净纯文字，点击再在原位轻聚焦编辑
-- **Say to AI (EN)**: Show editable titles as clean plain text at rest instead of a fixed input and Save button; focus inline on click.
-- **Say to AI (ZH)**: 去掉顶栏常驻的硬边框输入框和保存钮，平时直接显示纯标题，点击原位轻聚焦编辑并自动保存
-- **Confused with**: `input-affix`, `progressive-disclosure`
+- **ID**: `inline-edit` | **症狀**: `cramped`, `muddy`, `hard-to-name`
+- **定義**：可修改的標題或欄位平時呈現為乾淨純文字，點擊時才在原地切換為輸入框編輯。
+- **實作指引**：移除常駐硬邊框輸入框與外掛儲存鈕，點擊聚焦編輯、按 `Enter` 或失焦自動儲存、`Esc` 還原。
+- **易混淆**：`input-affix`、`progressive-disclosure`
 
 ## 81. Secret Field / 密鑰脫敏框 [Layout & UI]
-- **ID**: `secret-field` | **Problems**: `muddy`, `hard-to-name` | **Link**: https://topinspo.design/vocabulary?term=secret-field
-- **EN**: Masking API keys and tokens in a compact monospace bar with inline reveal and copy icon controls.
-- **ZH**: 用等宽掩码收起密钥中段，并把查看与复制图标集成进输入框内
-- **Say to AI (EN)**: Mask sensitive keys as monospace tk_live_••••4e9a inside one compact bar with inline reveal and copy icon buttons.
-- **Say to AI (ZH)**: 把明文密钥改成等宽字体并掩码隐藏中段只留首尾，把查看和复制微图标收进框内右侧，去掉外挂大按钮
-- **Confused with**: `input-affix`, `middle-truncation`
+- **ID**: `secret-field` | **症狀**: `muddy`, `hard-to-name`
+- **定義**：以等寬字體遮罩隱藏 API Key 或 Token 中段，並將顯示切換與複製圖示整合進框內右側。
+- **實作指引**：預設僅露前綴與末幾碼（中段以圓點遮罩），框內右側配置「顯示／隱藏」與「一鍵複製」微按鈕。
+- **易混淆**：`input-affix`、`middle-truncation`
 
 ## 82. Range Slider / 區間滑塊 [Layout & UI]
-- **ID**: `range-slider` | **Problems**: `hard-to-name`, `no-hierarchy` | **Link**: https://topinspo.design/vocabulary?term=range-slider
-- **EN**: Showing an active track span between dual tactile thumbs with live formatted values and clear min-to-max bounds.
-- **ZH**: 用双圆柄夹出高亮激活区段，配上实时等宽区间值与首尾刻度边界
-- **Say to AI (EN)**: Build range sliders with a recessed track, highlighted active span, tactile thumbs, live formatted values, and bounds.
-- **Say to AI (ZH)**: 区间滑块用浅凹轨道配双柄间的高亮激活段和微投影圆柄，上方放格式化实时区间值，下方标清首尾刻度
-- **Confused with**: `input-affix`, `tabs-vs-segmented`
+- **ID**: `range-slider` | **症狀**: `hard-to-name`, `no-hierarchy`
+- **定義**：以雙滑柄夾出高亮有效區段，並清楚標示即時等寬區間數值與上下限刻度。
+- **實作指引**：軌道與選中區段拉開對比，上方即時顯示格式化數值（`tabular-nums`），下方標註最小與最大邊界。
+- **易混淆**：`input-affix`、`tabs-vs-segmented`
 
-## 83. Dropzone / 文件投放區 [Layout & UI]
-- **ID**: `dropzone` | **Problems**: `hard-to-name`, `cramped` | **Link**: https://topinspo.design/vocabulary?term=dropzone
-- **EN**: Replacing bare native file inputs with a centered dashed target that clarifies drag support, formats, and size limits.
-- **ZH**: 用居中极细虚线投放区替代原生选文件按钮，标清支持格式与上限
-- **Say to AI (EN)**: Replace bare file inputs with a centered hairline dashed dropzone showing an upload icon, drag cue, and size limits.
-- **Say to AI (ZH)**: 把原生选文件按钮换成居中 1.25px 极细虚线投放区，配上传图标、一句拖放引导与允许的格式体积限制
-- **Confused with**: `empty-state`, `input-affix`
+## 83. Dropzone / 檔案投放區 [Layout & UI]
+- **ID**: `dropzone` | **症狀**: `hard-to-name`, `cramped`
+- **定義**：以居中虛線投放區域取代原生選檔按鈕，同時說明支援拖放、檔案格式與大小上限。
+- **實作指引**：外框採極細虛線與明確拖入高亮態，內部居中顯示上傳圖示、引導文案與格式／容量限制。
+- **易混淆**：`empty-state`、`input-affix`
 
-## 84. Split Pane / 分欄拖拽條 [Layout & UI]
-- **ID**: `split-pane` | **Problems**: `hard-to-name`, `muddy` | **Link**: https://topinspo.design/vocabulary?term=split-pane
-- **EN**: Keeping resizable panes on a clean 1px hairline inside an invisible grab zone, revealing the drag handle on hover.
-- **ZH**: 平时保持 1px 细线，悬停热区再现拖拽微柄，告别粗分隔
-- **Say to AI (EN)**: Keep resizable panes on a clean 1px hairline inside a 14px grab zone, revealing the handle pill only on hover or drag.
-- **Say to AI (ZH)**: 左右分栏平时保持 1px 极细线配 14px 隐形热区，悬停或拖拽时再浮现居中微柄实时调宽
-- **Confused with**: `hairline-border`, `bento-grid`
+## 84. Split Pane / 分欄拖曳條 [Layout & UI]
+- **ID**: `split-pane` | **症狀**: `hard-to-name`, `muddy`
+- **定義**：可調寬度的左右／上下分欄平時只呈現 1px 細線，懸停於隱形熱區時才浮現拖曳微柄。
+- **實作指引**：在 1px 分隔線周圍保留約 12–14px 隱形抓握熱區，懸停或拖曳時顯示居中微柄並即時更新寬度。
+- **易混淆**：`hairline-border`、`bento-grid`
 
 ## 85. Character Counter / 字數限制提示 [Layout & UI]
-- **ID**: `character-counter` | **Problems**: `hard-to-name`, `no-hierarchy` | **Link**: https://topinspo.design/vocabulary?term=character-counter
-- **EN**: Showing live remaining count inside a constrained field and softly highlighting the exact overflowing characters.
-- **ZH**: 在限制字数的输入框内实时提示余量，并精准高亮超出的尾部字符
-- **Say to AI (EN)**: Place a compact circular counter inside constrained text fields and tint only the exact overflowing tail characters.
-- **Say to AI (ZH)**: 在限字输入框右下角放微圆环与等宽剩余字数，超限时转红显示负数并只给超出的尾部字符铺淡红底高亮
-- **Confused with**: `inline-validation`, `input-affix`
+- **ID**: `character-counter` | **症狀**: `hard-to-name`, `no-hierarchy`
+- **定義**：在限字輸入框內即時顯示剩餘字數，超限時轉警示色並精準標記超出的尾部字元。
+- **實作指引**：輸入框右下角放置等寬字數計數器（可配微進度環），超過上限顯示負數並柔和高亮溢出字段。
+- **易混淆**：`inline-validation`、`input-affix`
