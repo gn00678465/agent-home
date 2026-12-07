@@ -20,6 +20,7 @@ from sa.adaptors import ADAPTORS
 from sa.commands import cmd_board, cmd_close_worker, cmd_dispatch, cmd_init, cmd_post, cmd_read, cmd_set_role
 from sa.constants import CLI_CHOICES, EFFORT_CHOICES, POST_KINDS, ROLE_KINDS
 from sa.hooks import cmd_hook_stop
+from sa.overview import cmd_overview
 from sa.stage import cmd_next_round, cmd_reset_stage, cmd_stage_close, cmd_stage_new, cmd_verify_gate
 from sa.store import superagent_home
 from sa.watch import cmd_diagnose, cmd_watch, cmd_watch_start
@@ -145,6 +146,13 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--worker", required=True)
     sp.add_argument("--remove-worktree", action="store_true")
     sp.add_argument("--skip-backend", action="store_true")
+
+    # Spans every project's store, so it takes no --project.
+    sp = sub.add_parser("overview", help="One line per project across all stores")
+    sp.add_argument("--watch", nargs="?", const=3.0, type=float, metavar="SECONDS", help="Refresh until Ctrl+C (default 3s)")
+    sp.add_argument("--json", action="store_true", help="Print the full JSON (one document per refresh)")
+    sp.add_argument("--output", help="Also write the full JSON result here")
+    sp.set_defaults(func=cmd_overview)
     return p
 
 

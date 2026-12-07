@@ -41,6 +41,22 @@ class OrcaAdaptor(Adaptor):
         handle = os.environ.get("ORCA_TERMINAL_HANDLE")
         return {"ade": self.name, "ref": handle} if handle else None
 
+    def terminal_argv(self, title: str, command: str) -> list[str]:
+        """A visible terminal that runs `command` and closes. It has its own handle, so the mail it sends is its own."""
+        shell = []
+        if sys.platform == "win32":
+            shell = ["--shell", "pwsh.exe" if shutil.which("pwsh") else "powershell.exe"]
+        return [self.bin() or "orca", "terminal", "create", "--title", title, *shell, "--command", f"{command}; exit",
+                "--json", "--environment", "local"]
+
+    def parse_terminal(self, stdout: str) -> str | None:
+        return (self._result(stdout).get("terminal") or {}).get("handle")
+
+    def terminal_live(self, handle: str) -> bool:
+        res = run_cmd([self.bin() or "orca", "terminal", "show", "--terminal", handle, "--json", "--environment", "local"],
+                      timeout=15.0)
+        return res["ok"] and bool((self._result(res["stdout"]).get("terminal") or {}).get("connected"))
+
     def validate(self, model: str | None, effort: str | None) -> str | None:
         return "ORCA_EFFORT_NEEDS_MODEL" if effort not in (None, "none") and not model else None
 
