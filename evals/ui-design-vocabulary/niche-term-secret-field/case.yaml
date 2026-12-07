@@ -1,0 +1,6 @@
+schema_version: "1.1"
+name: ui-vocab-niche-term-secret-field
+description: "冷門詞條檢索：透過雙軸路由或 grep 精準找到 secret-field，最多開啟 1 份參考檔（或直接以 grep 命中）。"
+tags: [ui-design-vocabulary, lookup]
+context:
+  scaffold_script: fixture.sh

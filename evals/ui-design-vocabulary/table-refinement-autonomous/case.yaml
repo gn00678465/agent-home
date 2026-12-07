@@ -1,0 +1,6 @@
+schema_version: "1.1"
+name: ui-vocab-table-refinement-autonomous
+description: "無人值守精修表格（Track A）：直接完成精修、套用對症詞條、絕不修改 DESIGN.md，且誠實列出已跑與未跑的驗證。"
+tags: [ui-design, ui-design-vocabulary, autonomous, refinement]
+context:
+  scaffold_script: fixture.sh
