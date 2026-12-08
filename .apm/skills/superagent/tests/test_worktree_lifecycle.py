@@ -49,7 +49,8 @@ class WorktreeLifecycle(Base):
         exclude = self.proj / ".git" / "info" / "exclude"
         self.assertIn(".worktree/", exclude.read_text(encoding="utf-8"))
         # git status on main project stays clean (no untracked .worktree/).
-        st = subprocess.run(["git", "-C", str(self.proj), "status", "--porcelain"], capture_output=True, text=True, check=True)
+        st = subprocess.run(["git", "-C", str(self.proj), "status", "--porcelain"],
+                            capture_output=True, text=True, encoding="utf-8", errors="replace", check=True)
         self.assertEqual(st.stdout.strip(), "")
 
     def test_stage_close_removes_clean_worktree_by_default(self) -> None:
@@ -64,7 +65,7 @@ class WorktreeLifecycle(Base):
         # Empty .worktree container is cleaned up too, while the git branch remains intact.
         self.assertFalse((self.proj / ".worktree").exists())
         br = subprocess.run(["git", "-C", str(self.proj), "branch", "--list", "feat/s1-clean"],
-                            capture_output=True, text=True, check=True)
+                            capture_output=True, text=True, encoding="utf-8", errors="replace", check=True)
         self.assertIn("feat/s1-clean", br.stdout)
         closed = json.loads(out.read_text(encoding="utf-8"))
         self.assertEqual(len(closed["worktrees_removed"]), 1)
