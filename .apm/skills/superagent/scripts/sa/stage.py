@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
 import re
 import sys
 from pathlib import Path
@@ -375,11 +376,45 @@ def display_status(rec: dict[str, Any], stage_workers: list[dict[str, Any]]) -> 
     return "closable" if gate_closable(rec) else "idle"
 
 
+def stage_linked_worktrees(repo: Repo, stage_workers: dict[str, Any], other_workers: dict[str, Any]) -> list[Path]:
+    """Unique linked git worktrees belonging exclusively to this stage (excludes repo.project and non-worktrees)."""
+    in_use_elsewhere = {
+        Path(w["workdir"]).resolve()
+        for w in other_workers.values()
+        if w.get("workdir") and w.get("status") in ("active", "ready")
+    }
+    seen: set[Path] = set()
+    out: list[Path] = []
+    for w in stage_workers.values():
+        raw = w.get("workdir")
+        if not raw:
+            continue
+        wd = Path(raw).resolve()
+        # A linked git worktree has a `.git` file (not a directory); standalone repos and temp mocks are skipped.
+        if wd == repo.project or wd in seen or wd in in_use_elsewhere or not (wd / ".git").is_file():
+            continue
+        seen.add(wd)
+        out.append(wd)
+    return out
+
+
+def dirty_worktrees(worktrees: list[Path]) -> list[str]:
+    dirty: list[str] = []
+    for wd in worktrees:
+        res = run_cmd(["git", "-C", str(wd), "status", "--porcelain"], timeout=10.0)
+        if not res["ok"] or res["stdout"].strip():
+            dirty.append(str(wd))
+    return dirty
+
+
 def cmd_stage_close(args: argparse.Namespace) -> int:
     """Decide the close with one state write, then tidy the stage into archive/<s>/; board.jsonl stays whole."""
     repo = Repo(args.project)
     stage, adir = args.stage, repo.archive_dir(args.stage)
+    keep_wt = bool(getattr(args, "keep_worktree", False))
+    force_wt = bool(getattr(args, "force_remove_worktree", False))
     notes: list[str] = []
+    removed_worktrees: list[dict[str, Any]] = []
     with repo.lock():
         state = repo.load_state()
         phase = stage_phase(repo, state, stage)
@@ -392,6 +427,7 @@ def cmd_stage_close(args: argparse.Namespace) -> int:
         rec = state["stages"][stage]
         members = repo.load_members()
         workers = members.setdefault("workers", {})
+        other_workers = {wid: w for wid, w in workers.items() if w.get("stage") != stage}
         if phase == "open":
             mine = {wid: w for wid, w in workers.items() if w.get("stage") == stage}
             live = sorted(wid for wid, w in mine.items() if w.get("status") in ("active", "ready"))
@@ -408,10 +444,16 @@ def cmd_stage_close(args: argparse.Namespace) -> int:
             if not (gate_closable(rec) or stopped_status(rec) or args.owner_ack):
                 reasons.append("the last verify-gate did not pass for the current round and attempt; "
                                "rerun it, or close with --owner-ack \"<裁定>\"")
+            stage_wts = stage_linked_worktrees(repo, mine, other_workers)
+            dirty_wts = dirty_worktrees(stage_wts) if (not keep_wt and not force_wt and stage_wts) else []
+            if dirty_wts:
+                reasons.append("dirty worktree(s) have uncommitted changes: " + ", ".join(dirty_wts)
+                               + " (commit first, or pass --force-remove-worktree / --keep-worktree)")
             if reasons:
-                return emit(args, {"ok": False, "error_code": "STAGE_NOT_CLOSABLE", "stage": stage, "reasons": reasons,
+                err_code = "WORKTREE_DIRTY" if (dirty_wts and len(reasons) == 1) else "STAGE_NOT_CLOSABLE"
+                return emit(args, {"ok": False, "error_code": err_code, "stage": stage, "reasons": reasons,
                                    "live_workers": live, "unresolved_objections": objections["unresolved"],
-                                   "pending_ruling_acks": acks["pending"]},
+                                   "pending_ruling_acks": acks["pending"], "dirty_worktrees": dirty_wts},
                             [f"Error: stage '{stage}' cannot be closed:", *[f"  - {r}" for r in reasons]], exit_code=1)
             # The decision is this one state write; every writer reads state under the lock, so none slips past it.
             # All workers are closed, so their records are final.
@@ -422,6 +464,25 @@ def cmd_stage_close(args: argparse.Namespace) -> int:
         elif args.owner_ack:
             notes.append(f"already closed with owner_ack={rec['closed'].get('owner_ack')!r}; --owner-ack ignored")
         # Tidy: no writer touches a closed stage, so each step is derived from what exists and a rerun converges.
+        if not keep_wt:
+            stage_wts = stage_linked_worktrees(repo, rec["closed"].get("workers") or {}, other_workers)
+            for wd in stage_wts:
+                cmd = ["git", "-C", str(repo.project), "worktree", "remove"]
+                if force_wt:
+                    cmd.append("--force")
+                cmd.append(str(wd))
+                res = run_cmd(cmd, timeout=30.0)
+                removed_worktrees.append({"path": str(wd), "ok": res["ok"], "stderr": res["stderr"].strip()})
+                if not res["ok"]:
+                    notes.append(f"worktree remove failed for {wd}: {res['stderr'].strip()}")
+            if stage_wts:
+                run_cmd(["git", "-C", str(repo.project), "worktree", "prune"], timeout=15.0)
+                wt_root = repo.project / ".worktree"
+                if wt_root.is_dir() and not any(wt_root.iterdir()):
+                    with contextlib.suppress(OSError):
+                        wt_root.rmdir()
+            if removed_worktrees:
+                rec["closed"]["worktrees_removed"] = removed_worktrees
         gone = [wid for wid, w in workers.items() if w.get("stage") == stage]
         if gone:
             for wid in gone:
@@ -438,6 +499,11 @@ def cmd_stage_close(args: argparse.Namespace) -> int:
         del state["stages"][stage]
         repo.save_state(state)
     closed = rec["closed"]
+    summary = [f"Stage '{stage}' archived to {adir} ({len(closed['workers'])} worker record(s))."]
+    if removed_worktrees:
+        ok_n = sum(1 for r in removed_worktrees if r["ok"])
+        summary.append(f"Removed {ok_n}/{len(removed_worktrees)} worktree(s).")
+    summary.extend(notes)
     return emit(args, {"ok": True, "stage": stage, "archive": str(adir), "workers": sorted(closed["workers"]),
-                       "owner_ack": closed.get("owner_ack"), "notes": notes},
-                [f"Stage '{stage}' archived to {adir} ({len(closed['workers'])} worker record(s)).", *notes])
+                       "owner_ack": closed.get("owner_ack"), "worktrees_removed": removed_worktrees, "notes": notes},
+                summary)
