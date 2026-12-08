@@ -44,6 +44,7 @@
 - 結束碼 0 不代表送到。superagent 用 `hc send --json` 的 `started` 判斷，`false` 算沒送到。
 - Orca 的 `check` 不帶參數時，會把讀到的訊息標成已讀。只想看不標已讀，用 `check --peek`。
 - 不要用 Orca 的 `terminal send` 對 agent 發訊息，那是給 shell 用的。
+- 受監管的 Orca worker 自己執行 `orchestration send` 時，Orca 把它記成任務備註（回應帶 `recordedOnTask`），結束碼 0，但不寄信也不喚醒 Router（Orca 1.4.295 實測）。superagent 把這種回應算成沒送到，交給 `watch` 補推。
 - `orchestration send` 只接受 Orca terminal 裡的寄件者。不要把 Router 的 handle 當 `--from` 或 `ORCA_TERMINAL_HANDLE` 交給 worker，那會以 Router 的信箱名義行事。
 
 ## hc

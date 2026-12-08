@@ -92,6 +92,10 @@ class OrcaAdaptor(Adaptor):
         # A worker ref is a dispatch id (ctx_…); the Router's ORCA_TERMINAL_HANDLE (term_… or structworker_…) goes as-is.
         to = f"dispatch:{ref}" if ref.startswith("ctx_") else ref
         res = run_cmd(self._cmd("send") + ["--to", to, "--subject", "superagent", "--body", text, "--json"], timeout=30.0)
+        # Sent by a supervised worker, Orca files the mail as a note on the worker's task: exit 0, no mail, nobody
+        # woken. Unsent leaves the post for watch, which mails from its own terminal.
+        if self._result(res["stdout"]).get("recordedOnTask"):
+            return {"sent": False, "reason": "orca filed it as a task note; left for watch", "stderr": ""}
         out: dict[str, Any] = {"sent": res["ok"], "stderr": res["stderr"].strip()[:400]}
         # Mail to a settled worker reopens it as a follow-up Dispatch with a new id; later sends, probes and stop must use it.
         new = self.parse_ref(res["stdout"], "")

@@ -130,7 +130,7 @@ worker 執行 `post --kind done` 時，會先在本地檢查完成標記與佔�
 派完工就結束這一回合。worker 發 post 時，通知會推到 Router：
 
 - hc：通知直接出現在對話中。
-- Orca：hc worker 沒有 Orca 身分，post 當下推不到 Router，由 Orca terminal 裡的 `watch` 在下一輪（最多 `poll_interval_sec`，預設 180 秒）補推。Router 在 Orca chat 時，通知直接出現在對話中；在 Orca terminal 時，先出現一行 `You have 1 orchestration message…`，跑 `orca orchestration check` 後才看得到通知。
+- Orca：worker 的 post 當下推不到 Router。hc worker 沒有 Orca 身分；Orca worker 寄的信被 Orca 記成任務備註，不會送出。兩種都由 Orca terminal 裡的 `watch` 在下一輪（最多 `poll_interval_sec`，預設 180 秒）補推。Router 在 Orca chat 時，通知直接出現在對話中；在 Orca terminal 時，先出現一行 `You have 1 orchestration message…`，跑 `orca orchestration check` 後才看得到通知。
 - native：subagent 結束時由 harness 通知。
 
 不管哪一種，都照通知裡的指令跑 `read --as router` 讀全文。通知寫著「另有 N 則未讀」時，代表還有其他沒讀的 post，可能包含推送被拒的那幾則。`read` 會一起列出。

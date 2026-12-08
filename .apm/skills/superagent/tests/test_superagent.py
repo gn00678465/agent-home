@@ -728,6 +728,9 @@ ORCA_START = ('{"ok":true,"result":{"dispatchId":"ctx_3f7057003a90","taskId":"ta
 ORCA_REOPENED = ('{"ok":true,"result":{"delivery":"reopened","followUpOf":"ctx_3f7057003a90","dispatchId":"ctx_1ddae5c2bb1d",'
                  '"state":"ready","agent":"claude","terminal":"structworker_1cdd"}}')
 ORCA_SENT = '{"ok":true,"result":{"messageId":"msg_a785f8025f94"}}'
+# Captured from Orca 1.4.295: `orchestration send` run by a supervised worker to its Router's terminal handle.
+ORCA_TASK_NOTE = ('{"ok":true,"result":{"recordedOnTask":"task_b8e133c3b525","dispatchId":"ctx_04431bfe4af6",'
+                  '"next":"Recorded as passive progress note on task task_b8e133c3b525; NOT delivered as mail"}}')
 
 
 def ok(stdout: str = "") -> dict:
@@ -758,6 +761,19 @@ class Orca(Base):
                 argv = run.call_args.args[0]
                 self.assertEqual(argv[argv.index("--to") + 1], to)
                 self.assertNotIn("new_ref", res)
+
+    def test_worker_send_filed_as_task_note_is_left_for_watch(self) -> None:
+        self.add_worker("w1", ade="orca")
+        with self.repo.lock():
+            m = self.repo.load_members()
+            m["router"].update(ade="orca", ref="term_router")
+            self.repo.save_members(m)
+        with mock.patch("sa.adaptors.orca_adaptor.run_cmd", return_value=ok(ORCA_TASK_NOTE)):
+            res = self.orca.send("term_router", "hi")
+            self.assertFalse(res["sent"])
+            self.assertNotIn("new_ref", res)  # the dispatch id in the reply is the sender's own
+            seq = post_message(self.repo, "w1", ["router"], "ask", "q")["post"]["seq"]
+        self.assertLess(self.repo.load_members()["router"]["last_notified_seq"], seq)
 
     def test_reopened_worker_is_followed(self) -> None:
         self.add_worker("w1", ade="orca")
