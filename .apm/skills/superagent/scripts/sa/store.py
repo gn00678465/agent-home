@@ -250,3 +250,29 @@ def ensure_home_ignored(home: Path) -> dict[str, Any]:
     sep = "" if not text or text.endswith("\n") else "\n"
     gi.write_text(text + sep + "\n# superagent 每台機器的設定與進度\n.superagent/\n", encoding="utf-8")
     return {"ignored": True, "added": True, "gitignore": str(gi)}
+
+
+def default_worktree_path(project: Path, stage: str) -> Path:
+    """Default isolated worktree under <project>/.worktree/<stage> instead of a sibling of agent-home."""
+    return (project / ".worktree" / hc_name(stage)).resolve()
+
+
+def ensure_project_worktree_excluded(project: Path) -> dict[str, Any]:
+    """Ignore .worktree/ via the repo's local .git/info/exclude so the target repo's .gitignore stays untouched."""
+    probe = run_cmd(["git", "-C", str(project), "check-ignore", "-q", ".worktree/probe"], timeout=5.0)
+    if probe["returncode"] == 0:
+        return {"ignored": True, "added": False}
+    common = run_cmd(["git", "-C", str(project), "rev-parse", "--git-common-dir"], timeout=5.0)
+    if not common["ok"] or not common["stdout"].strip():
+        return {"ignored": False, "added": False, "reason": common["stderr"].strip() or "not a git repo"}
+    git_dir = Path(common["stdout"].strip())
+    if not git_dir.is_absolute():
+        git_dir = (project / git_dir).resolve()
+    exclude = git_dir / "info" / "exclude"
+    exclude.parent.mkdir(parents=True, exist_ok=True)
+    text = exclude.read_text(encoding="utf-8") if exclude.exists() else ""
+    if any(ln.strip() in (".worktree", ".worktree/") for ln in text.splitlines()):
+        return {"ignored": True, "added": False, "exclude": str(exclude)}
+    sep = "" if not text or text.endswith("\n") else "\n"
+    exclude.write_text(text + sep + "\n# superagent worktrees (local only)\n.worktree/\n", encoding="utf-8")
+    return {"ignored": True, "added": True, "exclude": str(exclude)}

@@ -69,7 +69,7 @@ disable-model-invocation: true
     - `write` 類預設：`hc + claude opus high`
     - `review` 類預設：`hc + codex gpt-6.1-terra high`
   - 首次建立或變更模型／effort 時須列清單請使用者確認 `--confirm`；**若 Owner 已明說沿用角色設定，後續 stage 不再逐次確認**。
-  - 以 `dispatch --stage <s> --role <r> --marker DONE_<STAGE_ID> --worktree <worktree 絕對路徑> --create-worktree-branch feat/<stage>` 啟動（同時併發預設 2–4 個、上限 6 個）。
+  - 以 `dispatch --stage <s> --role <r> --marker DONE_<STAGE_ID> --create-worktree-branch feat/<stage>` 啟動（同時併發預設 2–4 個、上限 6 個）；預設自動建立在 `<目標專案>/.worktree/<stage>` 並寫入目標專案 `.git/info/exclude`，不需再建於 `agent-home` 平行路徑。
   - 所有交接一律透過 `board.jsonl`，由 Router 透過 `read --as router` 彙整拍板。
 
 ## 3. 執行監控、時間盒與修正迴圈
@@ -86,7 +86,7 @@ disable-model-invocation: true
 - `write` worker 發出 `post --kind done` 後，Router 派跨模型 `review` worker（單一或 **Gauntlet** 平行 role）讀取 `interrogate/SKILL.md` 與 `blast-radius/SKILL.md`（無 `pstack` 時走「對抗找漏洞＋實跑受波及測試」準則）：
   - 只保留實測可復現並附日誌的問題，未驗證的臆測直接移除；
   - 輸出含 `VERDICT: PASS` 或 `VERDICT: FAIL` 的 `report-<角色>.md`。
-- `review` 角色不共用實作的 `brief.md`（它的末行標記是 `DONE_<STAGE_ID>`）。Router 另寫 `stages/<stage>/brief-review.md`：唯讀、不 commit、末行單獨寫 `VERDICT: PASS` 或 `VERDICT: FAIL`。派工時進實作的同一個 worktree，不加 `--create-worktree-branch`：`dispatch --stage <s> --role <r> --worktree <實作的 worktree 絕對路徑> --brief <brief-review.md 絕對路徑> --marker "VERDICT: PASS|VERDICT: FAIL"`。
+- `review` 角色不共用實作的 `brief.md`（它的末行標記是 `DONE_<STAGE_ID>`）。Router 另寫 `stages/<stage>/brief-review.md`：唯讀、不 commit、末行單獨寫 `VERDICT: PASS` 或 `VERDICT: FAIL`。派工時進實作的同一個 worktree，不加 `--create-worktree-branch`：`dispatch --stage <s> --role <r> --worktree <目標專案>/.worktree/<stage> --brief <brief-review.md 絕對路徑> --marker "VERDICT: PASS|VERDICT: FAIL"`。
 - 宣告完成前必過 `verify-gate --stage <s> --report <f> --marker <m> --commit <SHA>`，確認完成標記、無佔位符、本輪日誌皆 `exit=0`、已正確 commit，且無未解 `objection` 或 `VERDICT: FAIL`。
 
 ## 5. 錯誤沉澱與高風險形式化驗證
@@ -102,13 +102,20 @@ disable-model-invocation: true
 - 以下操作未經使用者明確同意絕對不做：合併到 `main`（或受保護主分支）、`git push --force`、在 `agent-home` 本身執行 `git commit`、資料庫遷移、刪除正式資料、任何花錢或對外公開（發 PR／Issue／外部推播）的操作。
 - 碰到紅線只暫停該 stage，把最後一步前的工作（分支 commit、過 `verify-gate` 的報告與待執行指令）全部備妥，其他 stage 照常推進。
 
-## 7. 安全收尾與階段簡報（Handoff Brief）
+## 7. 安全收尾、階段結案與簡報（Handoff Brief）
 
-於**時間盒到期前、達成階段目標、全部完成，或使用者要休眠／關機前**執行：
+### A. 暫停／等待 Owner 拍板（時間盒到期、達成階段目標、或準備休眠／關機前）
 
-1. **清理背景行程並保留現場**：對所有背景 worker 執行 `close-worker --worker <id>`（**不加** `--remove-worktree`，保留待合併分支與未完成 stage 的 worktree 供下次續跑或審閱）。
+1. **停進程並保留現場**：對所有背景 worker 執行 `close-worker --worker <id>`（**不加** `--remove-worktree`，也**不跑** `stage-close`，保留待合併分支與未完成 stage 的 `.worktree/<stage>` 供下次續跑或審閱）。
 2. **輸出階段簡報**：彙整 `board`、`overview`、`state.json`、`board.jsonl` 與各 stage 的 `verify-gate` 結果，寫入 `.superagent/<owner>-<repo>/handoff-brief.md` 並在對話中回報：
    - **100 字以內白話總結**：已過 `verify-gate` 待合併項目、進行中待續跑項目、擱置項目與一句原因、以及新增的自動檢查或 `rules.md` 規則。
    - **待使用者拍板清單**：每項決定附推薦選項、證據路徑（`report`／`logs`）、風險，以及批准後可直接執行的具體指令（如 `git -C <path> merge ...`）。
    - **下次續跑切入點**：重開機後直接接續的 stage 編號與對應 worktree 分支。
    - 不確定的一律寫 `'unknown'`，絕不瞎猜。
+
+### B. 階段正式結案與磁碟清理（`stage-close` 觸發條件）
+
+`stage-close` 會歸檔 stage 並**預設自動移除 `.worktree/<stage>`**（不刪 git 分支；有未提交髒檔時會以 `WORKTREE_DIRTY` 擋下）：
+
+- **正常結案（免 `--owner-ack`）**：Owner 已批准並完成合併（或確認不再於本機 worktree 修改），且該 stage 已過 `verify-gate`、無活著的 worker → 立即執行 `stage-close --stage <s>`。
+- **棄置結案（必帶 `--owner-ack "<原因>"`）**：Arena 落選候選、達 `ROUND_LIMIT` 決定放棄、或 Owner 裁定取消 → 先 `close-worker` 再執行 `stage-close --stage <s> --owner-ack "<原因>"`（若有未提交髒檔加 `--force-remove-worktree`）。

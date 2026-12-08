@@ -18,8 +18,9 @@ from .constants import (DEFAULT_KINDS, DEFAULT_MAX_REVIEW_ROUNDS, DEFAULT_MAX_ST
                         ROLE_NAME_RE, ROUND_LIMIT_STATUS, ROUTER)
 from .hooks import write_claude_settings
 from .stage import display_status, local_done_check
-from .store import (Repo, atomic_write_json, emit, ensure_home_ignored, hc_name, iso_str, read_json, refuse_closed,
-                    run_cmd, stage_phase, utc_now)
+from .store import (Repo, atomic_write_json, default_worktree_path, emit, ensure_home_ignored,
+                    ensure_project_worktree_excluded, hc_name, iso_str, read_json, refuse_closed, run_cmd,
+                    stage_phase, utc_now)
 
 
 def cmd_init(args: argparse.Namespace) -> int:
@@ -146,11 +147,19 @@ def cmd_dispatch(args: argparse.Namespace) -> int:
 
     # An ADE that makes its own worktree is launched from the project; the path it picks is read back from its output.
     own_worktree = bool(args.create_worktree_branch) and adaptor.creates_worktree
-    workdir = Path(args.worktree).resolve() if args.worktree and not own_worktree else repo.project
+    if own_worktree:
+        workdir = repo.project
+    elif args.worktree:
+        raw_wt = Path(args.worktree)
+        workdir = (raw_wt if raw_wt.is_absolute() else (repo.project / raw_wt)).resolve()
+    elif args.create_worktree_branch:
+        workdir = default_worktree_path(repo.project, args.stage)
+    else:
+        workdir = repo.project
     if args.create_worktree_branch and not args.dry_run and not adaptor.creates_worktree:
-        if not args.worktree:
-            print("Error: --create-worktree-branch requires --worktree <dir>", file=sys.stderr)
-            return 1
+        if workdir.is_relative_to((repo.project / ".worktree").resolve()):
+            ensure_project_worktree_excluded(repo.project)
+        workdir.parent.mkdir(parents=True, exist_ok=True)
         wt = run_cmd(["git", "-C", str(repo.project), "worktree", "add", "-b", args.create_worktree_branch,
                       str(workdir), args.base or "HEAD"], timeout=30.0)
         if not wt["ok"]:

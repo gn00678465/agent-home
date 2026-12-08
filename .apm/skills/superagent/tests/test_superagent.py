@@ -91,7 +91,7 @@ class RemoteKey(unittest.TestCase):
 class Board(Base):
     def test_store_location_and_ignore(self) -> None:
         self.assertEqual(self.repo.dir, self.home / ".superagent" / "own-demo")
-        self.assertIn(".superagent/", (self.home / ".gitignore").read_text())
+        self.assertIn(".superagent/", (self.home / ".gitignore").read_text(encoding="utf-8"))
 
     def test_post_read_cursor_and_done(self) -> None:
         self.add_worker("w1")
@@ -478,7 +478,7 @@ class Rounds(Base):
         out = Path(self.tmp.name) / "gate.json"
         self.run_cli("verify-gate", "--stage", "s1", "--report", str(report), "--marker", "IMPL DONE",
                      "--output", str(out), *extra)
-        return json.loads(out.read_text())
+        return json.loads(out.read_text(encoding="utf-8"))
 
     def log(self, name: str, code: int) -> None:
         (self.repo.stage_dir("s1") / "logs" / name).write_text(f"...\nexit={code}\n")
@@ -541,7 +541,7 @@ class Redispatch(Base):
         out.unlink(missing_ok=True)
         code = self.run_cli("dispatch", "--stage", "s1", "--role", "impl", "--marker", "IMPL DONE",
                             "--output", str(out), *extra)
-        return code, json.loads(out.read_text()) if out.exists() else {}
+        return code, json.loads(out.read_text(encoding="utf-8")) if out.exists() else {}
 
     def test_same_role_gets_a_fresh_report(self) -> None:
         # Real (non-dry-run) dispatch on native: prompt, members and board are written as for any ADE.
@@ -558,8 +558,8 @@ class Redispatch(Base):
         self.assertEqual(code, 0)
         r2 = Path(d2["worker"]["report_path"])
         self.assertEqual(r2, sdir / "report-impl-r2.md")
-        self.assertIn(str(r2), Path(d2["worker"]["prompt_path"]).read_text())
-        self.assertEqual(r1.read_text(), "old\nIMPL DONE\n")  # the old report is kept
+        self.assertIn(str(r2), Path(d2["worker"]["prompt_path"]).read_text(encoding="utf-8"))
+        self.assertEqual(r1.read_text(encoding="utf-8"), "old\nIMPL DONE\n")  # the old report is kept
         # The old report's marker no longer makes watch take the new worker as done.
         events = [e["event"] for e in self.tick("2026-01-01T00:00:00Z", {})["events"]]
         self.assertNotIn("MARKER_WITHOUT_POST", events)
@@ -597,7 +597,7 @@ class Roles(Base):
         self.run_cli("stage-new", "--stage", "s2", "--goal", "g", "--base", "HEAD")
         out = Path(self.tmp.name) / "d.json"
         self.assertEqual(self.run_cli("dispatch", "--stage", "s2", "--role", "perf-review", "--dry-run", "--output", str(out)), 1)
-        self.assertEqual(json.loads(out.read_text())["error_code"], "ROLE_UNDEFINED")
+        self.assertEqual(json.loads(out.read_text(encoding="utf-8"))["error_code"], "ROLE_UNDEFINED")
         self.assertEqual(self.run_cli("set-role", "--stage", "s2", "--role", "perf-review", "--effort", "low"), 1)  # new here: needs --kind
 
     def test_kind_defaults_follow_config(self) -> None:
@@ -614,16 +614,16 @@ class Roles(Base):
         self.repo.config.write_text(json.dumps(cfg))
         out = Path(self.tmp.name) / "init.json"
         self.assertEqual(self.run_cli("init", "--output", str(out)), 0)
-        self.assertEqual(json.loads(out.read_text())["legacy_roles_moved"], ["impl", "rev"])
+        self.assertEqual(json.loads(out.read_text(encoding="utf-8"))["legacy_roles_moved"], ["impl", "rev"])
         self.assertNotIn("roles", self.repo.load_config())
-        self.assertEqual(json.loads(legacy.read_text())["impl"]["model"], "a")
+        self.assertEqual(json.loads(legacy.read_text(encoding="utf-8"))["impl"]["model"], "a")
         # A rerun merges new legacy roles but never overwrites one already archived.
         cfg = self.repo.load_config()
         cfg["roles"] = {"impl": {"kind": "write", "model": "b"}, "new": {"kind": "write"}}
         self.repo.config.write_text(json.dumps(cfg))
         self.assertEqual(self.run_cli("init"), 0)
-        self.assertEqual(sorted(json.loads(legacy.read_text())), ["impl", "new", "rev"])
-        self.assertEqual(json.loads(legacy.read_text())["impl"]["model"], "a")
+        self.assertEqual(sorted(json.loads(legacy.read_text(encoding="utf-8"))), ["impl", "new", "rev"])
+        self.assertEqual(json.loads(legacy.read_text(encoding="utf-8"))["impl"]["model"], "a")
         # The archive is written before the config drops its roles: a failed archive write leaves the config whole.
         cfg = self.repo.load_config()
         cfg["roles"] = {"late": {"kind": "write"}}
@@ -642,7 +642,7 @@ class Roles(Base):
         # Unpinned roles are found on the stages now.
         self.run_cli("set-role", "--stage", "s1", "--role", "loose", "--kind", "write", "--clear-model", "--confirm")
         self.assertEqual(self.run_cli("init", "--output", str(out)), 0)
-        self.assertEqual(json.loads(out.read_text())["unpinned_roles"], ["s1/loose"])
+        self.assertEqual(json.loads(out.read_text(encoding="utf-8"))["unpinned_roles"], ["s1/loose"])
 
 
 class StopHook(Base):
@@ -672,7 +672,7 @@ class StopHook(Base):
         self.run_cli("set-role", "--stage", "s1", "--role", "impl", "--kind", "write", "--confirm")
         out = Path(self.tmp.name) / "d.json"
         self.run_cli("dispatch", "--stage", "s1", "--role", "impl", "--dry-run", "--output", str(out))
-        self.assertIn("--settings", json.loads(out.read_text())["command"])
+        self.assertIn("--settings", json.loads(out.read_text(encoding="utf-8"))["command"])
 
 
 class Screen(unittest.TestCase):
@@ -728,6 +728,9 @@ ORCA_START = ('{"ok":true,"result":{"dispatchId":"ctx_3f7057003a90","taskId":"ta
 ORCA_REOPENED = ('{"ok":true,"result":{"delivery":"reopened","followUpOf":"ctx_3f7057003a90","dispatchId":"ctx_1ddae5c2bb1d",'
                  '"state":"ready","agent":"claude","terminal":"structworker_1cdd"}}')
 ORCA_SENT = '{"ok":true,"result":{"messageId":"msg_a785f8025f94"}}'
+# Captured from Orca 1.4.295: `orchestration send` run by a supervised worker to its Router's terminal handle.
+ORCA_TASK_NOTE = ('{"ok":true,"result":{"recordedOnTask":"task_b8e133c3b525","dispatchId":"ctx_04431bfe4af6",'
+                  '"next":"Recorded as passive progress note on task task_b8e133c3b525; NOT delivered as mail"}}')
 
 
 def ok(stdout: str = "") -> dict:
@@ -758,6 +761,19 @@ class Orca(Base):
                 argv = run.call_args.args[0]
                 self.assertEqual(argv[argv.index("--to") + 1], to)
                 self.assertNotIn("new_ref", res)
+
+    def test_worker_send_filed_as_task_note_is_left_for_watch(self) -> None:
+        self.add_worker("w1", ade="orca")
+        with self.repo.lock():
+            m = self.repo.load_members()
+            m["router"].update(ade="orca", ref="term_router")
+            self.repo.save_members(m)
+        with mock.patch("sa.adaptors.orca_adaptor.run_cmd", return_value=ok(ORCA_TASK_NOTE)):
+            res = self.orca.send("term_router", "hi")
+            self.assertFalse(res["sent"])
+            self.assertNotIn("new_ref", res)  # the dispatch id in the reply is the sender's own
+            seq = post_message(self.repo, "w1", ["router"], "ask", "q")["post"]["seq"]
+        self.assertLess(self.repo.load_members()["router"]["last_notified_seq"], seq)
 
     def test_reopened_worker_is_followed(self) -> None:
         self.add_worker("w1", ade="orca")
@@ -811,7 +827,7 @@ class Orca(Base):
         self.assertEqual(code, 0)
         # Orca makes the worktree, so the start runs from the project and the path comes from the receipt.
         self.assertEqual(Path(run.call_args.kwargs["cwd"]), self.proj.resolve())
-        w = json.loads(out.read_text())["worker"]
+        w = json.loads(out.read_text(encoding="utf-8"))["worker"]
         self.assertEqual((w["backend_ref"], w["workdir"]), ("ctx_3f7057003a90", str(Path("/home/u/orca/workspaces/demo/sa-wt-probe"))))
 
 
@@ -821,7 +837,7 @@ class RulingsAndObjections(Base):
         out.unlink(missing_ok=True)
         code = self.run_cli("verify-gate", "--stage", "s1", "--report", str(report), "--marker", marker,
                             "--output", str(out), *extra)
-        return code, json.loads(out.read_text())
+        return code, json.loads(out.read_text(encoding="utf-8"))
 
     def check_by_name(self, payload: dict, name: str) -> dict:
         return next(c for c in payload["checks"] if c["name"] == name)
@@ -849,7 +865,7 @@ class RulingsAndObjections(Base):
         ruling_path.write_text("# Ruling R1\n駁回 P2\n")
         out = Path(self.tmp.name) / "nr.json"
         self.assertEqual(self.run_cli("next-round", "--stage", "s1", "--ruling", str(ruling_path), "--output", str(out)), 0)
-        nr = json.loads(out.read_text())
+        nr = json.loads(out.read_text(encoding="utf-8"))
         post = self.repo.read_board()[-1]
         self.assertEqual(post["seq"], nr["ruling_post_seq"])
         self.assertEqual((post["kind"], post["stage"], post["round"], post["attempt"]), ("ruling", "s1", 1, 1))
@@ -860,7 +876,7 @@ class RulingsAndObjections(Base):
         self.run_cli("set-role", "--stage", "s1", "--role", "rev", "--kind", "review", "--ade", "native", "--confirm")
         dout = Path(self.tmp.name) / "d.json"
         self.assertEqual(self.run_cli("dispatch", "--stage", "s1", "--role", "rev", "--dry-run", "--output", str(dout)), 0)
-        d = json.loads(dout.read_text())
+        d = json.loads(dout.read_text(encoding="utf-8"))
         self.assertIn(str(ruling_path.resolve()), d["instructions"])
         self.assertIn("逐條核對", d["instructions"])
         self.assertIn("--kind objection", d["instructions"])
@@ -892,7 +908,7 @@ class RulingsAndObjections(Base):
                          "--text", "維持原判：已核對", "--no-push", "--output", str(ans_out)),
             0,
         )
-        ans_seq = json.loads(ans_out.read_text())["post"]["seq"]
+        ans_seq = json.loads(ans_out.read_text(encoding="utf-8"))["post"]["seq"]
         code, res = self.gate(report)
         self.assertEqual(code, 0)
 
@@ -905,7 +921,7 @@ class RulingsAndObjections(Base):
                          "--text", "我還是不同意", "--no-push", "--output", str(err_out)),
             2,
         )
-        self.assertEqual(json.loads(err_out.read_text())["error_code"], "ESCALATION_REQUIRED")
+        self.assertEqual(json.loads(err_out.read_text(encoding="utf-8"))["error_code"], "ESCALATION_REQUIRED")
         code, res = self.gate(report)
         self.assertEqual(code, 1)
         self.assertTrue(self.check_by_name(res, "unresolved_objections")["unresolved"][0]["requires_owner_ack"])
@@ -996,7 +1012,7 @@ class RulingsAndObjections(Base):
                          "--text", "核對後 P2 不成立", "--no-push", "--output", str(rout)),
             0,
         )
-        rseq = json.loads(rout.read_text())["post"]["seq"]
+        rseq = json.loads(rout.read_text(encoding="utf-8"))["post"]["seq"]
         self.assertEqual(self.repo.load_members()["workers"]["rev-s1"]["status"], "active")
         code, res = self.gate(impl_report, "IMPL DONE", "--commit", sha)
         self.assertEqual(code, 1)
@@ -1033,7 +1049,7 @@ class RulingsAndObjections(Base):
                          "--text", "駁回 P2", "--no-push", "--output", str(rout)),
             0,
         )
-        rpayload = json.loads(rout.read_text())
+        rpayload = json.loads(rout.read_text(encoding="utf-8"))
         self.assertEqual(rpayload["unpushable_ack_workers"], ["rev-nat"])
         rseq = rpayload["post"]["seq"]
         report = self.repo.stage_dir("s1") / "report.md"
@@ -1094,7 +1110,7 @@ class RulingsAndObjections(Base):
                          "--text", "駁回", "--no-push", "--output", str(cout)),
             0,
         )
-        cp = json.loads(cout.read_text())
+        cp = json.loads(cout.read_text(encoding="utf-8"))
         self.assertEqual(cp["post"]["require_ack_from"], ["rev-closed"])
         self.assertEqual(cp["unpushable_ack_workers"], ["rev-closed"])
 
@@ -1111,7 +1127,7 @@ class RulingsAndObjections(Base):
                          "--reply-to", str(obj_seq), "--text", "已核對，維持 A 並補遷移", "--no-push", "--output", str(ans2_out)),
             0,
         )
-        ans2_seq = json.loads(ans2_out.read_text())["post"]["seq"]
+        ans2_seq = json.loads(ans2_out.read_text(encoding="utf-8"))["post"]["seq"]
 
         # Only objecting again to Router's answer-to-objection escalates as re_objection.
         reobj_seq = post_message(self.repo, "w1", ["router"], "objection", "再異議", reply_to=ans2_seq, push=False)["post"]["seq"]
@@ -1203,7 +1219,7 @@ class LocalDoneCheck(Base):
                          "--no-push", "--output", str(out)),
             1,
         )
-        self.assertEqual(json.loads(out.read_text())["error_code"], "LOCAL_CHECK_FAILED")
+        self.assertEqual(json.loads(out.read_text(encoding="utf-8"))["error_code"], "LOCAL_CHECK_FAILED")
         self.assertEqual(self.repo.read_board(), [])
         self.assertEqual(self.repo.load_members()["workers"]["w1"]["status"], "active")
 
@@ -1248,7 +1264,7 @@ class BoardView(Base):
         out = Path(self.tmp.name) / "board.json"
         out.unlink(missing_ok=True)
         self.assertEqual(self.run_cli("board", "--output", str(out), *extra), 0)
-        return json.loads(out.read_text())
+        return json.loads(out.read_text(encoding="utf-8"))
 
     def row(self, stage: str = "s1", *extra: str) -> dict:
         return next(r for r in self.board(*extra)["stages"] if r["stage"] == stage)
@@ -1336,7 +1352,7 @@ class StageClose(Base):
         out = Path(self.tmp.name) / "close.json"
         out.unlink(missing_ok=True)
         code = self.run_cli("stage-close", "--stage", "s1", "--output", str(out), *extra)
-        return code, json.loads(out.read_text()) if out.exists() else {}
+        return code, json.loads(out.read_text(encoding="utf-8")) if out.exists() else {}
 
     def set_worker(self, wid: str, **fields: object) -> None:
         with self.repo.lock():
@@ -1380,7 +1396,7 @@ class StageClose(Base):
         self.assertEqual(self.close()[0], 1)  # failed gate
         self.assertFalse(self.repo.archive_dir("s1").exists())
         self.assertEqual(self.close("--owner-ack", "Owner 接受未過的 gate")[0], 0)
-        self.assertEqual(json.loads((self.repo.archive_dir("s1") / "stage.json").read_text())["closed"]["owner_ack"], "Owner 接受未過的 gate")
+        self.assertEqual(json.loads((self.repo.archive_dir("s1") / "stage.json").read_text(encoding="utf-8"))["closed"]["owner_ack"], "Owner 接受未過的 gate")
         # A halted stage closes without a gate or an Owner ruling.
         self.run_cli("stage-new", "--stage", "s2", "--goal", "g", "--base", "HEAD")
         for _ in range(3):
@@ -1404,7 +1420,7 @@ class StageClose(Base):
         board_bytes = self.repo.board.read_bytes()
         self.assertEqual(self.close()[0], 0)
         adir = self.repo.archive_dir("s1")
-        rec = json.loads((adir / "stage.json").read_text())
+        rec = json.loads((adir / "stage.json").read_text(encoding="utf-8"))
         self.assertEqual((rec["stage"], rec["last_gate"]["pass"], sorted(rec["roles"])), ("s1", True, ["impl"]))
         self.assertEqual((list(rec["closed"]["workers"]), rec["closed"]["owner_ack"]), (["w1"], None))
         self.assertIn("at", rec["closed"])
@@ -1419,7 +1435,7 @@ class StageClose(Base):
         # board drops the stage and lists it under --all.
         out = Path(self.tmp.name) / "b.json"
         self.run_cli("board", "--all", "--output", str(out))
-        b = json.loads(out.read_text())
+        b = json.loads(out.read_text(encoding="utf-8"))
         self.assertEqual([r["stage"] for r in b["stages"]], ["s2"])
         self.assertEqual([a["stage"] for a in b["archived"]], ["s1"])
         # Closed for good: no new posts, no dispatch; a rerun just reports it.
@@ -1488,7 +1504,7 @@ class StageCloseInterrupted(Base):
         out = Path(self.tmp.name) / "out.json"
         out.unlink(missing_ok=True)
         code = self.run_cli(*argv, "--output", str(out))
-        return code, json.loads(out.read_text()) if out.exists() else {}
+        return code, json.loads(out.read_text(encoding="utf-8")) if out.exists() else {}
 
     @contextlib.contextmanager
     def crash_at(self, k: int | None, ops: list[str] | None = None) -> Iterator[None]:
@@ -1525,7 +1541,7 @@ class StageCloseInterrupted(Base):
 
     def final(self) -> dict:
         st, adir = self.repo.load_state(), self.repo.archive_dir("s1")
-        rec = json.loads((adir / "stage.json").read_text()) if (adir / "stage.json").is_file() else None
+        rec = json.loads((adir / "stage.json").read_text(encoding="utf-8")) if (adir / "stage.json").is_file() else None
         if rec:
             rec["closed"].pop("at")
         files = adir / "files"
@@ -1634,7 +1650,7 @@ class StageCloseInterrupted(Base):
                 code, res = self.close("--owner-ack", "a2")
                 self.assertEqual((code, res["owner_ack"]), (0, "a1"))
                 self.assertIn("--owner-ack ignored", res["notes"][0])
-                rec = json.loads((self.repo.archive_dir("s1") / "stage.json").read_text())
+                rec = json.loads((self.repo.archive_dir("s1") / "stage.json").read_text(encoding="utf-8"))
                 self.assertEqual(rec["closed"]["owner_ack"], "a1")
 
     def test_after_the_close_a_rerun_reports_archived_and_the_stage_takes_no_posts(self) -> None:
@@ -1679,7 +1695,7 @@ class StageCloseInterrupted(Base):
             self.assertEqual((argv[0], self.cli(*argv)[0]), (argv[0], 0))
         self.assertEqual(self.gate(), 0)  # stage-new --force voided the earlier pass
         self.assertEqual(self.close()[0], 0)
-        self.assertEqual(json.loads((adir / "stage.json").read_text())["stage"], "s1")
+        self.assertEqual(json.loads((adir / "stage.json").read_text(encoding="utf-8"))["stage"], "s1")
 
     def test_an_explicit_open_stage_does_not_let_the_closed_stage_post(self) -> None:
         # Decision written, members not yet tidied: w1 is still listed but belongs to the closed s1.
@@ -1740,7 +1756,7 @@ class StageCloseInterrupted(Base):
                 self.assertEqual(path.read_bytes(), before)
         outside = Path(self.tmp.name) / "board.json"
         self.assertEqual(self.run_cli("board", "--output", str(outside)), 0)
-        self.assertIn("stages", json.loads(outside.read_text()))
+        self.assertIn("stages", json.loads(outside.read_text(encoding="utf-8")))
 
 
 class CodexSandbox(Base):

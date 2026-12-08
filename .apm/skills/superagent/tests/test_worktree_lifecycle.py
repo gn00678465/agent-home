@@ -1,0 +1,100 @@
+"""Tests for default <project>/.worktree/<stage> placement, .git/info/exclude, and stage-close worktree removal."""
+
+from __future__ import annotations
+
+import json
+import subprocess
+import sys
+import unittest
+from pathlib import Path
+
+TESTS_DIR = Path(__file__).resolve().parent
+if str(TESTS_DIR) not in sys.path:
+    sys.path.insert(0, str(TESTS_DIR))
+
+from sa.store import stage_phase  # noqa: E402
+from test_superagent import Base  # noqa: E402
+
+
+class WorktreeLifecycle(Base):
+    """Default worktree under <project>/.worktree/<stage>, .git/info/exclude, and stage-close auto-cleanup."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        for cmd in (["git", "-C", str(self.proj), "config", "user.email", "t@example.com"],
+                    ["git", "-C", str(self.proj), "config", "user.name", "Test"],
+                    ["git", "-C", str(self.proj), "commit", "--allow-empty", "-m", "init"]):
+            subprocess.run(cmd, check=True, capture_output=True)
+        self.run_cli("set-role", "--stage", "s1", "--role", "impl", "--kind", "write",
+                     "--ade", "native", "--cli", "claude", "--model", "opus", "--effort", "high", "--confirm")
+
+    def _close_ready_stage(self, wid: str) -> None:
+        rep = self.repo.stage_dir("s1") / "report-impl.md"
+        rep.write_text("ok\nIMPL DONE\n", encoding="utf-8")
+        (self.repo.stage_dir("s1") / "logs" / "test.log").write_text("pass\nexit=0\n", encoding="utf-8")
+        self.assertEqual(self.run_cli("verify-gate", "--stage", "s1", "--report", str(rep), "--marker", "IMPL DONE"), 0)
+        self.assertEqual(self.run_cli("close-worker", "--worker", wid, "--skip-backend"), 0)
+
+    def test_default_worktree_under_project_and_local_exclude(self) -> None:
+        out = Path(self.tmp.name) / "dispatch.json"
+        code = self.run_cli("dispatch", "--stage", "s1", "--role", "impl", "--marker", "IMPL DONE",
+                            "--create-worktree-branch", "feat/s1", "--output", str(out))
+        self.assertEqual(code, 0)
+        expected_wt = (self.proj / ".worktree" / "s1").resolve()
+        data = json.loads(out.read_text(encoding="utf-8"))
+        self.assertEqual(Path(data["worker"]["workdir"]).resolve(), expected_wt)
+        self.assertTrue((expected_wt / ".git").is_file())
+        # Ignored via .git/info/exclude; target repo's .gitignore is not created or modified.
+        self.assertFalse((self.proj / ".gitignore").exists())
+        exclude = self.proj / ".git" / "info" / "exclude"
+        self.assertIn(".worktree/", exclude.read_text(encoding="utf-8"))
+        # git status on main project stays clean (no untracked .worktree/).
+        st = subprocess.run(["git", "-C", str(self.proj), "status", "--porcelain"],
+                            capture_output=True, text=True, encoding="utf-8", errors="replace", check=True)
+        self.assertEqual(st.stdout.strip(), "")
+
+    def test_stage_close_removes_clean_worktree_by_default(self) -> None:
+        self.assertEqual(self.run_cli("dispatch", "--stage", "s1", "--role", "impl", "--marker", "IMPL DONE",
+                                      "--create-worktree-branch", "feat/s1-clean"), 0)
+        wt = (self.proj / ".worktree" / "s1").resolve()
+        self.assertTrue(wt.is_dir())
+        self._close_ready_stage("impl-s1")
+        out = Path(self.tmp.name) / "close.json"
+        self.assertEqual(self.run_cli("stage-close", "--stage", "s1", "--output", str(out)), 0)
+        self.assertFalse(wt.exists())
+        # Empty .worktree container is cleaned up too, while the git branch remains intact.
+        self.assertFalse((self.proj / ".worktree").exists())
+        br = subprocess.run(["git", "-C", str(self.proj), "branch", "--list", "feat/s1-clean"],
+                            capture_output=True, text=True, encoding="utf-8", errors="replace", check=True)
+        self.assertIn("feat/s1-clean", br.stdout)
+        closed = json.loads(out.read_text(encoding="utf-8"))
+        self.assertEqual(len(closed["worktrees_removed"]), 1)
+        self.assertTrue(closed["worktrees_removed"][0]["ok"])
+
+    def test_stage_close_refuses_dirty_worktree_unless_forced_or_kept(self) -> None:
+        self.assertEqual(self.run_cli("dispatch", "--stage", "s1", "--role", "impl", "--marker", "IMPL DONE",
+                                      "--create-worktree-branch", "feat/s1-dirty"), 0)
+        wt = (self.proj / ".worktree" / "s1").resolve()
+        (wt / "uncommitted.txt").write_text("wip\n", encoding="utf-8")
+        self._close_ready_stage("impl-s1")
+        out = Path(self.tmp.name) / "close_fail.json"
+        self.assertEqual(self.run_cli("stage-close", "--stage", "s1", "--output", str(out)), 1)
+        self.assertEqual(json.loads(out.read_text(encoding="utf-8"))["error_code"], "WORKTREE_DIRTY")
+        # Stage stays open (not half-closed) and worktree stays intact.
+        self.assertEqual(stage_phase(self.repo, self.repo.load_state(), "s1"), "open")
+        self.assertTrue(wt.is_dir())
+        # --force-remove-worktree removes it and archives cleanly.
+        self.assertEqual(self.run_cli("stage-close", "--stage", "s1", "--force-remove-worktree"), 0)
+        self.assertFalse(wt.exists())
+
+    def test_stage_close_keep_worktree_preserves_directory(self) -> None:
+        self.assertEqual(self.run_cli("dispatch", "--stage", "s1", "--role", "impl", "--marker", "IMPL DONE",
+                                      "--create-worktree-branch", "feat/s1-keep"), 0)
+        wt = (self.proj / ".worktree" / "s1").resolve()
+        self._close_ready_stage("impl-s1")
+        self.assertEqual(self.run_cli("stage-close", "--stage", "s1", "--keep-worktree"), 0)
+        self.assertTrue(wt.is_dir())
+
+
+if __name__ == "__main__":
+    unittest.main()
