@@ -138,9 +138,11 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--reason")
     sp.add_argument("--owner-ack")
 
-    sp = add("stage-close", cmd_stage_close, "Archive a finished stage: its state, workers and files move to archive/<s>/")
+    sp = add("stage-close", cmd_stage_close, "Archive a finished stage and remove its linked worktree(s)")
     sp.add_argument("--stage", required=True)
     sp.add_argument("--owner-ack", help="Owner ruling to close a stage whose last verify-gate did not pass")
+    sp.add_argument("--keep-worktree", action="store_true", help="Keep the stage's linked git worktree(s) instead of removing them")
+    sp.add_argument("--force-remove-worktree", action="store_true", help="Force-remove dirty linked git worktree(s) on close")
 
     sp = add("close-worker", cmd_close_worker, "Stop a worker on its ADE and mark it closed")
     sp.add_argument("--worker", required=True)
