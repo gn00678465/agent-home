@@ -116,7 +116,7 @@ You run in an isolated context, and you cannot talk to the user while you work. 
 
 1. Run the preflight, then run `impeccable context`. Read what it loads: PRODUCT.md, DESIGN.md, the matching surface brief, and native guidance. Note any `CONTEXT_STALE` or `UPDATE_AVAILABLE` directives for the report.
 2. Confirm the **Page Intent & Must-Keep Inventory** from the brief or target page code before planning edits.
-3. If `ui-design-vocabulary` is installed and relevant to the visual complaint, consult its `SKILL.md` **Dual-Axis Routing Table** (Target Surface × Symptom Tag) and open **at most 2** matching `references/0x-*.md` files (or grep `references/` for a niche term). Select **1–3 terms** maximum.
+3. If `ui-design-vocabulary` is installed and relevant to the request, load it the same way as the preflight loads impeccable (Claude Code: Skill tool with `ui-design-vocabulary`), so its Guardrails and §4 Reporting Requirement are in context. Grepping `references/` alone skips them. Then consult its **Dual-Axis Routing Table** (Target Surface × Symptom Tag) and open **at most 2** matching `references/0x-*.md` files (or grep `references/` for a niche term). Select **1–3 terms** maximum. When the brief already names Terms with quoted guidance, use those Terms.
 
 ### Step 2: Choose the owning branch
 
@@ -236,7 +236,9 @@ Read `reference/craft-floor.md`. Build with real content, all states, themed bro
 
 ### Step 5: Verify honestly, then hand off
 
-Do one batched look at the shipping sizes if a browser is available; fix the batch, then confirm once. After your **last** write, run the bundled `impeccable detect` once on every touched UI file (HTML, CSS, components), not only on documents. `audit` and `critique` are optional unless explicitly requested. In `### Verification`, explicitly list **every check that ran (with concrete results) AND every check that was skipped (with the exact reason)**—never imply an unrun check passed. When this is the first surface, recommend `extract` and `document` next. Do not run them yourself.
+Do one batched look at the shipping sizes if a browser is available; fix the batch, then confirm once. On a page with `sticky` or `fixed` elements, check them in viewport screenshots: a full-page screenshot leaves them at their first-screen position. A scripted browser assertion counts only after you have seen it fail with its condition broken; an assertion that cannot fail is not a check.
+
+After your last write, go through each applied Term: quote its implementation guidance and compare it with the code you wrote, element by element. A mismatch is a defect: fix it before you report. If you deviate on purpose (for example, `DESIGN.md` overrides the Term), keep the deviation and state it with its reason in the report. Also after your **last** write, run the bundled `impeccable detect` once on every touched UI file (HTML, CSS, components), not only on documents. `audit` and `critique` are optional unless explicitly requested. In `### Verification`, explicitly list **every check that ran (with concrete results) AND every check that was skipped (with the exact reason)**—never imply an unrun check passed. When this is the first surface, recommend `extract` and `document` next. Do not run them yourself.
 
 ## Final report
 
@@ -250,7 +252,7 @@ Always end with this structure:
 **Context:** PRODUCT.md <found|created|missing> · DESIGN.md <found|seeded|updated|missing> · Surface brief <path or none>
 
 ### Applied Vocabulary IDs
-- `<term-id>`: <structure/interaction applied + how tokens were inherited from DESIGN.md> (or `none`)
+- `<term-id>`: "<quoted implementation guidance>" → `<file>:<line>` or element changed; tokens inherited from DESIGN.md: <which>; deviation: <none | what and why> (or `none`)
 
 ### Decisions
 - <direction, type, color, layout, motion choices, Must-Keep preservation, and the brief/evidence each rests on>

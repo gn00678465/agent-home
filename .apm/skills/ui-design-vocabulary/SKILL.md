@@ -61,4 +61,11 @@ For niche or unfamiliar intents, grep `references/` by keyword before opening mu
 
 ## 4. Reporting Requirement
 
-Whenever this skill is used during a UI refinement or redesign pass, include an `Applied Vocabulary IDs` list (1–3 exact IDs) in the completion summary and note how tokens were inherited from `DESIGN.md`.
+Whenever this skill is used during a UI refinement or redesign pass, include an `Applied Vocabulary IDs` list (1–3 exact IDs) in the completion summary. For each ID, give:
+
+- the quoted implementation guidance from the reference file,
+- the file and line (or element) that applies it,
+- how tokens were inherited from `DESIGN.md`,
+- any deviation from the guidance, with its reason.
+
+An ID with no quote and no location cannot be checked against the code.

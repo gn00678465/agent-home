@@ -13,7 +13,7 @@ description: >
 
 # UI Design (Intent-First Delegation & Vocabulary Router)
 
-This skill does not design or edit UI code in the main thread. It aligns **user intent first**, frames plain-language visual complaints with **ui-design-vocabulary**, and sends the work to the **impeccable-ui-designer** subagent, which runs the impeccable skill in an isolated context. This session talks to the user: it passes the subagent's questions (`NEEDS_DECISION`) on and sends the answers back.
+This skill does not design or edit UI code in the main thread. It aligns **user intent first**, frames both plain-language visual complaints and new UI feature requests with **ui-design-vocabulary**, and sends the work to the **impeccable-ui-designer** subagent, which runs the impeccable skill in an isolated context. This session talks to the user: it passes the subagent's questions (`NEEDS_DECISION`) on and sends the answers back.
 
 ## 1. Find the subagent
 
@@ -59,11 +59,13 @@ Execution Mode: <Interactive | Autonomous>
 Target: <files, routes, or components the user named, if any>
 Page Intent & Must-Keep: <core user job + fields/filters/actions that must remain>
 Surface & Symptoms: <e.g. Table/List x muddy — consult ui-design-vocabulary Dual-Axis Routing Table>
+Candidate Terms: <term-id: "quoted implementation guidance">, 1–3 entries
 User-stated constraints: <stack, brand, fonts, palette, deadlines, "code it directly", etc.>
 Answers to earlier questions: <from previous NEEDS_DECISION rounds, quoted>
 ```
 
 Rules for the brief:
+- **Pick candidate Terms before you delegate.** Load `ui-design-vocabulary` with the Skill tool, and fill `Candidate Terms` for visual complaints and for new UI features alike (a view toggle, an upload flow, a new table). Quote each Term's implementation guidance from its reference file. Exclude a Term that conflicts with `DESIGN.md`. If no Term fits, write `none found` and the keywords you searched. In Interactive mode these are the candidates the subagent proposes. In Autonomous mode the subagent applies them.
 - **Do not answer the subagent's decision gates for the user.** Do not invent a direction, a mode, product facts, or "Autonomous / do not ask" unless the user said so.
 - **Do not narrow or expand the scope.** A request to "fix the spacing" must not become "redesign the page".
 - **Do not do design work in this session.** No CSS edits, no impeccable commands, no screenshots before the subagent reports.
@@ -75,7 +77,7 @@ The subagent always ends with a report whose first field is `Status`:
 | Status | What this session does |
 |---|---|
 | `NEEDS_DECISION` | Ask the user each question with its options (including candidate `ui-design-vocabulary` Term IDs when applicable). In Claude Code, use AskUserQuestion when available; elsewhere, ask in plain text and stop. Keep impeccable's pick and the category standard visible. When the user answers, resume the same subagent or start it again with the answers in the brief. |
-| `DONE` | Summarize for the user: what changed (file paths), **Applied Vocabulary IDs**, key design & intent decisions, **Verification** (listing both checks run and any checks skipped with reasons), waivers, assumptions, unattended decisions, and context notices. Do not drop disclosures. Show screenshot paths from `.impeccable/review/` if listed, then offer the report's **Next** steps. |
+| `DONE` | First, spot-check the result yourself. For each Term in the brief's `Candidate Terms`, compare the quoted guidance with the reported `file:line` or a screenshot. If any check fails, send the mismatch back to the subagent and do not report `DONE` to the user yet. Then summarize for the user: what changed (file paths), **Applied Vocabulary IDs**, key design & intent decisions, **Verification** (listing both checks run and any checks skipped with reasons), waivers, assumptions, unattended decisions, and context notices. Do not drop disclosures. Show screenshot paths from `.impeccable/review/` if listed, then offer the report's **Next** steps. |
 | `BLOCKED` | Report the reason and the subagent's proposed fix. Ask the user how to proceed. |
 | `SKILL_MISSING` | Tell the user that impeccable is not installed and give the install commands from the report. Stop. |
 | Interim status, or no `Status` field | The subagent stopped early. Ask it once to finish and return its full final report. If it still does not, tell the user what is missing. |
