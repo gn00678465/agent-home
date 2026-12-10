@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import hashlib
 import json
 import re
 import sys
@@ -20,6 +21,9 @@ from .watch import check_report_marker
 SCOPE_RULE = ("`verify-gate --commit` 拿 base 到 commit 的 diff 比對下面的 `scope` 區塊：一行一個 glob，相對 worktree 根目錄，"
               "`**` 跨目錄，`*` 不跨 `/`，結尾 `/` 代表整個目錄。區塊外的檔案逐一列名後擋下；區塊留空代表不允許改任何檔案。")
 SCOPE_BLOCK_RE = re.compile(r"^```scope[ \t]*\n(.*?)^```", re.M | re.S)
+FIX_ROUND_SCOPE_RULE = ("修正輪的 `brief_r<n>.md` 不能放寬或改變範圍：scope 只認 `brief.md` 的區塊，"
+                        "`brief_r<n>.md` 裡的 `scope` 區塊不生效；範圍外的檔案只能逐檔 `--owner-ack`。")
+FIX_ROUND_BRIEF_RE = re.compile(r"brief_r\d+\.md")
 ACCEPTANCE_FILE = "acceptance.json"
 ACCEPTANCE_FORMAT = ('{"served_commit": "<serve 跑的 commit>", "screenshots": ["shots/home.png"], '
                      '"deploy_steps": [{"step": "install", "done": true}]}')
@@ -149,12 +153,21 @@ def check_scope(repo: Repo, rec: dict[str, Any], commit: str, acks: dict[str, st
     regexes = [glob_regex(p) for p in allowed]
     outside = [f for f in changed if not any(r.fullmatch(f) for r in regexes)]
     unacked = [f for f in outside if f not in acks]
+    ignored = sorted(str(f) for f in brief.parent.glob("brief_r*.md") if FIX_ROUND_BRIEF_RE.fullmatch(f.name)
+                     and SCOPE_BLOCK_RE.search(f.read_text(encoding="utf-8", errors="replace")))
     return {"name": "scope", "pass": not unacked, "brief": str(brief), "base": base, "commit": commit,
             "allowed": allowed, "changed": len(changed), "outside": unacked,
-            "owner_acks": {f: acks[f] for f in outside if f in acks},
+            "owner_acks": {f: acks[f] for f in outside if f in acks}, "ignored_scope_blocks": ignored,
+            "notes": [f"{f}：{FIX_ROUND_SCOPE_RULE}" for f in ignored],
             "hint": [*(f"outside scope: {f}" for f in unacked),
                      f"allowed ({brief}): {', '.join(allowed) or '(empty)'}",
                      "Revert these files, widen the brief's scope block, or pass --owner-ack '<path>=<reason>' per file."]}
+
+
+def gate_snapshot(rec: dict[str, Any]) -> tuple[Any, ...]:
+    brief = Path(rec.get("brief_path") or "")
+    digest = hashlib.sha256(brief.read_bytes()).hexdigest() if brief.is_file() else None
+    return bool(rec.get("user_visible")), int(rec.get("attempt", 1)), str(rec.get("base") or ""), digest
 
 
 def resolve_commit(repo: Repo, ref: str) -> str | None:
@@ -349,6 +362,8 @@ def cmd_verify_gate(args: argparse.Namespace) -> int:
     stage_rec = state["stages"][args.stage]
     rnd = args.round or int(stage_rec.get("round", 1))
     attempt = int(stage_rec.get("attempt", 1))
+    # Taken before check_scope reads the brief, so a rewrite during the checks shows up as a different hash.
+    snapshot = gate_snapshot(stage_rec)
     checks: list[dict[str, Any]] = []
     marker_ok, matched = check_report_marker(report, args.marker)
     checks.append({"name": "report_marker", "pass": marker_ok, "report": str(report), "matched": matched})
@@ -384,11 +399,12 @@ def cmd_verify_gate(args: argparse.Namespace) -> int:
             if phase == "closed":
                 return refuse_closed(args, args.stage)
             now_rec = state["stages"][args.stage]
-            # A mark-user-visible or reset-stage while the checks ran makes this result stale.
-            if (bool(now_rec.get("user_visible")), int(now_rec.get("attempt", 1))) != (bool(stage_rec.get("user_visible")), attempt):
+            # A mark-user-visible, reset-stage or stage-new --force while the checks ran makes this result stale.
+            if gate_snapshot(now_rec) != snapshot:
                 all_pass = False
                 checks.append({"name": "stage_unchanged", "pass": False,
-                               "hint": ["user_visible or attempt changed while the gate ran; result not recorded, rerun verify-gate"]})
+                               "hint": ["user_visible, attempt, base or the brief changed while the gate ran; "
+                                        "result not recorded, rerun verify-gate"]})
             else:
                 now_rec["last_gate"] = {
                     "pass": all_pass, "round": rnd, "attempt": attempt, "report": str(report), "at": iso_str(utc_now()),
@@ -398,6 +414,7 @@ def cmd_verify_gate(args: argparse.Namespace) -> int:
     for c in checks:
         lines.append(f"  - {c['name']}: {'ok' if c['pass'] else 'FAIL'}")
         lines += [f"      {h}" for h in (c.get("hint") or []) if not c["pass"]]
+        lines += [f"      {n}" for n in c.get("notes") or []]
         lines += [f"      owner-ack {f}: {r}" for f, r in (c.get("owner_acks") or {}).items()]
     return emit(args, {"pass": all_pass, "stage": args.stage, "round": rnd, "attempt": attempt, "checks": checks}, lines,
                 exit_code=0 if all_pass else 1)
@@ -452,6 +469,7 @@ def cmd_next_round(args: argparse.Namespace) -> int:
     return emit(args, {"ok": True, "stage": args.stage, "round": n, "cap": cap, "attempt": attempt,
                        "ruling_post_seq": rseq, "round_history": history},
                 [f"Stage '{args.stage}' round {n}/{cap}: write brief_r{n}.md; its logs go to logs/r{n}_*.log.",
+                 FIX_ROUND_SCOPE_RULE,
                  f"Ruling posted as #{rseq} (pushed to active stage workers: {', '.join(active_stage_workers) or 'none'})."])
 
 

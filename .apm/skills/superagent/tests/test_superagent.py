@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import io
 import json
 import os
 import re
@@ -1533,6 +1534,56 @@ class GateChecks(Base):
             self.assertEqual((argv[0], code, self.check(res, "stage_unchanged")["pass"]), (argv[0], 1, False))
             self.assertNotIn("last_gate", self.repo.load_state()["stages"]["s1"])
             self.assertEqual(self.close()[0], 1)
+
+    def test_a_stage_rebuild_while_the_gate_runs_is_not_recorded(self) -> None:
+        self.scope("**")
+        sha = self.commit({"outside.txt": "x"})
+
+        def rebuild(*a: object, **kw: object) -> dict:
+            result = check_scope(*a, **kw)
+            self.assertEqual(self.run_cli("stage-new", "--stage", "s1", "--goal", "g2", "--base", self.base, "--force"), 0)
+            return result
+
+        def move_base(*a: object, **kw: object) -> dict:
+            result = check_scope(*a, **kw)
+            with self.repo.lock():
+                st = self.repo.load_state()
+                st["stages"]["s1"]["base"] = sha
+                self.repo.save_state(st)
+            return result
+
+        for race in (rebuild, move_base):
+            self.scope("**")
+            with mock.patch("sa.stage.check_scope", side_effect=race):
+                code, res = self.gate(sha)
+            self.assertEqual((race.__name__, code, self.check(res, "stage_unchanged")["pass"]), (race.__name__, 1, False))
+            self.assertNotIn("last_gate", self.repo.load_state()["stages"]["s1"])
+            self.assertEqual(self.close()[0], 1)
+
+    def test_a_fix_round_scope_block_is_ignored_and_says_so(self) -> None:
+        self.scope("src/**")
+        sha = self.commit({"outside.txt": "x"})
+        (self.sdir / "brief_r2.md").write_text("```scope\nsrc/**\noutside.txt\n```\n", encoding="utf-8")
+        ruling = self.sdir / "ruling.md"
+        ruling.write_text("fix scope", encoding="utf-8")
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(self.run_cli("next-round", "--stage", "s1", "--ruling", str(ruling)), 0)
+        self.assertIn("不生效", out.getvalue())
+        (self.sdir / "logs" / "r2_test.log").write_text("ok\nexit=0\n")
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code, res = self.gate(sha)
+        scope = self.check(res, "scope")
+        self.assertEqual((code, scope["outside"]), (1, ["outside.txt"]))
+        self.assertEqual(scope["ignored_scope_blocks"], [str(self.sdir / "brief_r2.md")])
+        self.assertIn("brief_r2.md：", out.getvalue())
+        self.assertIn("不生效", out.getvalue())
+        self.scope("**")
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(self.gate(sha)[0], 0)
+        self.assertIn("不生效", out.getvalue())
 
     def test_screenshots_must_stay_inside_the_stage_folder(self) -> None:
         self.scope("**")
