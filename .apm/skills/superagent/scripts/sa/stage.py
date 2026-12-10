@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import json
 import re
 import sys
 from pathlib import Path
@@ -14,6 +15,14 @@ from .constants import (DEFAULT_MAX_REVIEW_ROUNDS, DEFAULT_MAX_STAGE_RESETS, PLA
                         ROUND_LOG_RE, ROUTER)
 from .store import Repo, atomic_write_json, emit, iso_str, refuse_closed, run_cmd, stage_phase, utc_now
 from .watch import check_report_marker
+
+
+SCOPE_RULE = ("`verify-gate --commit` 拿 base 到 commit 的 diff 比對下面的 `scope` 區塊：一行一個 glob，相對 worktree 根目錄，"
+              "`**` 跨目錄，`*` 不跨 `/`，結尾 `/` 代表整個目錄。區塊外的檔案逐一列名後擋下；區塊留空代表不允許改任何檔案。")
+SCOPE_BLOCK_RE = re.compile(r"^```scope[ \t]*\n(.*?)^```", re.M | re.S)
+ACCEPTANCE_FILE = "acceptance.json"
+ACCEPTANCE_FORMAT = ('{"served_commit": "<serve 跑的 commit>", "screenshots": ["shots/home.png"], '
+                     '"deploy_steps": [{"step": "install", "done": true}]}')
 
 
 def cmd_stage_new(args: argparse.Namespace) -> int:
@@ -48,7 +57,8 @@ def cmd_stage_new(args: argparse.Namespace) -> int:
             f"# 階段 {stage}：實作 Brief\n\n"
             f"## Mandate（目標與邊界）\n- **目標**：{args.goal}\n- **起點（base）**：`{base_ref}`\n"
             f"- **專案目錄**：`{repo.project}`\n- **日誌目錄**：`{logs}`（每份 `.log` 最後一行必須寫 `exit=<結束碼>`；第 n 輪修正的日誌檔名加 `r<n>_` 前綴）\n\n"
-            f"## 不變量與邊界條件\n- （由 Router / Brief Worker 補齊不變量、允許修改範圍與禁止碰觸範圍）\n\n"
+            f"## 允許改動範圍\n{SCOPE_RULE}\n\n```scope\n```\n\n"
+            f"## 不變量與邊界條件\n- （由 Router / Brief Worker 補齊不變量與禁止碰觸範圍）\n\n"
             # One brief serves several roles, so the report path lives in each worker's prompt, not here.
             "## 報告\n- 報告路徑和回報指令寫在各 worker 的 prompt 檔（dispatch 依角色各產生一份）。"
             "報告最後一行單獨寫完成標記，例如 `IMPL DONE`。\n",
@@ -69,14 +79,130 @@ def cmd_stage_new(args: argparse.Namespace) -> int:
             # Recreating a stage must not clear its reset count, round or attempt, or the stop-losses can be bypassed.
             "round": 1,
             "attempt": 1,
-            **{k: prior[k] for k in ("reset_count", "reset_history", "round", "round_history", "attempt", "roles")
+            **{k: prior[k] for k in ("reset_count", "reset_history", "round", "round_history", "attempt", "roles",
+                                     "user_visible")
                if k in prior},
+            **({"user_visible": True} if args.user_visible else {}),
             "stage": stage, "goal": args.goal, "base": base_ref, "status": "briefing",
             "stage_dir": str(sdir), "logs_dir": str(logs), "brief_path": str(brief),
             "created_at": iso_str(utc_now()),
         }
         repo.save_state(state)
     return emit(args, {"stage": state["stages"][stage]}, [f"Stage '{stage}' ready (base={base_ref}).", f"Brief: {brief}"])
+
+
+def cmd_mark_user_visible(args: argparse.Namespace) -> int:
+    """Mark an existing stage user-visible; there is no unmark, so a stage cannot shed the acceptance check."""
+    repo = Repo(args.project)
+    with repo.lock():
+        state = repo.load_state()
+        phase = stage_phase(repo, state, args.stage)
+        if phase in ("none", "archived"):
+            print(f"Error: stage '{args.stage}' not found", file=sys.stderr)
+            return 1
+        if phase == "closed":
+            return refuse_closed(args, args.stage)
+        rec = state["stages"][args.stage]
+        rec["user_visible"] = True
+        # An earlier pass never checked the acceptance record.
+        rec.pop("last_gate", None)
+        repo.save_state(state)
+    record = repo.stage_dir(args.stage) / ACCEPTANCE_FILE
+    return emit(args, {"ok": True, "stage": args.stage, "user_visible": True, "acceptance_record": str(record)},
+                [f"Stage '{args.stage}' is user-visible; `verify-gate --commit` now requires {record}."])
+
+
+def glob_regex(pattern: str) -> re.Pattern[str]:
+    if pattern.endswith("/"):
+        pattern += "**"
+    out, i = [], 0
+    while i < len(pattern):
+        if pattern.startswith("**/", i):
+            out.append("(?:.*/)?")
+            i += 3
+        elif pattern.startswith("**", i):
+            out.append(".*")
+            i += 2
+        else:
+            out.append({"*": "[^/]*", "?": "[^/]"}.get(pattern[i], re.escape(pattern[i])))
+            i += 1
+    return re.compile("".join(out))
+
+
+def check_scope(repo: Repo, rec: dict[str, Any], commit: str, acks: dict[str, str]) -> dict[str, Any]:
+    brief = Path(rec.get("brief_path") or repo.stage_dir(rec["stage"]) / "brief.md")
+    text = brief.read_text(encoding="utf-8", errors="replace") if brief.is_file() else ""
+    blocks = SCOPE_BLOCK_RE.findall(text)
+    if not blocks:
+        return {"name": "scope", "pass": False, "brief": str(brief), "error": "no scope block",
+                "hint": [f"{brief} has no ```scope block. Add one listing the allowed paths, one glob per line:",
+                         "  ```scope", "  src/features/agent/**", "  test/**", "  ```", SCOPE_RULE]}
+    allowed = [ln.strip() for b in blocks for ln in b.splitlines() if ln.strip() and not ln.strip().startswith("#")]
+    base = str(rec.get("base") or "")
+    # Three dots diff from the merge base, so a base ref that moved on after the branch point adds nothing.
+    res = run_cmd(["git", "-C", str(repo.project), "diff", "--name-only", "--no-renames", "-z", f"{base}...{commit}"],
+                  timeout=30.0)
+    if not res["ok"]:
+        return {"name": "scope", "pass": False, "brief": str(brief), "base": base, "commit": commit,
+                "error": res["stderr"].strip(), "hint": [f"git diff {base}...{commit} failed: {res['stderr'].strip()}"]}
+    changed = [f for f in res["stdout"].split("\0") if f]
+    regexes = [glob_regex(p) for p in allowed]
+    outside = [f for f in changed if not any(r.fullmatch(f) for r in regexes)]
+    unacked = [f for f in outside if f not in acks]
+    return {"name": "scope", "pass": not unacked, "brief": str(brief), "base": base, "commit": commit,
+            "allowed": allowed, "changed": len(changed), "outside": unacked,
+            "owner_acks": {f: acks[f] for f in outside if f in acks},
+            "hint": [*(f"outside scope: {f}" for f in unacked),
+                     f"allowed ({brief}): {', '.join(allowed) or '(empty)'}",
+                     "Revert these files, widen the brief's scope block, or pass --owner-ack '<path>=<reason>' per file."]}
+
+
+def resolve_commit(repo: Repo, ref: str) -> str | None:
+    res = run_cmd(["git", "-C", str(repo.project), "rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}"], timeout=5.0)
+    return res["stdout"].strip() if res["ok"] else None
+
+
+def check_acceptance(repo: Repo, stage: str, commit: str) -> dict[str, Any]:
+    path = repo.stage_dir(stage) / ACCEPTANCE_FILE
+    try:
+        rec = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else None
+    except ValueError:
+        rec = None
+    missing: list[str] = []
+    found = isinstance(rec, dict)
+    if not found:
+        missing.append(f"record: {path} is missing or not a JSON object")
+        rec = {}
+    elif not rec.get("served_commit"):
+        missing.append("served_commit: the commit the real environment served during acceptance")
+    elif resolve_commit(repo, str(rec["served_commit"])) != resolve_commit(repo, commit):
+        missing.append(f"served_commit: {rec['served_commit']} is not --commit {commit}; redeploy and accept this commit again")
+    shots = rec.get("screenshots")
+    if found and not (isinstance(shots, list) and shots):
+        missing.append("screenshots: at least one screenshot path")
+    for s in shots if isinstance(shots, list) else []:
+        p = Path(str(s)) if Path(str(s)).is_absolute() else path.parent / str(s)
+        if not p.is_file() or p.stat().st_size == 0:
+            missing.append(f"screenshots: {p} does not exist or is empty")
+    steps = rec.get("deploy_steps")
+    if found and not (isinstance(steps, list) and steps):
+        missing.append("deploy_steps: at least one deployment step")
+    for s in steps if isinstance(steps, list) else []:
+        if not (isinstance(s, dict) and s.get("done") is True):
+            missing.append(f"deploy_steps: unchecked step {s.get('step') if isinstance(s, dict) else s}")
+    return {"name": "user_visible_acceptance", "pass": not missing, "record": str(path), "missing": missing,
+            "hint": [*missing, f"record: {path} (screenshot paths are relative to its folder)",
+                     f"format: {ACCEPTANCE_FORMAT}"]}
+
+
+def parse_scope_acks(raw: list[str] | None) -> dict[str, str]:
+    acks: dict[str, str] = {}
+    for item in raw or []:
+        path, sep, reason = item.partition("=")
+        if not sep or not path.strip() or not reason.strip():
+            raise ValueError(f"--owner-ack must be '<path>=<reason>', got {item!r}")
+        acks[path.strip()] = reason.strip()
+    return acks
 
 
 INLINE_CODE_RE = re.compile(r"`([^`\n]+)`")
@@ -211,6 +337,11 @@ def cmd_verify_gate(args: argparse.Namespace) -> int:
         return 1
     if phase == "closed":
         return refuse_closed(args, args.stage)
+    try:
+        scope_acks = parse_scope_acks(args.owner_ack)
+    except ValueError as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 1
     logs_dir = Path(args.logs_dir).resolve() if args.logs_dir else repo.stage_dir(args.stage) / "logs"
     stage_rec = state["stages"][args.stage]
     rnd = args.round or int(stage_rec.get("round", 1))
@@ -233,6 +364,10 @@ def cmd_verify_gate(args: argparse.Namespace) -> int:
     if args.commit:
         fail_rev = evaluate_fail_reviews(repo.load_members(), posts, args.stage, attempt, rnd)
         checks.append({"name": "unaddressed_fail_reviews", **fail_rev})
+        scope = check_scope(repo, stage_rec, args.commit, scope_acks)
+        checks.append(scope)
+        if stage_rec.get("user_visible"):
+            checks.append(check_acceptance(repo, args.stage, args.commit))
     all_pass = all(c["pass"] for c in checks)
     with repo.lock():
         state = repo.load_state()
@@ -243,11 +378,16 @@ def cmd_verify_gate(args: argparse.Namespace) -> int:
             return 1
         if phase == "closed":
             return refuse_closed(args, args.stage)
-        state["stages"][args.stage]["last_gate"] = {"pass": all_pass, "round": rnd, "attempt": attempt,
-                                                     "report": str(report), "at": iso_str(utc_now())}
+        state["stages"][args.stage]["last_gate"] = {
+            "pass": all_pass, "round": rnd, "attempt": attempt, "report": str(report), "at": iso_str(utc_now()),
+            **({"commit": args.commit, "scope_owner_acks": scope["owner_acks"]}
+               if args.commit and scope.get("owner_acks") else {})}
         repo.save_state(state)
     lines = [f"Verify-gate for stage '{args.stage}' round {rnd}: {'PASS' if all_pass else 'FAIL'}"]
-    lines += [f"  - {c['name']}: {'ok' if c['pass'] else 'FAIL'}" for c in checks]
+    for c in checks:
+        lines.append(f"  - {c['name']}: {'ok' if c['pass'] else 'FAIL'}")
+        lines += [f"      {h}" for h in (c.get("hint") or []) if not c["pass"]]
+        lines += [f"      owner-ack {f}: {r}" for f, r in (c.get("owner_acks") or {}).items()]
     return emit(args, {"pass": all_pass, "stage": args.stage, "round": rnd, "attempt": attempt, "checks": checks}, lines,
                 exit_code=0 if all_pass else 1)
 

@@ -41,7 +41,7 @@ Router 守則：
   state.json      目前階段；各階段的輪次、狀態、角色、最後一次 verify-gate、重做紀錄
   board.jsonl     所有 post，一行一則，seq 遞增；階段歸檔後也整份保留
   pushes.jsonl    每次推送一行：時間、對象、seq、ade、是否送達、hc 回報的對方狀態與 started、stderr
-  stages/<stage>/ brief.md、<worker>.prompt.md、report-<角色>[-r<n>].md、logs/、logs-attempt<n>/、watchdog/
+  stages/<stage>/ brief.md、<worker>.prompt.md、report-<角色>[-r<n>].md、acceptance.json、logs/、logs-attempt<n>/、watchdog/
   archive/<stage>/ stage-close 歸檔的階段：stage.json（含收尾決定與 worker 紀錄）、files/（原 stages/<stage>/）
   archive/_legacy-roles.json  init 從舊 config.roles 搬來的角色
 ```
@@ -54,14 +54,15 @@ Router 守則：
 |---|---|
 | `init [--use-defaults]` | 載入或建立 config，並登記 Router 端點。Router 換了 terminal 就再跑一次 |
 | `set-role --stage <s> --role <名稱> [--kind write\|review] [--purpose] [--ade hc\|orca\|native] [--cli claude\|codex\|agy] [--model] [--effort] [--confirm]` | 建立或修改角色。新角色要給 `--kind`；沒加 `--confirm` 時只回傳建議值（exit 3），問過 Owner 才加 `--confirm` 寫入該階段 |
-| `stage-new --stage <s> --goal <g> [--base]` | 建立階段與 brief 骨架 |
+| `stage-new --stage <s> --goal <g> [--base] [--user-visible]` | 建立階段與 brief 骨架（含空的 `scope` 區塊）；`--user-visible` 標記使用者看得到這個階段的結果 |
+| `mark-user-visible --stage <s>` | 把既有階段補標成使用者看得到，並作廢上一次 gate 結果。沒有取消標記的指令 |
 | `dispatch --stage <s> --role <r> [--marker] [--worktree <目錄>] [--create-worktree-branch <分支>] [--dry-run]` | 依角色設定啟動 worker 並登記；帶 `--create-worktree-branch` 且未傳 `--worktree` 時預設建於 `<專案>/.worktree/<stage>`，並自動把 `.worktree/` 寫入目標專案 `.git/info/exclude` |
 | `post --as <me> --to router\|<worker>\|all --kind brief\|done\|ask\|answer\|note\|alert\|ruling\|objection [--stage <s>] [--reply-to <seq>] [--owner-ack <裁定>] [--skip-check] --text\|--file` | 發 post 並推送通知；worker 發 `done` 前先跑本地自檢（標記、佔位符、本輪既有日誌 `exit=`） |
 | `read --as <me> [--peek] [--since N]` | 讀未讀的 post，並把游標推到最新 |
 | `watch [--auto-nudge] [--loop]` / `watch-start` | 巡檢；詳見 [watchdog_protocol.md](references/watchdog_protocol.md) |
 | `hook-stop --as <worker>` | worker CLI 的 Stop hook 呼叫，Router 不必手動執行 |
 | `diagnose --worker <id>` | 單一 worker 的畫面、日誌、子行程樹 |
-| `verify-gate --stage <s> --report <f> --marker <m> [--commit] [--round N]` | 檢查完成標記、佔位符、本輪日誌 `exit=`、commit、未解 `objection`、待確認 `ruling`；帶 `--commit` 時另擋未處理的 `VERDICT: FAIL` |
+| `verify-gate --stage <s> --report <f> --marker <m> [--commit] [--round N] [--owner-ack <路徑>=<理由>]…` | 檢查完成標記、佔位符、本輪日誌 `exit=`、commit、未解 `objection`、待確認 `ruling`；帶 `--commit` 時另擋未處理的 `VERDICT: FAIL`、brief `scope` 區塊外的改動，以及使用者看得到的階段缺真實環境驗收紀錄。見「5. 收尾」 |
 | `next-round --stage <s> --ruling <ruling_r<n>.md>` | 審查沒過時開下一輪修正並自動把 `ruling` 寫上 board；已到 `max_review_rounds`（預設 3）就回 exit 2 和 `ROUND_LIMIT` |
 | `board [--stage <s>] [--all]` | 回答「進度如何」用。每個未歸檔階段一行：狀態、輪次、gate、worker 數、未解異議；`--stage` 加列 worker 與角色，`--all` 加列已歸檔階段 |
 | `reset-stage --stage <s> --reason <r>` / `--owner-ack <裁定>` | 記一次從 base 重做（遞增 `attempt`，隔離舊異議與舊裁定）；達上限就停下交給 Owner |
@@ -105,7 +106,20 @@ superagent.py set-role --project $P --stage 01-x --role perf-review --kind revie
 
 ## 2. Brief 與開工前審查
 
-複雜的階段先派一個 `write` 類角色（例如 `brief`）寫 `brief.md`。brief 要有 Mandate、不變量、邊界表、驗證指令和完成標記，路徑一律寫絕對路徑。關鍵階段再派一個 `review` 類角色（例如 `brief-review`）做紅隊審查：工程空白由 Router 補進設計並以 `post --as router --to all --stage <s> --kind ruling` 留紀錄，產品空白問 Owner。
+複雜的階段先派一個 `write` 類角色（例如 `brief`）寫 `brief.md`。brief 要有 Mandate、不變量、邊界表、`scope` 區塊、驗證指令和完成標記，路徑一律寫絕對路徑（`scope` 區塊例外，見下）。
+
+允許改動範圍寫在 brief 的 `scope` 區塊，`verify-gate --commit` 只認這個區塊，不讀散文。一行一個 glob，相對 worktree 根目錄；`**` 跨目錄，`*` 不跨 `/`，結尾 `/` 代表整個目錄，`#` 開頭是註解。`stage-new` 產生的骨架帶一個空區塊，空區塊代表不允許改任何檔案：
+
+````markdown
+```scope
+src/features/agent/**
+test/**
+```
+````
+
+Owner 會在真實環境看到結果的階段（介面、部署、CLI 行為），`stage-new` 時加 `--user-visible`；開了才發現的，用 `mark-user-visible` 補標。驗收紀錄的格式見「5. 收尾」。
+
+關鍵階段再派一個 `review` 類角色（例如 `brief-review`）做紅隊審查：工程空白由 Router 補進設計並以 `post --as router --to all --stage <s> --kind ruling` 留紀錄，產品空白問 Owner。
 
 ## 3. 實作
 
@@ -163,6 +177,27 @@ Router 停在對話框時，hc 會拒收推送。提問框（hc 回報 `blocked`
 2. 依專案規範合併，再跑最終驗證。
 3. 最終交付停在 Owner 驗收：Router 先自己處理能處理的實測發現，只把需要 Owner 決定的項目和驗證入口交出去。
 4. 符合下方觸發條件後跑 `stage-close --stage <s>`。它把階段紀錄、該階段的 worker 紀錄和 `stages/<s>/` 移到 `archive/<s>/`，並**預設自動移除該階段的乾淨 worktree**（不刪分支；需保留現場加 `--keep-worktree`，有未提交改動要強制刪除加 `--force-remove-worktree`）。
+
+### `verify-gate --commit` 的範圍與驗收檢查
+
+帶 `--commit` 時多兩道檢查，沒過就把原因逐行印在該項 `FAIL` 底下：
+
+- `scope`：比對 `git diff --no-renames <stage base>...<commit>` 的每個檔案和 brief 的 `scope` 區塊。範圍外的檔案逐一列名後失敗；brief 沒有 `scope` 區塊也失敗，訊息附區塊寫法。改名的檔案新舊路徑都要在範圍內。例外只能由 Owner 逐檔核准，每個檔案帶一次 `--owner-ack '<路徑>=<理由>'`；核准內容記進 gate 輸出的 `owner_acks` 和 `state.json` 的 `last_gate.scope_owner_acks`。
+- `user_visible_acceptance`：只對標了使用者看得到的階段。`stages/<s>/acceptance.json` 必須存在，格式如下：
+
+```json
+{
+  "served_commit": "a1b2c3d",
+  "screenshots": ["shots/dashboard.png"],
+  "deploy_steps": [
+    {"step": "build", "done": true},
+    {"step": "安裝到使用者環境", "done": true},
+    {"step": "重啟 serve", "done": true}
+  ]
+}
+```
+
+`served_commit` 是驗收時真實環境 serve 跑的 commit，必須和 `--commit` 指向同一個 commit（短 SHA 可）。修正輪換了 commit，就要重新部署、重新驗收、更新這份紀錄。`screenshots` 至少一張，路徑相對 `stages/<s>/`，檔案要存在且不是空檔。`deploy_steps` 至少一步，每步的 `done` 都要是 `true`。這份紀錄由實際部署和驗收的人（Router 或派去驗收的 worker）寫。
 
 ### `stage-close` 觸發時機（與 `close-worker` 分界）
 
@@ -222,3 +257,5 @@ Router 停在對話框時，hc 會拒收推送。提問框（hc 回報 `blocked`
 - 回覆 `objection` 沒帶 `--reply-to <seq>`，導致 `verify-gate` 仍判 `unresolved_objections` 失敗；或是想駁回 `VERDICT: FAIL` 直接合併卻沒對原 reviewer 發 `ruling` 確認，被 `verify-gate --commit` 擋下。
 - 沒有先在這個階段 `set-role` 就派工，`dispatch` 會回 `ROLE_UNDEFINED`。角色的 model 或 effort 是空的，則回 `ROLE_UNPINNED`。用 `--cli` 換 CLI 時要同時給 `--model`。
 - Router 換了 terminal 卻沒再跑 `init`。推送會送到舊的端點。
+- brief 只用散文寫允許範圍，沒有 `scope` 區塊。`verify-gate --commit` 回 `scope` 失敗。
+- 修正輪換了 commit 卻沿用舊的 `acceptance.json`。`served_commit` 對不上，`verify-gate --commit` 擋下，要重新部署再驗收。

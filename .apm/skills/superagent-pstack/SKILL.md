@@ -48,13 +48,20 @@ disable-model-invocation: true
 
 ## 2. 薄 Brief 合約、角色設定與隔離派工
 
-- **預設跳過「專派 worker 寫 brief → 審 brief」**：一般 stage 由 Router 執行 `stage-new --stage <s> --goal <g>` 後，直接寫完 10–15 行薄合約 `stages/<stage>/brief.md` 即 `dispatch` 開工（僅高風險大重構才前置審 brief）。**不可手改 `<worker>.prompt.md`**，`dispatch` 會自動生成並覆寫它。
+- **預設跳過「專派 worker 寫 brief → 審 brief」**：一般 stage 由 Router 執行 `stage-new --stage <s> --goal <g>`（Owner 會在真實環境看到結果時加 `--user-visible`，事後才發現就跑 `mark-user-visible --stage <s>`）後，直接寫完 10–15 行薄合約 `stages/<stage>/brief.md` 即 `dispatch` 開工（僅高風險大重構才前置審 brief）。**不可手改 `<worker>.prompt.md`**，`dispatch` 會自動生成並覆寫它。
 - **薄 `brief.md` 範本（只寫合約，不寫實作步驟）**：
 
-```markdown
+````markdown
 # <stage> 合約
 - 目標：<1–3 句預期結果>
-- 允許改動範圍：<絕對路徑清單>
+- 允許改動範圍：`verify-gate --commit` 只認下面的 `scope` 區塊。一行一個 glob，相對 worktree 根目錄；`**` 跨目錄，`*` 不跨 `/`。範圍外的檔案會被逐一列名擋下，例外要 Owner 逐檔 `--owner-ack '<路徑>=<理由>'`。
+
+```scope
+<負責的目錄>/**
+test/**
+```
+
+- 真實環境驗收（僅 `--user-visible` 階段）：部署後寫 `stages/<stage>/acceptance.json`，`served_commit` 是 serve 跑的 commit、`screenshots` 至少一張、`deploy_steps` 每步 `done: true`。修正輪換了 commit 就重新部署、重新驗收。
 - 禁止與紅線：不合併 main、不 force push、不跨範圍改檔、不碰資料庫遷移或對外發佈
 - 驗收指令（必過 exit=0）：`<指令>`。輸出寫到 <logs 絕對路徑> 下的 `.log`，每份最後一行單獨寫 `exit=<結束碼>`；第 n 輪修正的檔名加 `r<n>_` 前綴。
 - pstack 讀取：全部 pstack skill 設為 disable-model-invocation: true，勿等自動觸發。開工前先定位本機最新版 pstack 根目錄（優先選含 `skills/poteto-mode/worker.md` 的版本，如 `~/.codex/plugins/cache/...` 或 `~/.claude/plugins/cache/...`），直接 Read 以下檔案：<依第 1 節填入清單>（TS 檔補讀 `typescript-best-practices/SKILL.md`）。找不到則依本合約執行並在報告註明 `pstack: unavailable`。
@@ -62,7 +69,7 @@ disable-model-invocation: true
   1. 禁用 `pstack` 內的 `swarm`、`autonomous-run`（`/loop`）、`opening-a-pr`、`shipping`；禁止透過 `hc`／Orca 派工或另建 worktree。
   2. 僅在指定 skill 明確要求時（如 `no-comments`、`interrogate`）可使用 harness 內建 subagent，但不得修改 worktree 以外檔案，且 `post --kind done` 前須全部結束。
   3. 實作收尾前套用 `no-comments/SKILL.md`、`unslop/SKILL.md` 與 `show-me-your-work/SKILL.md` 實測紀錄，結尾寫出報告（末行 `DONE_<STAGE_ID>`）並 `post --kind done`。`show-me-your-work` 要求的跨廠商交叉審查跳過，由 Router 派的 `review` 角色負責。
-```
+````
 
 - **角色設定與派工**：
   - 每個 stage 以 `set-role --stage <s> --role <r> --kind write|review ...` 建立角色（`model`/`effort` 不可留空）：
@@ -87,7 +94,7 @@ disable-model-invocation: true
   - 只保留實測可復現並附日誌的問題，未驗證的臆測直接移除；
   - 輸出含 `VERDICT: PASS` 或 `VERDICT: FAIL` 的 `report-<角色>.md`。
 - `review` 角色不共用實作的 `brief.md`（它的末行標記是 `DONE_<STAGE_ID>`）。Router 另寫 `stages/<stage>/brief-review.md`：唯讀、不 commit、末行單獨寫 `VERDICT: PASS` 或 `VERDICT: FAIL`。派工時進實作的同一個 worktree，不加 `--create-worktree-branch`：`dispatch --stage <s> --role <r> --worktree <目標專案>/.worktree/<stage> --brief <brief-review.md 絕對路徑> --marker "VERDICT: PASS|VERDICT: FAIL"`。
-- 宣告完成前必過 `verify-gate --stage <s> --report <f> --marker <m> --commit <SHA>`，確認完成標記、無佔位符、本輪日誌皆 `exit=0`、已正確 commit，且無未解 `objection` 或 `VERDICT: FAIL`。
+- 宣告完成前必過 `verify-gate --stage <s> --report <f> --marker <m> --commit <SHA>`，確認完成標記、無佔位符、本輪日誌皆 `exit=0`、已正確 commit、無未解 `objection` 或 `VERDICT: FAIL`、改動都在 brief 的 `scope` 區塊內，且使用者看得到的階段有對上這個 commit 的 `acceptance.json`。
 
 ## 5. 錯誤沉澱與高風險形式化驗證
 

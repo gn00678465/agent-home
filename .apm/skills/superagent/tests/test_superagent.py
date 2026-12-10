@@ -5,6 +5,7 @@ from __future__ import annotations
 import contextlib
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -26,6 +27,7 @@ from sa.board import cli_cmd, notice_text, post_message  # noqa: E402
 from sa.hooks import stop_decision  # noqa: E402
 from sa.overview import collect, format_row, repo_index  # noqa: E402
 from sa.screen import detect_interactive_block  # noqa: E402
+from sa.stage import glob_regex  # noqa: E402
 from sa.store import (SCRIPT, Repo, default_home, iso_str, parse_iso, parse_remote_key, repo_key,  # noqa: E402
                       stage_phase)
 from sa.watch import watch_tick  # noqa: E402
@@ -1336,6 +1338,149 @@ class BoardView(Base):
         self.assertEqual(self.row()["status"], "closable")
         self.run_cli("stage-new", "--stage", "s1", "--goal", "g2", "--base", "HEAD", "--force")
         self.assertEqual(self.row()["status"], "idle")  # a rewritten brief needs a new gate
+
+
+class GateChecks(Base):
+    """verify-gate --commit: the brief's scope block and, for a user-visible stage, the acceptance record."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.base = self.commit({"README.md": "base\n"})
+        self.run_cli("stage-new", "--stage", "s1", "--goal", "g", "--base", self.base, "--force")
+        self.sdir = self.repo.stage_dir("s1")
+        self.report = self.sdir / "r.md"
+        self.report.write_text("ok\nIMPL DONE\n")
+        (self.sdir / "logs" / "test.log").write_text("ok\nexit=0\n")
+
+    def commit(self, files: dict[str, str]) -> str:
+        for rel, body in files.items():
+            (self.proj / rel).parent.mkdir(parents=True, exist_ok=True)
+            (self.proj / rel).write_text(body)
+        git = ["git", "-C", str(self.proj)]
+        subprocess.run([*git, "add", "-A"], check=True)
+        subprocess.run([*git, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "c"], check=True)
+        return subprocess.run([*git, "rev-parse", "HEAD"], check=True, capture_output=True, text=True).stdout.strip()
+
+    def scope(self, *globs: str) -> None:
+        brief = self.sdir / "brief.md"
+        text = brief.read_text(encoding="utf-8")
+        block = "```scope\n" + "".join(f"{g}\n" for g in globs) + "```"
+        brief.write_text(re.sub(r"```scope\n.*?```", lambda _: block, text, flags=re.S), encoding="utf-8")
+
+    def gate(self, sha: str, *extra: str) -> tuple[int, dict]:
+        out = Path(self.tmp.name) / "gate.json"
+        out.unlink(missing_ok=True)
+        code = self.run_cli("verify-gate", "--stage", "s1", "--report", str(self.report), "--marker", "IMPL DONE",
+                            "--commit", sha, "--output", str(out), *extra)
+        return code, json.loads(out.read_text(encoding="utf-8")) if out.exists() else {}
+
+    def check(self, res: dict, name: str) -> dict | None:
+        return next((c for c in res["checks"] if c["name"] == name), None)
+
+    def accept(self, **fields: object) -> None:
+        (self.sdir / "shots").mkdir(exist_ok=True)
+        (self.sdir / "shots" / "home.png").write_bytes(b"png")
+        rec = {"served_commit": None, "screenshots": ["shots/home.png"],
+               "deploy_steps": [{"step": "install", "done": True}, {"step": "serve", "done": True}], **fields}
+        (self.sdir / "acceptance.json").write_text(json.dumps(rec), encoding="utf-8")
+
+    def test_glob_semantics(self) -> None:
+        cases = [("src/a/**", "src/a/b/c.ts", True), ("src/a/**", "src/ab/c.ts", False), ("src/*.ts", "src/x.ts", True),
+                 ("src/*.ts", "src/d/x.ts", False), ("**/*.md", "README.md", True), ("**/*.md", "d/e/f.md", True),
+                 ("test/", "test/x/y.ts", True), ("test/", "tests/y.ts", False), ("a?.ts", "ab.ts", True)]
+        for pattern, path, hit in cases:
+            self.assertEqual(bool(glob_regex(pattern).fullmatch(path)), hit, (pattern, path))
+
+    def test_files_outside_scope_are_named_and_fail(self) -> None:
+        self.scope("src/features/agent/**", "test/**")
+        sha = self.commit({"src/features/agent/chat.ts": "x", "test/chat.test.ts": "x",
+                           "apps/web/tools/visual/scenes.ts": "x", "src/features/serve/context.ts": "x"})
+        code, res = self.gate(sha)
+        scope = self.check(res, "scope")
+        self.assertEqual(code, 1)
+        self.assertEqual(scope["outside"], ["apps/web/tools/visual/scenes.ts", "src/features/serve/context.ts"])
+        self.assertEqual(scope["changed"], 4)
+
+    def test_rename_into_scope_still_lists_the_old_path(self) -> None:
+        self.scope("src/**", "README.md")
+        sha = self.commit({"src/moved.md": "base\n"})
+        (self.proj / "README.md").unlink()
+        sha = self.commit({})
+        self.assertEqual(self.check(self.gate(sha)[1], "scope")["outside"], [])
+        self.scope("src/**")
+        self.assertEqual(self.check(self.gate(sha)[1], "scope")["outside"], ["README.md"])
+
+    def test_brief_without_scope_block_fails_with_how_to_add_it(self) -> None:
+        brief = self.sdir / "brief.md"
+        brief.write_text(brief.read_text(encoding="utf-8").replace("```scope\n```", ""), encoding="utf-8")
+        code, res = self.gate(self.commit({"a.ts": "x"}))
+        scope = self.check(res, "scope")
+        self.assertEqual((code, scope["pass"], scope["error"]), (1, False, "no scope block"))
+        self.assertIn("```scope", "\n".join(scope["hint"]))
+
+    def test_empty_scope_block_allows_nothing(self) -> None:
+        self.assertEqual(self.check(self.gate(self.commit({"a.ts": "x"}))[1], "scope")["outside"], ["a.ts"])
+
+    def test_owner_ack_per_file_passes_and_is_recorded(self) -> None:
+        self.scope("src/**")
+        sha = self.commit({"src/a.ts": "x", "b.ts": "x", "c.ts": "x"})
+        code, res = self.gate(sha, "--owner-ack", "b.ts=Owner 同意")
+        self.assertEqual((code, self.check(res, "scope")["outside"]), (1, ["c.ts"]))
+        code, res = self.gate(sha, "--owner-ack", "b.ts=Owner 同意", "--owner-ack", "c.ts=暫時例外")
+        self.assertEqual(code, 0)
+        self.assertEqual(self.check(res, "scope")["owner_acks"], {"b.ts": "Owner 同意", "c.ts": "暫時例外"})
+        gate = self.repo.load_state()["stages"]["s1"]["last_gate"]
+        self.assertEqual((gate["pass"], gate["commit"], gate["scope_owner_acks"]["c.ts"]), (True, sha, "暫時例外"))
+        self.assertEqual(self.gate(sha, "--owner-ack", "c.ts")[0], 1)  # a reason is required
+
+    def test_without_commit_neither_check_runs(self) -> None:
+        self.run_cli("mark-user-visible", "--stage", "s1")
+        out = Path(self.tmp.name) / "g.json"
+        self.assertEqual(self.run_cli("verify-gate", "--stage", "s1", "--report", str(self.report), "--marker",
+                                      "IMPL DONE", "--output", str(out)), 0)
+        names = [c["name"] for c in json.loads(out.read_text(encoding="utf-8"))["checks"]]
+        self.assertNotIn("scope", names)
+        self.assertNotIn("user_visible_acceptance", names)
+
+    def test_user_visible_stage_needs_a_matching_acceptance_record(self) -> None:
+        self.scope("**")
+        self.run_cli("stage-new", "--stage", "s1", "--goal", "g", "--base", self.base, "--user-visible")
+        sha = self.commit({"a.ts": "x"})
+        code, res = self.gate(sha)
+        acc = self.check(res, "user_visible_acceptance")
+        self.assertEqual(code, 1)
+        self.assertIn(str(self.sdir / "acceptance.json"), acc["missing"][0])
+        self.assertIn("served_commit", acc["hint"][-1])  # the format travels with the failure
+        self.accept(served_commit=sha[:7])
+        self.assertEqual(self.gate(sha)[0], 0)  # a short SHA names the same commit
+        fixed = self.commit({"a.ts": "y"})  # a fix round moved the commit: the old acceptance no longer counts
+        acc = self.check(self.gate(fixed)[1], "user_visible_acceptance")
+        self.assertFalse(acc["pass"])
+        self.assertIn("redeploy", acc["missing"][0])
+        self.accept(served_commit=fixed, screenshots=["shots/home.png", "shots/gone.png"])
+        self.assertIn("gone.png", self.check(self.gate(fixed)[1], "user_visible_acceptance")["missing"][0])
+        self.accept(served_commit=fixed, screenshots=[])
+        self.assertEqual(self.check(self.gate(fixed)[1], "user_visible_acceptance")["missing"],
+                         ["screenshots: at least one screenshot path"])
+        self.accept(served_commit=fixed, deploy_steps=[{"step": "install", "done": True}, {"step": "migrate", "done": False}])
+        self.assertEqual(self.check(self.gate(fixed)[1], "user_visible_acceptance")["missing"],
+                         ["deploy_steps: unchecked step migrate"])
+        self.accept(served_commit=fixed, deploy_steps=[])
+        self.assertFalse(self.check(self.gate(fixed)[1], "user_visible_acceptance")["pass"])
+        self.accept(served_commit=fixed)
+        self.assertEqual(self.gate(fixed)[0], 0)
+
+    def test_marking_an_existing_stage_voids_its_pass_and_survives_stage_new(self) -> None:
+        self.scope("**")
+        sha = self.commit({"a.ts": "x"})
+        self.assertEqual(self.gate(sha)[0], 0)
+        self.assertIsNone(self.check(self.gate(sha)[1], "user_visible_acceptance"))
+        self.assertEqual(self.run_cli("mark-user-visible", "--stage", "s1"), 0)
+        self.assertNotIn("last_gate", self.repo.load_state()["stages"]["s1"])
+        self.run_cli("stage-new", "--stage", "s1", "--goal", "g", "--base", self.base, "--force")
+        self.scope("**")
+        self.assertEqual(self.gate(sha)[0], 1)  # recreating the stage keeps the mark
+        self.assertEqual(self.run_cli("mark-user-visible", "--stage", "nope"), 1)
 
 
 class StageClose(Base):

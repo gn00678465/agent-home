@@ -21,7 +21,8 @@ from sa.commands import cmd_board, cmd_close_worker, cmd_dispatch, cmd_init, cmd
 from sa.constants import CLI_CHOICES, EFFORT_CHOICES, POST_KINDS, ROLE_KINDS
 from sa.hooks import cmd_hook_stop
 from sa.overview import cmd_overview
-from sa.stage import cmd_next_round, cmd_reset_stage, cmd_stage_close, cmd_stage_new, cmd_verify_gate
+from sa.stage import (cmd_mark_user_visible, cmd_next_round, cmd_reset_stage, cmd_stage_close, cmd_stage_new,
+                      cmd_verify_gate)
 from sa.store import superagent_home
 from sa.watch import cmd_diagnose, cmd_watch, cmd_watch_start
 
@@ -51,6 +52,11 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--goal", required=True)
     sp.add_argument("--base")
     sp.add_argument("--force", action="store_true")
+    sp.add_argument("--user-visible", action="store_true",
+                    help="The Owner sees this stage's result; verify-gate --commit then requires stages/<s>/acceptance.json")
+
+    sp = add("mark-user-visible", cmd_mark_user_visible, "Mark an existing stage user-visible (no unmark)")
+    sp.add_argument("--stage", required=True)
 
     sp = add("dispatch", cmd_dispatch, "Launch a worker on its role's ADE and register it")
     sp.add_argument("--stage", required=True)
@@ -104,7 +110,7 @@ def build_parser() -> argparse.ArgumentParser:
     sp = add("diagnose", cmd_diagnose, "Deep-inspect one worker (screen, logs, process tree)")
     sp.add_argument("--worker", required=True)
 
-    sp = add("verify-gate", cmd_verify_gate, "Check report marker, placeholders, log exit codes and commit")
+    sp = add("verify-gate", cmd_verify_gate, "Check report marker, placeholders, log exit codes, commit, scope and acceptance")
     sp.add_argument("--stage", required=True)
     sp.add_argument("--report", required=True)
     sp.add_argument("--marker", required=True)
@@ -112,6 +118,8 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--logs-dir")
     sp.add_argument("--round", type=int, help="Check this round's logs (default: the stage's current round)")
     sp.add_argument("--allow-empty-logs", action="store_true")
+    sp.add_argument("--owner-ack", action="append", metavar="PATH=REASON",
+                    help="Owner exception for one file outside the brief's scope block; repeat per file")
 
     sp = add("next-round", cmd_next_round, "Open the next fix round after a failed review; refuse past max_review_rounds")
     sp.add_argument("--stage", required=True)

@@ -14,15 +14,22 @@
 
 ## 1. 實作 Brief（`brief.md`）
 
-```markdown
+````markdown
 # 階段 <NN>-<slug>：實作 Brief
 
 ## Mandate（目標與邊界）
 - **目標**：<一句話說明本批要達成的行為或修正>
 - **起點（base）**：`<commit SHA 或 branch>`
 - **工作目錄（worktree）**：`<worktree 絕對路徑>`（分支 `<branch-name>`）
-- **允許修改範圍**：<明確列出負責的檔案／模組>
 - **禁止碰觸範圍**：<不可修改的目錄、設定檔、外部真實服務、機密>
+
+## 允許改動範圍
+`verify-gate --commit` 拿 base 到 commit 的 diff 比對下面的 `scope` 區塊：一行一個 glob，相對 worktree 根目錄，`**` 跨目錄，`*` 不跨 `/`，結尾 `/` 代表整個目錄。區塊外的檔案逐一列名後擋下。
+
+```scope
+<負責的目錄>/**
+test/**
+```
 
 ## 不變量與邊界條件
 | 情境 / 邊界 | 預期行為 | 不可違反的不變量 |
@@ -42,7 +49,9 @@
 - **所有檢查通過並完成 commit 後**，才在報告最後一行單獨寫上完成標記：
 
 IMPL DONE
-```
+````
+
+使用者看得到的階段（`stage-new --user-visible` 或 `mark-user-visible`），`verify-gate --commit` 另要求 `stages/<stage>/acceptance.json`：`served_commit` 等於待驗 commit、`screenshots` 至少一張且檔案存在、`deploy_steps` 每步 `done: true`。格式見 SKILL.md「`verify-gate --commit` 的範圍與驗收檢查」。誰負責部署驗收，寫進 brief。
 
 ---
 
