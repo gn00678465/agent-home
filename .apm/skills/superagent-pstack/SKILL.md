@@ -61,7 +61,7 @@ disable-model-invocation: true
 test/**
 ```
 
-- 真實環境驗收（僅 `--user-visible` 階段）：部署後寫 `stages/<stage>/acceptance.json`，`served_commit` 是 serve 跑的 commit、`screenshots` 至少一張、`deploy_steps` 每步 `done: true`。修正輪換了 commit 就重新部署、重新驗收。
+- 真實環境驗收（僅 `--user-visible` 階段）：部署後寫 `stages/<stage>/acceptance.json`，`served_commit` 是 serve 跑的 commit、`screenshots` 至少一張且放在 `stages/<stage>/` 內、`deploy_steps` 每步 `done: true`。修正輪換了 commit 就重新部署、重新驗收。
 - 禁止與紅線：不合併 main、不 force push、不跨範圍改檔、不碰資料庫遷移或對外發佈
 - 驗收指令（必過 exit=0）：`<指令>`。輸出寫到 <logs 絕對路徑> 下的 `.log`，每份最後一行單獨寫 `exit=<結束碼>`；第 n 輪修正的檔名加 `r<n>_` 前綴。
 - pstack 讀取：全部 pstack skill 設為 disable-model-invocation: true，勿等自動觸發。開工前先定位本機最新版 pstack 根目錄（優先選含 `skills/poteto-mode/worker.md` 的版本，如 `~/.codex/plugins/cache/...` 或 `~/.claude/plugins/cache/...`），直接 Read 以下檔案：<依第 1 節填入清單>（TS 檔補讀 `typescript-best-practices/SKILL.md`）。找不到則依本合約執行並在報告註明 `pstack: unavailable`。
@@ -124,5 +124,5 @@ test/**
 
 `stage-close` 會歸檔 stage 並**預設自動移除 `.worktree/<stage>`**（不刪 git 分支；有未提交髒檔時會以 `WORKTREE_DIRTY` 擋下）：
 
-- **正常結案（免 `--owner-ack`）**：Owner 已批准並完成合併（或確認不再於本機 worktree 修改），且該 stage 已過 `verify-gate`、無活著的 worker → 立即執行 `stage-close --stage <s>`。
+- **正常結案（免 `--owner-ack`）**：Owner 已批准並完成合併（或確認不再於本機 worktree 修改），且該 stage 已過 `verify-gate --commit`（不帶 `--commit` 的 gate 不算）、無活著的 worker → 立即執行 `stage-close --stage <s>`。
 - **棄置結案（必帶 `--owner-ack "<原因>"`）**：Arena 落選候選、達 `ROUND_LIMIT` 決定放棄、或 Owner 裁定取消 → 先 `close-worker` 再執行 `stage-close --stage <s> --owner-ack "<原因>"`（若有未提交髒檔加 `--force-remove-worktree`）。

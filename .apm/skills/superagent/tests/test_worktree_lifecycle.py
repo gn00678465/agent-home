@@ -32,7 +32,8 @@ class WorktreeLifecycle(Base):
         rep = self.repo.stage_dir("s1") / "report-impl.md"
         rep.write_text("ok\nIMPL DONE\n", encoding="utf-8")
         (self.repo.stage_dir("s1") / "logs" / "test.log").write_text("pass\nexit=0\n", encoding="utf-8")
-        self.assertEqual(self.run_cli("verify-gate", "--stage", "s1", "--report", str(rep), "--marker", "IMPL DONE"), 0)
+        self.assertEqual(self.run_cli("verify-gate", "--stage", "s1", "--report", str(rep), "--marker", "IMPL DONE",
+                                      "--commit", self.head_sha()), 0)
         self.assertEqual(self.run_cli("close-worker", "--worker", wid, "--skip-backend"), 0)
 
     def test_default_worktree_under_project_and_local_exclude(self) -> None:

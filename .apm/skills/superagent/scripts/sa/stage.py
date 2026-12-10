@@ -180,9 +180,12 @@ def check_acceptance(repo: Repo, stage: str, commit: str) -> dict[str, Any]:
     shots = rec.get("screenshots")
     if found and not (isinstance(shots, list) and shots):
         missing.append("screenshots: at least one screenshot path")
+    root = path.parent.resolve()
     for s in shots if isinstance(shots, list) else []:
-        p = Path(str(s)) if Path(str(s)).is_absolute() else path.parent / str(s)
-        if not p.is_file() or p.stat().st_size == 0:
+        p = path.parent / str(s)
+        if Path(str(s)).is_absolute() or ".." in Path(str(s)).parts or not p.resolve().is_relative_to(root):
+            missing.append(f"screenshots: {s} is not inside {root} (absolute path, '..' or a symlink pointing out)")
+        elif not p.is_file() or p.stat().st_size == 0:
             missing.append(f"screenshots: {p} does not exist or is empty")
     steps = rec.get("deploy_steps")
     if found and not (isinstance(steps, list) and steps):
@@ -369,20 +372,28 @@ def cmd_verify_gate(args: argparse.Namespace) -> int:
         if stage_rec.get("user_visible"):
             checks.append(check_acceptance(repo, args.stage, args.commit))
     all_pass = all(c["pass"] for c in checks)
-    with repo.lock():
-        state = repo.load_state()
-        # Re-checked under the lock: the stage may have been closed or archived while the checks ran.
-        phase = stage_phase(repo, state, args.stage)
-        if phase in ("none", "archived"):
-            print(f"Error: stage '{args.stage}' not found", file=sys.stderr)
-            return 1
-        if phase == "closed":
-            return refuse_closed(args, args.stage)
-        state["stages"][args.stage]["last_gate"] = {
-            "pass": all_pass, "round": rnd, "attempt": attempt, "report": str(report), "at": iso_str(utc_now()),
-            **({"commit": args.commit, "scope_owner_acks": scope["owner_acks"]}
-               if args.commit and scope.get("owner_acks") else {})}
-        repo.save_state(state)
+    # Only a gate with --commit is recorded: stage-close accepts nothing else, so a gate without one never replaces it.
+    if args.commit:
+        with repo.lock():
+            state = repo.load_state()
+            # Re-checked under the lock: the stage may have been closed or archived while the checks ran.
+            phase = stage_phase(repo, state, args.stage)
+            if phase in ("none", "archived"):
+                print(f"Error: stage '{args.stage}' not found", file=sys.stderr)
+                return 1
+            if phase == "closed":
+                return refuse_closed(args, args.stage)
+            now_rec = state["stages"][args.stage]
+            # A mark-user-visible or reset-stage while the checks ran makes this result stale.
+            if (bool(now_rec.get("user_visible")), int(now_rec.get("attempt", 1))) != (bool(stage_rec.get("user_visible")), attempt):
+                all_pass = False
+                checks.append({"name": "stage_unchanged", "pass": False,
+                               "hint": ["user_visible or attempt changed while the gate ran; result not recorded, rerun verify-gate"]})
+            else:
+                now_rec["last_gate"] = {
+                    "pass": all_pass, "round": rnd, "attempt": attempt, "report": str(report), "at": iso_str(utc_now()),
+                    "commit": args.commit, **({"scope_owner_acks": scope["owner_acks"]} if scope.get("owner_acks") else {})}
+                repo.save_state(state)
     lines = [f"Verify-gate for stage '{args.stage}' round {rnd}: {'PASS' if all_pass else 'FAIL'}"]
     for c in checks:
         lines.append(f"  - {c['name']}: {'ok' if c['pass'] else 'FAIL'}")
@@ -496,9 +507,10 @@ def cmd_reset_stage(args: argparse.Namespace) -> int:
 
 
 def gate_closable(rec: dict[str, Any]) -> bool:
-    """The last verify-gate passed for the stage's current round and attempt."""
+    """The last verify-gate --commit passed for the stage's current round and attempt."""
     g = rec.get("last_gate") or {}
-    return bool(g.get("pass")) and g.get("round") == int(rec.get("round", 1)) and g.get("attempt") == int(rec.get("attempt", 1))
+    return (bool(g.get("pass")) and bool(g.get("commit")) and g.get("round") == int(rec.get("round", 1))
+            and g.get("attempt") == int(rec.get("attempt", 1)))
 
 
 def stopped_status(rec: dict[str, Any]) -> str | None:
@@ -582,8 +594,8 @@ def cmd_stage_close(args: argparse.Namespace) -> int:
             if not acks["pass"]:
                 reasons.append("rulings awaiting ack: " + ", ".join(f"#{p['ruling_seq']} from {p['worker_id']}" for p in acks["pending"]))
             if not (gate_closable(rec) or stopped_status(rec) or args.owner_ack):
-                reasons.append("the last verify-gate did not pass for the current round and attempt; "
-                               "rerun it, or close with --owner-ack \"<裁定>\"")
+                reasons.append("no passing `verify-gate --commit <merge commit>` for the current round and attempt "
+                               "(a gate without --commit does not count); run it, or close with --owner-ack \"<裁定>\"")
             stage_wts = stage_linked_worktrees(repo, mine, other_workers)
             dirty_wts = dirty_worktrees(stage_wts) if (not keep_wt and not force_wt and stage_wts) else []
             if dirty_wts:

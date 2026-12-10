@@ -38,7 +38,7 @@ Router 守則：
 .superagent/<owner>-<repo>/
   config.json     kinds（write / review 的預設）、監控門檻、重做上限
   members.json    Router 端點、每個 worker 的位置、讀取游標、告警計數
-  state.json      目前階段；各階段的輪次、狀態、角色、最後一次 verify-gate、重做紀錄
+  state.json      目前階段；各階段的輪次、狀態、角色、最後一次 verify-gate --commit、重做紀錄
   board.jsonl     所有 post，一行一則，seq 遞增；階段歸檔後也整份保留
   pushes.jsonl    每次推送一行：時間、對象、seq、ade、是否送達、hc 回報的對方狀態與 started、stderr
   stages/<stage>/ brief.md、<worker>.prompt.md、report-<角色>[-r<n>].md、acceptance.json、logs/、logs-attempt<n>/、watchdog/
@@ -180,6 +180,8 @@ Router 停在對話框時，hc 會拒收推送。提問框（hc 回報 `blocked`
 
 ### `verify-gate --commit` 的範圍與驗收檢查
 
+只有帶 `--commit` 的 gate 會寫進 `state.json` 的 `last_gate`，`stage-close` 只認這筆。不帶 `--commit` 的 gate 照樣可跑，結果只印出來，不會蓋掉帶 commit 的結果。gate 執行期間若有人 `mark-user-visible` 或 `reset-stage`，這次結果不記錄，回 `stage_unchanged` 失敗，重跑即可。
+
 帶 `--commit` 時多兩道檢查，沒過就把原因逐行印在該項 `FAIL` 底下：
 
 - `scope`：比對 `git diff --no-renames <stage base>...<commit>` 的每個檔案和 brief 的 `scope` 區塊。範圍外的檔案逐一列名後失敗；brief 沒有 `scope` 區塊也失敗，訊息附區塊寫法。改名的檔案新舊路徑都要在範圍內。例外只能由 Owner 逐檔核准，每個檔案帶一次 `--owner-ack '<路徑>=<理由>'`；核准內容記進 gate 輸出的 `owner_acks` 和 `state.json` 的 `last_gate.scope_owner_acks`。
@@ -197,7 +199,7 @@ Router 停在對話框時，hc 會拒收推送。提問框（hc 回報 `blocked`
 }
 ```
 
-`served_commit` 是驗收時真實環境 serve 跑的 commit，必須和 `--commit` 指向同一個 commit（短 SHA 可）。修正輪換了 commit，就要重新部署、重新驗收、更新這份紀錄。`screenshots` 至少一張，路徑相對 `stages/<s>/`，檔案要存在且不是空檔。`deploy_steps` 至少一步，每步的 `done` 都要是 `true`。這份紀錄由實際部署和驗收的人（Router 或派去驗收的 worker）寫。
+`served_commit` 是驗收時真實環境 serve 跑的 commit，必須和 `--commit` 指向同一個 commit（短 SHA 可）。修正輪換了 commit，就要重新部署、重新驗收、更新這份紀錄。`screenshots` 至少一張，路徑相對 `stages/<s>/`，檔案要存在且不是空檔。路徑必須落在 `stages/<s>/` 內：絕對路徑、含 `..` 的路徑、指到外面的 symlink 都算失敗。`deploy_steps` 至少一步，每步的 `done` 都要是 `true`。這份紀錄由實際部署和驗收的人（Router 或派去驗收的 worker）寫。
 
 ### `stage-close` 觸發時機（與 `close-worker` 分界）
 
@@ -214,7 +216,7 @@ Router 停在對話框時，hc 會拒收推送。提問框（hc 回報 `blocked`
 
 - 該階段沒有 `active` 或 `ready` 的 worker。有的話先 `close-worker`，並從它的 cleanup 輸出確認後端已停止。用了 `--skip-backend` 或停止失敗時，該 worker 的行程可能還在跑；closed 代表 Router 不再接收它的產出，所以它之後的 `post` 會被拒絕。
 - 目前 `attempt` 沒有未解的 `objection`，也沒有待確認的 `ruling`。`--owner-ack` 不能繞過這條。
-- 最後一次 `verify-gate` 在目前的 round 和 attempt 通過，或階段已經 `halted`、`round_limit`。都不是時，Owner 裁定後加 `--owner-ack "<裁定>"`，裁定會記進收尾決定。
+- 最後一次 `verify-gate --commit` 在目前的 round 和 attempt 通過，或階段已經 `halted`、`round_limit`。不帶 `--commit` 的 gate 不算。都不是時，Owner 裁定後加 `--owner-ack "<裁定>"`，裁定會記進收尾決定。
 
 條件都符合時，`stage-close` 在 `state.json` 的階段紀錄寫入 `closed`，內含時間、`owner_ack` 和該階段的 worker 紀錄。同一次寫入也清掉指向這個階段的 `active_stage`。收尾決定只存在這裡，`archive/<s>/` 的檔案都不算。
 
@@ -242,7 +244,7 @@ Router 停在對話框時，hc 會拒收推送。提問框（hc 回報 `blocked`
 
 `archive/<s>/files/` 已有檔案時，搬移失敗，階段停在 closed，不會遺失檔案。清掉那些檔案，再重跑 `stage-close`。階段還開著時，`archive/<s>/` 的雜物不影響任何指令。
 
-`board` 的階段狀態由資料推導：`halted…`、`round_limit` 照原值；有 `active` 或 `ready` worker 是 `running`；最後一次 gate 在目前 round 和 attempt 通過是 `closable`；其餘是 `idle`。
+`board` 的階段狀態由資料推導：`halted…`、`round_limit` 照原值；有 `active` 或 `ready` worker 是 `running`；最後一次 `verify-gate --commit` 在目前 round 和 attempt 通過是 `closable`；其餘是 `idle`。
 
 ## 常見錯誤
 

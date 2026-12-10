@@ -27,7 +27,7 @@ from sa.board import cli_cmd, notice_text, post_message  # noqa: E402
 from sa.hooks import stop_decision  # noqa: E402
 from sa.overview import collect, format_row, repo_index  # noqa: E402
 from sa.screen import detect_interactive_block  # noqa: E402
-from sa.stage import glob_regex  # noqa: E402
+from sa.stage import check_scope, glob_regex  # noqa: E402
 from sa.store import (SCRIPT, Repo, default_home, iso_str, parse_iso, parse_remote_key, repo_key,  # noqa: E402
                       stage_phase)
 from sa.watch import watch_tick  # noqa: E402
@@ -66,6 +66,14 @@ class Base(unittest.TestCase):
 
     def run_cli(self, *argv: str) -> int:
         return main([argv[0], "--project", str(self.proj), *argv[1:]])
+
+    def head_sha(self) -> str:
+        """The project's HEAD, committing an empty one first if the repo has none; s1's base is HEAD, so the diff is empty."""
+        git = ["git", "-C", str(self.proj)]
+        if subprocess.run([*git, "rev-parse", "--verify", "-q", "HEAD"], capture_output=True).returncode:
+            subprocess.run([*git, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "init"],
+                           check=True)
+        return subprocess.run([*git, "rev-parse", "HEAD"], check=True, capture_output=True, text=True).stdout.strip()
 
     def add_worker(self, wid: str, ade: str = "hc", marker: str | None = None, stage: str = "s1") -> None:
         with self.repo.lock():
@@ -1275,7 +1283,8 @@ class BoardView(Base):
         report = self.repo.stage_dir("s1") / "r.md"
         report.write_text("ok\nIMPL DONE\n")
         (self.repo.stage_dir("s1") / "logs" / "test.log").write_text("ok\nexit=0\n")
-        self.assertEqual(self.run_cli("verify-gate", "--stage", "s1", "--report", str(report), "--marker", "IMPL DONE"), 0)
+        self.assertEqual(self.run_cli("verify-gate", "--stage", "s1", "--report", str(report), "--marker", "IMPL DONE",
+                                      "--commit", self.head_sha()), 0)
 
     def test_status_subcommand_is_gone(self) -> None:
         with self.assertRaises(SystemExit):
@@ -1284,9 +1293,12 @@ class BoardView(Base):
     def test_verify_gate_records_last_gate(self) -> None:
         report = self.repo.stage_dir("s1") / "r.md"
         report.write_text("no marker\n")
-        self.assertEqual(self.run_cli("verify-gate", "--stage", "s1", "--report", str(report), "--marker", "IMPL DONE"), 1)
+        sha = self.head_sha()
+        self.assertEqual(self.run_cli("verify-gate", "--stage", "s1", "--report", str(report), "--marker", "IMPL DONE",
+                                      "--commit", sha), 1)
         g = self.repo.load_state()["stages"]["s1"]["last_gate"]
-        self.assertEqual((g["pass"], g["round"], g["attempt"], g["report"]), (False, 1, 1, str(report.resolve())))
+        self.assertEqual((g["pass"], g["round"], g["attempt"], g["report"], g["commit"]),
+                         (False, 1, 1, str(report.resolve()), sha))
         self.pass_gate()
         self.assertTrue(self.repo.load_state()["stages"]["s1"]["last_gate"]["pass"])
 
@@ -1482,6 +1494,62 @@ class GateChecks(Base):
         self.assertEqual(self.gate(sha)[0], 1)  # recreating the stage keeps the mark
         self.assertEqual(self.run_cli("mark-user-visible", "--stage", "nope"), 1)
 
+    def close(self) -> tuple[int, dict]:
+        out = Path(self.tmp.name) / "close.json"
+        out.unlink(missing_ok=True)
+        code = self.run_cli("stage-close", "--stage", "s1", "--output", str(out))
+        return code, json.loads(out.read_text(encoding="utf-8")) if out.exists() else {}
+
+    def test_only_a_passing_commit_gate_closes_the_stage(self) -> None:
+        self.scope("src/**")
+        sha = self.commit({"outside.txt": "x"})
+        self.assertEqual(self.gate(sha)[0], 1)
+        self.assertEqual(self.run_cli("verify-gate", "--stage", "s1", "--report", str(self.report), "--marker", "IMPL DONE"), 0)
+        self.assertEqual(self.repo.load_state()["stages"]["s1"]["last_gate"]["commit"], sha)  # the commit FAIL stands
+        code, res = self.close()
+        self.assertEqual(code, 1)
+        self.assertIn("verify-gate --commit", res["reasons"][0])
+        with self.repo.lock():  # a pass recorded without a commit does not count either
+            st = self.repo.load_state()
+            st["stages"]["s1"]["last_gate"] = {"pass": True, "round": 1, "attempt": 1}
+            self.repo.save_state(st)
+        self.assertEqual(self.close()[0], 1)
+        self.scope("**")
+        self.assertEqual(self.gate(sha)[0], 0)
+        self.assertEqual(self.close()[0], 0)
+
+    def test_a_reset_or_mark_while_the_gate_runs_is_not_recorded(self) -> None:
+        self.scope("**")
+        sha = self.commit({"a.ts": "x"})
+        for argv in (("reset-stage", "--stage", "s1", "--reason", "gap"), ("mark-user-visible", "--stage", "s1")):
+            (self.sdir / "logs" / "test.log").write_text("ok\nexit=0\n")
+
+            def racing(*a: object, **kw: object) -> dict:
+                self.assertEqual(self.run_cli(*argv), 0)
+                return check_scope(*a, **kw)
+
+            with mock.patch("sa.stage.check_scope", side_effect=racing):
+                code, res = self.gate(sha)
+            self.assertEqual((argv[0], code, self.check(res, "stage_unchanged")["pass"]), (argv[0], 1, False))
+            self.assertNotIn("last_gate", self.repo.load_state()["stages"]["s1"])
+            self.assertEqual(self.close()[0], 1)
+
+    def test_screenshots_must_stay_inside_the_stage_folder(self) -> None:
+        self.scope("**")
+        sha = self.commit({"a.ts": "x"})
+        self.run_cli("mark-user-visible", "--stage", "s1")
+        outside = Path(self.tmp.name) / "outside.png"
+        outside.write_bytes(b"not a screenshot")
+        (self.sdir / "link.png").symlink_to(outside)
+        for shot in (str(outside), os.path.relpath(outside, self.sdir), "link.png",
+                     str(self.sdir / "shots" / "home.png"), "shots/../shots/home.png"):
+            self.accept(served_commit=sha, screenshots=[shot])
+            code, res = self.gate(sha)
+            self.assertEqual((shot, code), (shot, 1))
+            self.assertIn("is not inside", self.check(res, "user_visible_acceptance")["missing"][0])
+        self.accept(served_commit=sha)
+        self.assertEqual(self.gate(sha)[0], 0)
+
 
 class StageClose(Base):
     def setUp(self) -> None:
@@ -1491,7 +1559,8 @@ class StageClose(Base):
         (self.repo.stage_dir("s1") / "logs" / "test.log").write_text("ok\nexit=0\n")
 
     def gate(self) -> None:
-        self.assertEqual(self.run_cli("verify-gate", "--stage", "s1", "--report", str(self.report), "--marker", "IMPL DONE"), 0)
+        self.assertEqual(self.run_cli("verify-gate", "--stage", "s1", "--report", str(self.report), "--marker", "IMPL DONE",
+                                      "--commit", self.head_sha()), 0)
 
     def close(self, *extra: str) -> tuple[int, dict]:
         out = Path(self.tmp.name) / "close.json"
@@ -1537,7 +1606,8 @@ class StageClose(Base):
     def test_gate_must_pass_unless_owner_ack_or_stopped(self) -> None:
         self.assertEqual(self.close()[0], 1)  # no gate yet
         self.report.write_text("no marker\n")
-        self.run_cli("verify-gate", "--stage", "s1", "--report", str(self.report), "--marker", "IMPL DONE")
+        self.run_cli("verify-gate", "--stage", "s1", "--report", str(self.report), "--marker", "IMPL DONE",
+                     "--commit", self.head_sha())
         self.assertEqual(self.close()[0], 1)  # failed gate
         self.assertFalse(self.repo.archive_dir("s1").exists())
         self.assertEqual(self.close("--owner-ack", "Owner 接受未過的 gate")[0], 0)
@@ -1643,7 +1713,8 @@ class StageCloseInterrupted(Base):
         self.setUp()
 
     def gate(self, *extra: str) -> int:
-        return self.run_cli("verify-gate", "--stage", "s1", "--report", str(self.report), "--marker", "IMPL DONE", *extra)
+        return self.run_cli("verify-gate", "--stage", "s1", "--report", str(self.report), "--marker", "IMPL DONE",
+                            "--commit", self.head_sha(), *extra)
 
     def cli(self, *argv: str) -> tuple[int, dict]:
         out = Path(self.tmp.name) / "out.json"
@@ -2027,7 +2098,7 @@ class Overview(Base):
             m["workers"]["w2"]["status"] = "closed"
             self.repo.save_members(m)
         self.assertEqual(self.row()["light"], "review")
-        self.edit_stage(last_gate={"pass": True, "round": 1, "attempt": 1, "at": "2026-02-01T00:00:00Z"})
+        self.edit_stage(last_gate={"pass": True, "round": 1, "attempt": 1, "commit": "abc1234", "at": "2026-02-01T00:00:00Z"})
         self.assertEqual(self.row()["light"], "merge")
         self.edit_stage(status="round_limit")
         self.assertEqual(self.row()["light"], "stuck")
