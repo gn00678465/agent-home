@@ -1,7 +1,7 @@
 ---
 name: ui-design
 description: >
-  Frontend UI design workflow backed by the impeccable skill and ui-design-vocabulary (100-term
+  Frontend UI design workflow backed by the impeccable skill and ui-design-vocabulary (105-term
   micro-pattern router). Use for any request to design, redesign, build, review, or refine a user
   interface, including small visual fixes such as spacing, layout, typography, color, motion, or
   states (landing page, dashboard, table, form, settings page, onboarding, empty state, native
@@ -46,15 +46,22 @@ Before delegating, capture the user's intent and classify the run without doing 
 - **Track**:
   - **Refinement** (`polish`, `layout`, `typeset`, `distill`, `colorize`, `animate`, etc.): Preserve existing identity, behavior, and Must-Keep features. **Must NOT modify `DESIGN.md` or design token files (e.g., `.impeccable/design.json`)**; any needed token deviation must be reported as an open decision.
   - **Redesign**: Record and freeze existing page functionality and user intent (Must-Keep Inventory) first. For a **single-page redesign** in a project that already has a shared `DESIGN.md`, **inherit that shared `DESIGN.md`**; replace `DESIGN.md` **only** for a full-site redesign or when the user explicitly requests replacing it.
+- **Scale**:
+  - **Micro-Fix** (one component tweak): fast path; no contract or anchor.
+  - **Redesign** (a section or page): `Direction Contract` required; `Reference Anchor` recommended (a current-state screenshot may serve as a negative reference).
+  - **New Page** (a new page or core first screen): both required.
 - **Execution Mode**:
   - **Interactive (default when the user is present or asks to discuss/confirm)**: If vocabulary candidates or design direction are ambiguous, the subagent must stop before writing files and return `STATUS: NEEDS_DECISION` with 2–3 candidate Term IDs from `ui-design-vocabulary` and options; this parent session relays the question to the user.
   - **Autonomous / Unattended (only when the user explicitly delegates unattended execution, e.g. "go ahead / I'm going to sleep / do not ask")**: Never pause waiting for term confirmation; the subagent autonomously selects 1–3 best-fit terms from `ui-design-vocabulary`, executes, and logs every autonomous choice under `Unattended Decisions`.
+
+**Propose → User Assign (Redesign and New Page).** Before delegating, propose 3 skeletons whose spatial structures are mutually exclusive. Each gives only proportions, focal point, and whitespace rhythm; no color. Do not default to option 1. Ask the user (AskUserQuestion where available) and write the assigned skeleton into the brief only after the user picks. This is the only design work this session does.
 
 Send the user's request as close to verbatim as you can, adding only facts the user gave or the repository makes obvious:
 
 ```text
 Task: <the user's request, verbatim>
 Track: <Refinement | Redesign (single-page | full-site)>
+Scale: <Micro-Fix | Redesign | New Page>
 Execution Mode: <Interactive | Autonomous>
 Target: <files, routes, or components the user named, if any>
 Page Intent & Must-Keep: <core user job + fields/filters/actions that must remain>
@@ -62,10 +69,17 @@ Surface & Symptoms: <e.g. Table/List x muddy — consult ui-design-vocabulary Du
 Candidate Terms: <term-id: "quoted implementation guidance">, 1–3 entries
 User-stated constraints: <stack, brand, fonts, palette, deadlines, "code it directly", etc.>
 Answers to earlier questions: <from previous NEEDS_DECISION rounds, quoted>
+Reference Anchor: Source <URL or screenshot path> · Borrow Skeleton <proportions, focus, rhythm> · Do NOT Copy <palette, type, radii, borders, content>
+Direction Contract:
+  Register: <visitor mode + tone>
+  Thesis & Reject: <one-line thesis · what it refuses>
+  First Viewport: <what the first screen shows and its focal point>
+  Rhythm & Optical: <density, whitespace rhythm, optical alignment>
 ```
 
 Rules for the brief:
 - **Pick candidate Terms before you delegate.** Load `ui-design-vocabulary` (Claude Code: Skill tool; other harnesses: read `ui-design-vocabulary/SKILL.md`), and fill `Candidate Terms` for visual complaints and for new UI features alike (a view toggle, an upload flow, a new table). Quote each Term's implementation guidance from its reference file. Exclude any Term that conflicts with constraints already known from the user or `DESIGN.md`—do not read `DESIGN.md` solely for this check; the subagent verifies full `DESIGN.md` compatibility via `impeccable context`. If no Term fits, write `none found` and the keywords you searched. In Interactive mode these are the candidates the subagent proposes. In Autonomous mode the subagent applies them.
+- **Keep `Reference Anchor` and `Direction Contract` within 10 lines together**, filled per Scale and the user-assigned skeleton; omit both for Micro-Fix.
 - **Do not answer the subagent's decision gates for the user.** Do not invent a direction, a mode, product facts, or "Autonomous / do not ask" unless the user said so.
 - **Do not narrow or expand the scope.** A request to "fix the spacing" must not become "redesign the page".
 - **Do not do design work in this session.** No CSS edits, no impeccable commands, no screenshots before the subagent reports.
