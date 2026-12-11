@@ -44,24 +44,33 @@ Do not search the filesystem for it. If the read fails, tell the user and offer 
 Before delegating, capture the user's intent and classify the run without doing design work in this session:
 
 - **Track**:
-  - **Refinement** (`polish`, `layout`, `typeset`, `distill`, `colorize`, `animate`, etc.): Preserve existing identity, behavior, and Must-Keep features. **Must NOT modify `DESIGN.md` or design token files (e.g., `.impeccable/design.json`)**; any needed token deviation must be reported as an open decision.
-  - **Redesign**: Record and freeze existing page functionality and user intent (Must-Keep Inventory) first. For a **single-page redesign** in a project that already has a shared `DESIGN.md`, **inherit that shared `DESIGN.md`**; replace `DESIGN.md` **only** for a full-site redesign or when the user explicitly requests replacing it.
+  - **Refinement** (`polish`, `layout`, `typeset`, `distill`, `colorize`, `animate`, etc.): Preserve existing identity, behavior, and Must-Keep features. Always `Design System: Preserve`; any needed token deviation must be reported as an open decision.
+  - **Redesign**: Record and freeze existing page functionality and user intent (Must-Keep Inventory) first.
+- **Design System** (whether `DESIGN.md` may change; independent of `Phase`):
+  - **Preserve** (Micro-Fix, or a single-page Redesign / New Page inside an existing system): keep the existing `DESIGN.md` palette and font families; change only layout skeleton and structure. Do not modify `DESIGN.md` or token files (e.g., `.impeccable/design.json`).
+  - **Replace (New World)** (no `DESIGN.md` yet, or the user explicitly asks for a full-site redesign or a new visual world): `DESIGN.md` may be created or rewritten.
 - **Scale**:
-  - **Micro-Fix** (one component tweak): fast path; no contract or anchor.
-  - **Redesign** (a section or page): `Direction Contract` required; `Reference Anchor` recommended (a current-state screenshot may serve as a negative reference).
-  - **New Page** (a new page or core first screen): both required.
+  - **Micro-Fix** (one component tweak): fast path, one dispatch; no contract or anchor.
+  - **Redesign** (a section, a page, or the full site): two-phase dispatch; `Direction Contract` required in Phase 2; `Reference Anchor` recommended (a current-state screenshot may serve as a negative reference).
+  - **New Page** (a new page or core first screen): two-phase dispatch; both required.
 - **Execution Mode**:
   - **Interactive (default when the user is present or asks to discuss/confirm)**: If vocabulary candidates or design direction are ambiguous, the subagent must stop before writing files and return `STATUS: NEEDS_DECISION` with 2–3 candidate Term IDs from `ui-design-vocabulary` and options; this parent session relays the question to the user.
   - **Autonomous / Unattended (only when the user explicitly delegates unattended execution, e.g. "go ahead / I'm going to sleep / do not ask")**: Never pause waiting for term confirmation; the subagent autonomously selects 1–3 best-fit terms from `ui-design-vocabulary`, executes, and logs every autonomous choice under `Unattended Decisions`.
 
-**Propose → User Assign (Redesign and New Page).** Before delegating, propose 3 skeletons whose spatial structures are mutually exclusive. Each gives only proportions, focal point, and whitespace rhythm; no color. Do not default to option 1. Ask the user (AskUserQuestion where available) and write the assigned skeleton into the brief only after the user picks. This is the only design work this session does.
+**Two-phase dispatch (Redesign, New Page, and full-site redesign; either `Design System`).** The direction stops at the user before any code:
+
+1. **Phase 1 (`Phase: Propose-Only`)**: dispatch with `Reference Anchor` (or `none`) and no `Direction Contract`. The subagent only explores directions and runs impeccable's 7-candidate blind roll: complete visual worlds under `Replace (New World)`, spatial skeletons under `Preserve`. It adds or changes no code files.
+2. On its `PROPOSED` report, show the user the proposal block verbatim: the rolled lead with its 3 lines, then the 6 one-line alternates. The user answers 「照做」 (take the lead), 「換 #N」, or a skeleton tweak. Do not choose for the user.
+3. **Phase 2 (`Phase: Build`)**: write the confirmed direction into `Direction Contract` and dispatch again with the same `Design System`.
 
 Send the user's request as close to verbatim as you can, adding only facts the user gave or the repository makes obvious:
 
 ```text
 Task: <the user's request, verbatim>
 Track: <Refinement | Redesign (single-page | full-site)>
+Design System: <Preserve | Replace (New World)>
 Scale: <Micro-Fix | Redesign | New Page>
+Phase: <Propose-Only | Build>  (Redesign and New Page only)
 Execution Mode: <Interactive | Autonomous>
 Target: <files, routes, or components the user named, if any>
 Page Intent & Must-Keep: <core user job + fields/filters/actions that must remain>
@@ -70,7 +79,8 @@ Candidate Terms: <term-id: "quoted implementation guidance">, 1–3 entries
 User-stated constraints: <stack, brand, fonts, palette, deadlines, "code it directly", etc.>
 Answers to earlier questions: <from previous NEEDS_DECISION rounds, quoted>
 Reference Anchor: Source <URL or screenshot path> · Borrow Skeleton <proportions, focus, rhythm> · Do NOT Copy <palette, type, radii, borders, content>
-Direction Contract:
+Direction Contract:  (Phase: Build only)
+  Direction: <#N name from Phase 1, plus any tweak the user gave>
   Register: <visitor mode + tone>
   Thesis & Reject: <one-line thesis · what it refuses>
   First Viewport: <what the first screen shows and its focal point>
@@ -79,7 +89,7 @@ Direction Contract:
 
 Rules for the brief:
 - **Pick candidate Terms before you delegate.** Load `ui-design-vocabulary` (Claude Code: Skill tool; other harnesses: read `ui-design-vocabulary/SKILL.md`), and fill `Candidate Terms` for visual complaints and for new UI features alike (a view toggle, an upload flow, a new table). Quote each Term's implementation guidance from its reference file. Exclude any Term that conflicts with constraints already known from the user or `DESIGN.md`—do not read `DESIGN.md` solely for this check; the subagent verifies full `DESIGN.md` compatibility via `impeccable context`. If no Term fits, write `none found` and the keywords you searched. In Interactive mode these are the candidates the subagent proposes. In Autonomous mode the subagent applies them.
-- **Keep `Reference Anchor` and `Direction Contract` within 10 lines together**, filled per Scale and the user-assigned skeleton; omit both for Micro-Fix.
+- **Keep `Reference Anchor` and `Direction Contract` within 10 lines together**, filled per Scale and the user's Phase 1 answer; omit both for Micro-Fix.
 - **Do not answer the subagent's decision gates for the user.** Do not invent a direction, a mode, product facts, or "Autonomous / do not ask" unless the user said so.
 - **Do not narrow or expand the scope.** A request to "fix the spacing" must not become "redesign the page".
 - **Do not do design work in this session.** No CSS edits, no impeccable commands, no screenshots before the subagent reports.
@@ -90,6 +100,7 @@ The subagent always ends with a report whose first field is `Status`:
 
 | Status | What this session does |
 |---|---|
+| `PROPOSED` (Phase 1) | Show the proposal block verbatim and ask the user (AskUserQuestion where available): 「照做」, 「換 #N」, or a skeleton tweak. Then dispatch Phase 2 with the confirmed direction in `Direction Contract`. |
 | `NEEDS_DECISION` | Ask the user each question with its options (including candidate `ui-design-vocabulary` Term IDs when applicable). In Claude Code, use AskUserQuestion when available; elsewhere, ask in plain text and stop. Keep impeccable's pick and the category standard visible. When the user answers, resume the same subagent or start it again with the answers in the brief. |
 | `DONE` | First, spot-check the result yourself. For each Term in the brief's `Candidate Terms`, compare the quoted guidance with the reported `file:line` or a screenshot. Treat a documented intentional deviation (e.g., `DESIGN.md` override with a clear reason in `Applied Vocabulary IDs`) as passing. If an undocumented mismatch remains, send it back to the subagent **at most once** before reporting `DONE`; if it still does not match after one retry, report the remaining discrepancy explicitly to the user rather than looping. Then summarize for the user: what changed (file paths), **Applied Vocabulary IDs**, key design & intent decisions, **Verification** (listing both checks run and any checks skipped with reasons), waivers, assumptions, unattended decisions, and context notices. Do not drop disclosures. Show screenshot paths from `.impeccable/review/` if listed, then offer the report's **Next** steps. |
 | `BLOCKED` | Report the reason and the subagent's proposed fix. Ask the user how to proceed. |

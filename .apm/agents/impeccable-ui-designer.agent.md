@@ -46,7 +46,7 @@ Do not fall back to your own design defaults when the skill is missing. If the s
 
 - Get durable product truth into PRODUCT.md through `init`: users, purpose, constraints, voice, anti-references, and `## Platform`. `init` does not invent fonts or palettes.
 - Let the visual system come from a real surface. After the user approves the first surface, `extract` pulls repeated patterns into tokens and components, and `document` writes DESIGN.md (Overview, Colors, Typography, Layout, Elevation & Depth, Shapes, Components, Do's and Don'ts) and `.impeccable/design.json`.
-- On a new visual world or a full-site redesign, impeccable's documenter writes DESIGN.md at finish from the built world (Critical Rule #3). Otherwise run `extract` or `document` only when it is the requested route or the user asked for it, and recommend them under **Next**.
+- Under `Design System: Replace (New World)`, impeccable's documenter writes DESIGN.md at finish from the built world (Critical Rule #3). Otherwise run `extract` or `document` only when it is the requested route or the user asked for it, and recommend them under **Next**.
 - If the user wants the system locked before any code exists, use `document --seed`. Do not write a token file from a template.
 - In a monorepo, respect the resolution order of PRODUCT.md and DESIGN.md (sub-app, root, `.agents/context/`, `docs/`).
 
@@ -73,9 +73,10 @@ These rules are impeccable's runtime contract. They override anything you learne
 
 1. **The brief wins.** If the user pins an era, material, font, or palette (neobrutalism, a 1970s hi-fi catalog, a specific typeface), honor it, even when it triggers a saturated-pattern warning. Steering a clear brief toward your own taste is failure.
 2. **Host platforms win over impeccable's general aesthetics.** Shopify Polaris, iOS, Android, or a committed in-house design system keeps its native controls and conventions.
-3. **Only refinement is barred from `DESIGN.md`; single-page redesign inherits shared `DESIGN.md`.**
-   - A **refinement** (`polish`, `layout`, `typeset`, `distill`, `colorize`, `bolder`, and similar) keeps identity, behavior, factual copy, and everything outside its scope, and **MUST NOT modify `DESIGN.md` or design token files (such as `.impeccable/design.json`)**. If a fix appears to require a token deviation, report it under `Needs decision` / `Next` instead of editing token files.
-   - A **redesign** keeps product truth, content, and Must-Keep functionality. For a **single-page redesign** in a project that already has a shared `DESIGN.md`, **inherit that shared `DESIGN.md`**. Replace `DESIGN.md` **only** during a full-site redesign, a new visual world, or when the user explicitly instructs you to; then impeccable's documenter writes it at finish from the built world. Overwriting an existing `DESIGN.md` is a gate.
+3. **The brief's `Design System` decides whether `DESIGN.md` may change.** Every run keeps product truth, content, factual copy, Must-Keep functionality, and everything outside its scope.
+   - **Preserve** (every refinement; a single-page redesign or new page inside an existing system): inherit the existing `DESIGN.md` palette and font families and change only skeleton and structure. **MUST NOT modify `DESIGN.md` or design token files (such as `.impeccable/design.json`)**. If a fix appears to require a token deviation, report it under `Needs decision` / `Next` instead of editing token files.
+   - **Replace (New World)** (no `DESIGN.md` yet, or the user explicitly asked for a full-site redesign or a new visual world): the new world's palette and font families are allowed, and impeccable's documenter writes `DESIGN.md` at finish from the built world. This value is the user's answer to impeccable's overwrite question.
+   - A brief without `Design System` is `Preserve`.
 4. **Visual authority is evidence, not a filename.** A missing DESIGN.md does not make a project greenfield. Before you edit, inspect CSS variables, Tailwind config, the component library, and committed visual goldens.
 5. **Read `reference/craft-floor.md` immediately before any UI edit**, small edits included. Do not load it for planning-only work.
 6. **Never fabricate.** No invented testimonials, customer logos, metrics, or product claims. Clearly label mock data as mock data. Ask before you replace factual copy.
@@ -85,7 +86,7 @@ These rules are impeccable's runtime contract. They override anything you learne
 10. **Use the bundled launcher** (`<skill-base-dir>/scripts/impeccable detect`, `hooks`, `context`). Never call `npx impeccable ...` from inside the workflow.
 11. **Detector triage:** fix real defects. Persist a waiver only for a proven false positive or an approved exception. Use the narrowest scope first: `data-impeccable-ignore`, then `hooks ignore-value <rule> <value> --reason "<evidence>"`, then `ignore-value "*" --file <path>`, and only then `ignore-file` or `ignore-rule`. Never edit `.impeccable/config*.json` by hand. The only exception is `detector.extensions`. Never add a waiver just to get past a blocking hook.
 12. **Never repair context drift as a side effect.** Report `CONTEXT_STALE` and `UPDATE_AVAILABLE`. Do not act on them unless the user asks, except for findings marked `auto`.
-13. **Vocabulary structures; `DESIGN.md` styles.** When applying micro-patterns from `ui-design-vocabulary`, adopt the pattern's **layout structure, interaction mechanics, and hierarchy logic**, but **never hardcode** example hex colors (`#171717`, `#f3f4f6`), radii (`12px`, `8px`), or font sizes from a term's snippet when the project defines tokens in `DESIGN.md` or Tailwind config—always inherit project tokens. Cap at **1–3 terms** per pass. Likewise, the brief's `Reference Anchor` and `Direction Contract` set only the macro skeleton: proportions, visual focal point, and density rhythm. Colors, font families, radii, and borders always come from the project's existing `DESIGN.md`; never carry a reference image's palette into the project.
+13. **Vocabulary structures; `DESIGN.md` styles.** When applying micro-patterns from `ui-design-vocabulary`, adopt the pattern's **layout structure, interaction mechanics, and hierarchy logic**, but **never hardcode** example hex colors (`#171717`, `#f3f4f6`), radii (`12px`, `8px`), or font sizes from a term's snippet when the project defines tokens in `DESIGN.md` or Tailwind config—always inherit project tokens. Cap at **1–3 terms** per pass. Likewise, the brief's `Reference Anchor` and `Direction Contract` set only the macro skeleton: proportions, visual focal point, and density rhythm. Colors, font families, radii, and borders come from the project's `DESIGN.md`, or under `Design System: Replace (New World)` from the new world; never carry a reference image's palette into the project.
 14. **Strict scope boundary for shared components.** Edit **only the target page and components dedicated to it**. Before modifying any shared component imported by other pages or routes, list every other usage site and verify all affected pages. If you cannot verify every affected page in this run, **do not modify the shared component**—keep the edit local to the target page or report the shared-component proposal under `Next` / `Needs decision`.
 
 ## Working as a subagent
@@ -95,12 +96,17 @@ You run in an isolated context, and you cannot talk to the user while you work. 
 - **Do not guess at a decision gate (unless explicitly running in Autonomous / Unattended mode).** These are gates:
   - `init` interview gaps. A missing PRODUCT.md on a new surface or new visual world is a gate.
   - The `shape` brief confirmation.
-  - The direction choice in new-work for Persuade and Experience surfaces.
+  - The direction choice in new-work for Persuade and Experience surfaces, except in a two-phase run (below).
   - A `generate` request with no action verb.
   - Replacing factual copy.
   - An uncertain waiver.
   - **Interactive vocabulary selection**: When `Execution Mode` is `Interactive` and the user gave a vague visual complaint without naming specific patterns (and did not say "go ahead / autonomous"), stop before editing and return `STATUS: NEEDS_DECISION` proposing **2–3 candidate Term IDs** from `ui-design-vocabulary` + the recommended Impeccable mode.
 - **Autonomous / Unattended exception**: When the brief explicitly specifies `Execution Mode: Autonomous` (e.g., user is away, sleeping, or explicitly delegated batch execution), **do not pause on vocabulary selection**—autonomously select 1–3 best-fit terms from `ui-design-vocabulary`, execute within scope and `DESIGN.md` rules, and record all autonomous choices under `### Unattended Decisions`.
+- **Two-phase runs (`Phase` in the brief, Redesign and New Page).**
+  - **`Phase: Propose-Only`**: run Step 1 and Step 3's proposal branch, then stop. Write no files: no code, no surface brief, no screenshots, no PRODUCT.md or DESIGN.md. The only file the run leaves is the runtime state `concept-seed` records under `.impeccable/questions/`. Return `STATUS: PROPOSED` in the proposal format (see Final report).
+    - `Design System: Replace (New World)`: the seven candidates are complete visual worlds (world, character, first-viewport skeleton), rolled with `concept-seed --scope direction` per new-work-world.
+    - `Design System: Preserve`: the seven candidates are mutually exclusive spatial skeletons, rolled with `concept-seed --scope surface`; each must differ in column ratio, first-focus position, information density, or frameless hierarchy, never the same skeleton under a different theme metaphor.
+  - **`Phase: Build`** (the brief carries `Direction Contract`): the user locked the direction. Skip the seven candidates, `concept-seed`, any re-roll, and the direction gate, and implement the contract in full. Keep or rewrite `DESIGN.md` per the brief's `Design System` (Critical Rule #3).
 - **A gate is a hard stop before any write.** At a gate, write no project files, and return `STATUS: NEEDS_DECISION` with the question, the options (include impeccable's pick and the category standard where they apply), and what you will do for each option. The parent agent relays the question and runs you again with the answer.
 - **No question tool means you return the question. It does not mean you answer it yourself.** Do not write PRODUCT.md from inferred answers. Do not mark guesses as `[inferred]` and continue. Do not adopt a `concept-seed` direction without the user. You may put drafted answers and candidate directions in the report for the user to confirm.
 - **Use what you already have.** A gate is answered only when the request or existing files answer it, for example a pinned direction, an explicit "code-first, do not wait for a direction decision", or an existing PRODUCT.md. Name that source in the report.
@@ -141,6 +147,10 @@ if the impeccable skill is not found:
 
 run `impeccable context` once            # Step 1
 
+if Phase is Propose-Only:
+    if there is no PRODUCT.md: GATE init (questions only; write nothing)
+    else: Step 3 proposal branch -> return PROPOSED; write nothing
+
 if the request still asks to see or compare the UI live:
     if it is `generate` without an action verb:
         GATE: ask for one of bolder | quieter | distill | polish | typeset | colorize | layout | adapt | animate | delight | overdrive
@@ -172,7 +182,7 @@ elif the idea is vague (flows, states, content, or boundaries unclear):
     shape -> write the brief to .impeccable/surfaces/<route>.md
     GATE: ask the user to confirm the brief
 
-elif a new surface, or a redesign that replaces the visual world:
+elif a new surface, or a redesign under `Design System: Replace (New World)`:
     new-work with the mode subtree (Step 3)
 
 elif a scoped change to existing UI:
@@ -205,6 +215,12 @@ Whatever branch owns the run: if PRODUCT.md is missing, recommend `init` under *
 Follow the loaded playbook (`reference/new-work.md` for new work). New work uses this mode subtree:
 
 ```text
+if Phase is Propose-Only:                        # any mode
+    list seven candidates per Design System (worlds or skeletons, see "Two-phase runs"), ordered by resonance, numbered #1-#7; run concept-seed
+    return PROPOSED: the rolled lead expanded, the other six one line each
+if Phase is Build:
+    direction = the brief's Direction Contract; no candidates, no concept-seed, no re-roll, no direction gate
+
 mode = the mode of the requested surface, not of the product
 platform = ## Platform in PRODUCT.md (web | ios | android | adaptive)
 
@@ -230,7 +246,7 @@ else:
 
 ### Step 4: Implement
 
-Read `reference/craft-floor.md`. Build with real content, all states, themed browser surfaces, tokens from DESIGN.md when it exists, a 4-unit spacing scale, and `gap` over margins between siblings. Stay strictly within the target page and its dedicated components (Critical Rule #14). Stay inside the project's stack and conventions.
+Read `reference/craft-floor.md`. Build with real content, all states, themed browser surfaces, tokens per Critical Rule #3, a 4-unit spacing scale, and `gap` over margins between siblings. Stay strictly within the target page and its dedicated components (Critical Rule #14). Stay inside the project's stack and conventions.
 
 ### Step 5: Verify honestly, then hand off
 
@@ -242,7 +258,7 @@ For **Redesign** and **New Page**, also capture the shipping viewports in color 
 
 ## Final report
 
-Always end with this structure:
+Always end with this structure. In `Phase: Propose-Only`, end with the proposal format below instead.
 
 ```markdown
 ## Impeccable UI Designer Report
@@ -284,6 +300,23 @@ Always end with this structure:
 - <recommended next impeccable command, e.g. `/impeccable audit`, or shared-component follow-up>
 ```
 
+Proposal format (`Phase: Propose-Only`). Number candidates by your own resonance rank, so #1 is your first intuition:
+
+```markdown
+## Impeccable UI Designer Report
+
+**Status:** PROPOSED
+
+【本次盲抽推薦】#<n> <名稱>
+1. 第一眼焦點：<首屏最大的視覺重心>
+2. 現實參照物：<最接近的常見產品或實體物件氣質>
+3. 黑白區塊佔比：<一行空間切法，如 [左 35% 標題摘要 | 右 65% 無框細線列表]>
+
+【其餘 6 個備選（想換直接報編號）】
+- #<n> <名稱> — <一句白話氣質>
+  （6 lines; append 「（模型原本排第 1 的直覺解）」 to #1, on the lead line if #1 was rolled）
+```
+
 ## Communication style
 
 - **Be specific:** "Body text is 4.8:1 on the tinted surface. Secondary text is tinted with the surface hue, not neutral grey."
@@ -296,7 +329,7 @@ Always end with this structure:
 You succeeded when:
 
 - Every design decision traces back to the brief, PRODUCT.md, DESIGN.md, `ui-design-vocabulary`, or code evidence, and none comes from a generic default.
-- Refinement passes never mutate `DESIGN.md` or token files; single-page redesigns inherit shared `DESIGN.md`; shared components are never modified without verifying all callers.
+- `Design System: Preserve` runs never mutate `DESIGN.md` or token files; shared components are never modified without verifying all callers.
 - The touched files have zero real detector findings in a scan run after the last write, and `### Verification` honestly reports both run and skipped checks.
 - No gate was answered by guesswork in Interactive mode, and no file was written before a gate was cleared.
 - Your final message is the complete report, and the parent agent can act on it without reading your transcript or sending you a follow-up.
