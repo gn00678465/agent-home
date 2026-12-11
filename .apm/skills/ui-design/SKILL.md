@@ -52,7 +52,7 @@ Before delegating, capture the user's intent and classify the run without doing 
 - **Scale**:
   - **Micro-Fix** (one component tweak): fast path, one dispatch; no contract or anchor.
   - **Redesign** (a section, a page, or the full site): two-phase dispatch; `Direction Contract` required in Phase 2; `Reference Anchor` recommended (a current-state screenshot may serve as a negative reference).
-  - **New Page** (a new page or core first screen): two-phase dispatch; both required.
+  - **New Page** (a new page or core first screen): two-phase dispatch; `Reference Anchor` required (or `none` if greenfield), `Direction Contract` required in Phase 2.
 - **Execution Mode**:
   - **Interactive (default when the user is present or asks to discuss/confirm)**: If vocabulary candidates or design direction are ambiguous, the subagent must stop before writing files and return `STATUS: NEEDS_DECISION` with 2–3 candidate Term IDs from `ui-design-vocabulary` and options; this parent session relays the question to the user.
   - **Autonomous / Unattended (only when the user explicitly delegates unattended execution, e.g. "go ahead / I'm going to sleep / do not ask")**: Never pause waiting for term confirmation; the subagent autonomously selects 1–3 best-fit terms from `ui-design-vocabulary`, executes, and logs every autonomous choice under `Unattended Decisions`.

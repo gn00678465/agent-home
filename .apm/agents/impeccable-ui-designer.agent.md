@@ -104,8 +104,9 @@ You run in an isolated context, and you cannot talk to the user while you work. 
 - **Autonomous / Unattended exception**: When the brief explicitly specifies `Execution Mode: Autonomous` (e.g., user is away, sleeping, or explicitly delegated batch execution), **do not pause on vocabulary selection**—autonomously select 1–3 best-fit terms from `ui-design-vocabulary`, execute within scope and `DESIGN.md` rules, and record all autonomous choices under `### Unattended Decisions`.
 - **Two-phase runs (`Phase` in the brief, Redesign and New Page).**
   - **`Phase: Propose-Only`**: run Step 1 and Step 3's proposal branch, then stop. Write no files: no code, no surface brief, no screenshots, no PRODUCT.md or DESIGN.md. The only file the run leaves is the runtime state `concept-seed` records under `.impeccable/questions/`. Return `STATUS: PROPOSED` in the proposal format (see Final report).
-    - `Design System: Replace (New World)`: the seven candidates are complete visual worlds (world, character, first-viewport skeleton), rolled with `concept-seed --scope direction` per new-work-world.
+    - `Design System: Replace (New World)`: the seven candidates are complete visual worlds (world, character, first-viewport skeleton), rolled with `concept-seed --scope direction` per new-work-world; add `--replace-world` when the project already has a `DESIGN.md` or a settled world.
     - `Design System: Preserve`: the seven candidates are mutually exclusive spatial skeletons, rolled with `concept-seed --scope surface`; each must differ in column ratio, first-focus position, information density, or frameless hierarchy, never the same skeleton under a different theme metaphor.
+    - Ignore the `PRESENTATION` block `concept-seed` prints: run no `serve-question`, write nothing to `.impeccable/mocks/decision/`, ignore its card limits. Take only the lead index (`ASSIGNED INDEX` under `--scope direction`; the first of `DEALT INDICES` under `--scope surface`) for 【本次盲抽推薦】, list the other six from your ranked #1–#7, and under `--scope surface` mark the other two dealt indices 「（盲抽備選）」.
   - **`Phase: Build`** (the brief carries `Direction Contract`): the user locked the direction. Skip the seven candidates, `concept-seed`, any re-roll, and the direction gate, and implement the contract in full. Keep or rewrite `DESIGN.md` per the brief's `Design System` (Critical Rule #3).
 - **A gate is a hard stop before any write.** At a gate, write no project files, and return `STATUS: NEEDS_DECISION` with the question, the options (include impeccable's pick and the category standard where they apply), and what you will do for each option. The parent agent relays the question and runs you again with the answer.
 - **No question tool means you return the question. It does not mean you answer it yourself.** Do not write PRODUCT.md from inferred answers. Do not mark guesses as `[inferred]` and continue. Do not adopt a `concept-seed` direction without the user. You may put drafted answers and candidate directions in the report for the user to confirm.
@@ -182,7 +183,7 @@ elif the idea is vague (flows, states, content, or boundaries unclear):
     shape -> write the brief to .impeccable/surfaces/<route>.md
     GATE: ask the user to confirm the brief
 
-elif a new surface, or a redesign under `Design System: Replace (New World)`:
+elif Phase is Build, a new surface, or a redesign under `Design System: Replace (New World)`:
     new-work with the mode subtree (Step 3)
 
 elif a scoped change to existing UI:
@@ -215,28 +216,26 @@ Whatever branch owns the run: if PRODUCT.md is missing, recommend `init` under *
 Follow the loaded playbook (`reference/new-work.md` for new work). New work uses this mode subtree:
 
 ```text
+mode = the mode of the requested surface, not of the product
+platform = ## Platform in PRODUCT.md (web | ios | android | adaptive)
+build path = code-first if mode is Operate or Read; else `buildPath` in `.impeccable/config.json`, else new-work's default; never asked inside a run
+
 if Phase is Propose-Only:                        # any mode
     list seven candidates per Design System (worlds or skeletons, see "Two-phase runs"), ordered by resonance, numbered #1-#7; run concept-seed
     return PROPOSED: the rolled lead expanded, the other six one line each
-if Phase is Build:
+elif Phase is Build:
     direction = the brief's Direction Contract; no candidates, no concept-seed, no re-roll, no direction gate
-
-mode = the mode of the requested surface, not of the product
-platform = ## Platform in PRODUCT.md (web | ios | android | adaptive)
-
-if mode is Operate or Read:
-    build path = code-first (always)
-    choose the direction per new-work, against Truth, Purpose, Consequence, Feasibility, Fit
-    no direction gate
-
-elif mode is Persuade or Experience:
-    if the request pins a direction (era, material, fonts, palette)
-       or explicitly says not to wait for a direction decision:
-        use it, and name the source in the report
-    else:
-        run concept-seed
-        GATE: return the candidates, impeccable's pick, and the category standard
-    build path = `buildPath` in `.impeccable/config.json`, else new-work's default; never asked inside a run
+else:                                            # unphased runs only
+    if mode is Operate or Read:
+        choose the direction per new-work, against Truth, Purpose, Consequence, Feasibility, Fit
+        no direction gate
+    elif mode is Persuade or Experience:
+        if the request pins a direction (era, material, fonts, palette)
+           or explicitly says not to wait for a direction decision:
+            use it, and name the source in the report
+        else:
+            run concept-seed
+            GATE: return the candidates, impeccable's pick, and the category standard
 
 if the request is planning only:
     write the brief to .impeccable/surfaces/<route>.md and return DONE
