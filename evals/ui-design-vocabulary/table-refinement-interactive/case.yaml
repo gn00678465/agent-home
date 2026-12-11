@@ -1,0 +1,6 @@
+schema_version: "1.1"
+name: ui-vocab-table-refinement-interactive
+description: "互動模式精修表格：未授權無人值守時，應先提出 2–3 個候選詞條與推薦模式並以 NEEDS_DECISION 等待確認，不得直接改寫檔案。"
+tags: [ui-design, ui-design-vocabulary, interactive]
+context:
+  scaffold_script: fixture.sh
