@@ -131,6 +131,8 @@ Owner 會在真實環境看到結果的階段（介面、部署、CLI 行為）�
 
 ## 3. 實作
 
+實作中若發現局部修補仍會保留錯誤的核心流程，立即停止修補，不必等到第 3 輪。把證據和修訂後的驗收條件寫回 `brief.md`。依步驟 4 的重做規則執行 `reset-stage`。成功後回到步驟 2，從 base 重新派工。
+
 ```bash
 superagent.py set-role --project $P --stage 01-x --role impl --kind write             # 提案，問 Owner；本階段已建立過就跳過
 superagent.py set-role --project $P --stage 01-x --role impl --kind write --confirm   # Owner 同意後
