@@ -102,11 +102,17 @@ superagent.py set-role --project $P --stage 01-x --role perf-review --kind revie
 
 ## 1. Intake
 
-用自己的話複述目標、交付物和不在範圍內的事。只就會影響產品或可見行為的空白提問，一次問完。接著跑 `stage-new`。
+只釐清會影響交付結果的問題。
+
+- 問題不明時，請 Owner 描述最近一次遇到困難的經過。
+- 方向不明時，Router 提出不同解法，說明取捨並推薦一個方向。
+- 關鍵決策未定時，按需載入 `grill-me`。需同步更新文件時選 `grill-me-with-doc`。若對應 skill 未安裝或無法載入，由 Router 直接訪談。
+
+目標與成功條件明確後，直接執行 `stage-new`。將目標、交付範圍與驗收方式寫入 `brief.md`。
 
 ## 2. Brief 與開工前審查
 
-複雜的階段先派一個 `write` 類角色（例如 `brief`）寫 `brief.md`。brief 要有 Mandate、不變量、邊界表、`scope` 區塊、驗證指令和完成標記，路徑一律寫絕對路徑（`scope` 區塊例外，見下）。
+複雜的階段先派一個 `write` 類角色（例如 `brief`）補齊 `brief.md`。brief 要有 Mandate、不變量、邊界表、`scope` 區塊、驗證指令和完成標記，路徑一律寫絕對路徑（`scope` 區塊例外，見下）。
 
 允許改動範圍寫在 brief 的 `scope` 區塊，`verify-gate --commit` 只認這個區塊，不讀散文。一行一個 glob，相對 worktree 根目錄；`**` 跨目錄，`*` 不跨 `/`，結尾 `/` 代表整個目錄，`#` 開頭是註解。`stage-new` 產生的骨架帶一個空區塊，空區塊代表不允許改任何檔案。範圍只認 `brief.md` 的區塊：修正輪的 `brief_r<n>.md` 不能放寬或改變範圍，裡面的 `scope` 區塊不生效。修正輪需要改範圍外的檔案時，只能由 Owner 逐檔 `--owner-ack`。
 
@@ -124,6 +130,8 @@ Owner 會在真實環境看到結果的階段（介面、部署、CLI 行為）�
 關鍵階段再派一個 `review` 類角色（例如 `brief-review`）做紅隊審查：工程空白由 Router 補進設計並以 `post --as router --to all --stage <s> --kind ruling` 留紀錄，產品空白問 Owner。
 
 ## 3. 實作
+
+實作中若發現局部修補仍會保留錯誤的核心流程，立即停止修補，不必等到第 3 輪。把證據和修訂後的驗收條件寫回 `brief.md`。依步驟 4 的重做規則執行 `reset-stage`。成功後回到步驟 2，從 base 重新派工。
 
 ```bash
 superagent.py set-role --project $P --stage 01-x --role impl --kind write             # 提案，問 Owner；本階段已建立過就跳過
@@ -162,11 +170,11 @@ Router 停在對話框時，hc 會拒收推送。提問框（hc 回報 `blocked`
 
 小批（≤ 5 個檔案）派一個 `review` 類角色；大批或需要雙審時，建立兩個不同視角的 `review` 類角色同時派（例如 `review-correctness` 看正確性與測試，`review-security` 看安全與設計），最好用不同的 CLI 或模型。標記用 `"VERDICT: PASS|VERDICT: FAIL"`。修正時派 `write` 類角色（例如 `fix`）。
 
-一輪是一次寫作（第 1 輪是實作，之後是修正）加上它的審查。階段的 `round` 記在 `state.json`，從 1 開始，只有 `next-round` 會加一。審查回報後，Router 逐條對照程式碼，寫出 `ruling_r<n>.md`（`n` 是目前的 round）：
+一輪是一次寫作（第 1 輪是實作，之後是修正）加上它的審查。階段的 `round` 記在 `state.json`，從 1 開始，只有 `next-round` 會加一。Router 逐條核對證據與影響，寫入 `ruling_r<n>.md`。駁回只靠假想需求的修正。沒有足以推翻原裁定的新證據時，維持原裁定。
 
 - 審查全部原本即 `VERDICT: PASS` 且無成立的 P1／P2：通過，進入步驟 5。
 - 審查報告為 `VERDICT: FAIL`，但 Router 核對後駁回所有意見、打算直接 PASS：不允許靜默略過。先執行 `post --as router --to <rev_worker> --kind ruling --file ruling_r<n>.md` 喚醒原審查者（工具會自動將該 `ready` worker 切回 `active` 並追蹤確認）。原審查者讀完後回 `--kind note --reply-to <seq>`（同意）或 `--kind objection --reply-to <seq>`（反駁）；確認前 `verify-gate` 不通過，直接跑 `verify-gate --commit` 也會被 `unaddressed_fail_reviews` 擋下。若原審查者是不可推送的 `native` worker，則重派確認或交由 Owner 以 `--owner-ack` 裁定。
-- 有成立的 P1／P2：跑 `next-round --stage <s> --ruling ruling_r<n>.md`。`next-round` 會自動發出一則 `ruling` post（只推送給同階段 `active` worker，不吵醒已 `ready` 的舊 worker），且之後 `dispatch` 會自動把本階段既有 `ruling` 注入新 worker prompt（`review` 角色必須逐條核對前輪被駁回的意見）。exit 0 時 round 變成 `n+1`：寫 `brief_r<n+1>.md`（不能改 `scope`，範圍仍以 `brief.md` 為準，見「2. Brief 與開工前審查」），派 `fix` 修正並做變異驗證，日誌寫成 `logs/r<n+1>_*.log`，再送審。
+- 有成立的 P1／P2：跑 `next-round --stage <s> --ruling ruling_r<n>.md`。`next-round` 會自動發出一則 `ruling` post（只推送給同階段 `active` worker，不吵醒已 `ready` 的舊 worker），且之後 `dispatch` 會自動把本階段既有 `ruling` 注入新 worker prompt。exit 0 時 round 變成 `n+1`：寫 `brief_r<n+1>.md`（不能改 `scope`，範圍仍以 `brief.md` 為準，見「2. Brief 與開工前審查」），派 `fix` 修正並做變異驗證，日誌寫成 `logs/r<n+1>_*.log`，再送審。
 - 第 3 輪仍不過：`next-round` 回 exit 2 和 `ROUND_LIMIT`，之後 `dispatch` 也會拒絕。不開第 4 輪。整合 3 份審查報告，找出 brief 漏掉的不變量。跑 `reset-stage --reason "<brief 的結構性空白>"`，修訂 `brief.md`，丟掉舊分支和 worktree，從 base 重新派工。`reset-stage` 把 round 歸回 1、遞增 `attempt`（隔離舊 attempt 的 `objection` 與 `ruling`），並把舊日誌移到 `logs-attempt<n>/`。
 - `verify-gate` 只檢查目前這一輪的日誌：第 1 輪是沒有 `r<n>_` 前綴的 `.log`，第 n 輪是 `r<n>_*.log`。前一輪失敗的日誌不會讓之後的輪次過不了。要檢查別輪就加 `--round`。
 - 同一階段最多重做 `max_stage_resets` 次（預設 2）。超過時，`reset-stage` 回 exit 2 和 `STAGE_HALTED`，`dispatch` 和 `stage-new` 都會拒絕。把 `reset_history` 交給 Owner 裁定，裁定後用 `reset-stage --owner-ack "<裁定>"` 解除。
