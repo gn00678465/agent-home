@@ -345,18 +345,18 @@ def worker_instructions(repo: Repo, wid: str, role: str, brief: Path, report: Pa
             rnd_tag = f"(R{r['round']}) " if r.get("round") is not None else ""
             loc = r.get("file") or r.get("summary") or ""
             items.append(f"- {seq_tag}{rnd_tag}`{loc}`")
-        review_note = (
-            "\n**審查必做**：逐條核對上述裁定中被駁回的意見是否真的不成立；"
-            "若依程式碼證據認為駁回不成立，務必用 `--kind objection --reply-to <seq>` 反駁（未獲回覆前 verify-gate 不會通過）。\n"
-            if role_kind == "review" else
-            "\n若發現上述裁定或 brief 設計有矛盾或錯誤，用 `--kind objection --reply-to <seq>` 反駁。\n"
-        )
-        rulings_section = "\n## 本階段既有裁定（Rulings）\n" + "\n".join(items) + "\n" + review_note
+        if role_kind != "review":
+            items.append("若發現上述裁定或 brief 設計有矛盾或錯誤，用 `--kind objection --reply-to <seq>` 反駁。")
+        rulings_section = "\n## 本階段既有裁定（Rulings）\n" + "\n".join(items) + "\n"
+    review_note = (
+        "P1／P2 須附觸發路徑、重現結果或契約依據，並說明影響。只有新證據足以推翻原裁定時，才重提已駁回的問題。\n"
+        if role_kind == "review" else ""
+    )
 
     return (
         f"# superagent worker「{wid}」\n\n"
         f"你是 superagent 的 worker，角色 `{role}`（`{role_kind}`），專案 `{repo.project}`。\n"
-        f"{rulings_section}\n"
+        f"{rulings_section}{review_note}\n"
         f"1. 讀 `{brief}` 並照做。\n"
         f"2. 完成後把報告寫到 `{report}`，再執行下面這行回報，只執行一次（會先在本地檢查標記、佔位符與既有日誌 `exit=`）：\n\n"
         f"   ```\n   {post_done}\n   ```\n\n"

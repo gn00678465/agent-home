@@ -889,7 +889,8 @@ class RulingsAndObjections(Base):
         self.assertEqual(self.run_cli("dispatch", "--stage", "s1", "--role", "rev", "--dry-run", "--output", str(dout)), 0)
         d = json.loads(dout.read_text(encoding="utf-8"))
         self.assertIn(str(ruling_path.resolve()), d["instructions"])
-        self.assertIn("逐條核對", d["instructions"])
+        self.assertIn("只有新證據足以推翻原裁定時", d["instructions"])
+        self.assertNotIn("逐條核對", d["instructions"])
         self.assertIn("--kind objection", d["instructions"])
 
     def test_objection_blocks_gate_until_reply_to_and_escalation_requires_owner_ack(self) -> None:
