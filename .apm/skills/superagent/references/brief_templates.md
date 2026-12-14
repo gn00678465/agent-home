@@ -22,6 +22,7 @@
 - **起點（base）**：`<commit SHA 或 branch>`
 - **工作目錄（worktree）**：`<worktree 絕對路徑>`（分支 `<branch-name>`）
 - **禁止碰觸範圍**：<不可修改的目錄、設定檔、外部真實服務、機密>
+- **成功條件**：<核心情境、可觀察的結果與驗收方式>
 
 ## 允許改動範圍
 `verify-gate --commit` 拿 base 到 commit 的 diff 比對下面的 `scope` 區塊：一行一個 glob，相對 worktree 根目錄，`**` 跨目錄，`*` 不跨 `/`，結尾 `/` 代表整個目錄。區塊外的檔案逐一列名後擋下。

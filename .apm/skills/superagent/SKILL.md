@@ -102,11 +102,17 @@ superagent.py set-role --project $P --stage 01-x --role perf-review --kind revie
 
 ## 1. Intake
 
-用自己的話複述目標、交付物和不在範圍內的事。只就會影響產品或可見行為的空白提問，一次問完。接著跑 `stage-new`。
+只釐清會影響交付結果的問題。
+
+- 問題不明時，請 Owner 描述最近一次遇到困難的經過。
+- 方向不明時，Router 提出不同解法，說明取捨並推薦一個方向。
+- 關鍵決策未定時，按需載入 `grill-me`。需同步更新文件時選 `grill-me-with-doc`。若對應 skill 未安裝或無法載入，由 Router 直接訪談。
+
+目標與成功條件明確後，直接執行 `stage-new`。將目標、交付範圍與驗收方式寫入 `brief.md`。
 
 ## 2. Brief 與開工前審查
 
-複雜的階段先派一個 `write` 類角色（例如 `brief`）寫 `brief.md`。brief 要有 Mandate、不變量、邊界表、`scope` 區塊、驗證指令和完成標記，路徑一律寫絕對路徑（`scope` 區塊例外，見下）。
+複雜的階段先派一個 `write` 類角色（例如 `brief`）補齊 `brief.md`。brief 要有 Mandate、不變量、邊界表、`scope` 區塊、驗證指令和完成標記，路徑一律寫絕對路徑（`scope` 區塊例外，見下）。
 
 允許改動範圍寫在 brief 的 `scope` 區塊，`verify-gate --commit` 只認這個區塊，不讀散文。一行一個 glob，相對 worktree 根目錄；`**` 跨目錄，`*` 不跨 `/`，結尾 `/` 代表整個目錄，`#` 開頭是註解。`stage-new` 產生的骨架帶一個空區塊，空區塊代表不允許改任何檔案。範圍只認 `brief.md` 的區塊：修正輪的 `brief_r<n>.md` 不能放寬或改變範圍，裡面的 `scope` 區塊不生效。修正輪需要改範圍外的檔案時，只能由 Owner 逐檔 `--owner-ack`。
 
