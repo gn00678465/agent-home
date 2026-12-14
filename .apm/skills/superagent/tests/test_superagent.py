@@ -2188,5 +2188,70 @@ class Overview(Base):
         self.assertEqual(json.loads(out.read_text(encoding="utf-8"))["projects"][0]["key"], "own-demo")
 
 
+    def test_unresolved_worker_ask_triggers_owner_light_and_next_summary(self) -> None:
+        self.add_worker("w1")
+        ask_seq = post_message(self.repo, "w1", ["router"], "ask", "RP ID 要用 localhost 還是讀設定檔？", push=False)["post"]["seq"]
+        r = self.row()
+        self.assertEqual(r["light"], "owner")
+        self.assertEqual(r["router_unread"], 1)
+        self.assertIn(f"問#{ask_seq}", r["next"])
+        line = format_row(r)
+        self.assertIn("unread=1", line)
+        self.assertIn(f"問#{ask_seq}", line)
+        # Answering the ask clears the owner block.
+        post_message(self.repo, "router", ["w1"], "answer", "讀設定檔", reply_to=ask_seq, push=False)
+        r2 = self.row()
+        self.assertEqual(r2["light"], "running")
+
+    def test_detail_flag_expands_all_open_stages_goals_and_rulings(self) -> None:
+        self.edit_stage(goal="實作 Passkey 登入")
+        post_message(self.repo, "router", ["all"], "ruling", "改用 rotation refresh token", push=False)
+        self.run_cli("stage-new", "--stage", "s2", "--goal", "補齊單元測試覆蓋率", "--base", "HEAD")
+        with mock.patch("sa.overview.run_cmd", side_effect=self.git):
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                rc = main(["overview", "--detail"])
+        self.assertEqual(rc, 0)
+        out = buf.getvalue()
+        self.assertIn("實作 Passkey 登入", out)
+        self.assertIn("補齊單元測試覆蓋率", out)
+        self.assertIn("改用 rotation refresh token", out)
+
+    def test_idle_age_is_computed_from_updated_at(self) -> None:
+        r = self.row()
+        self.assertIn("idle_age", r)
+        self.assertTrue(r["idle_age"])
+
+
+class InitGuard(Base):
+    def test_live_router_conflict_blocks_until_takeover_or_offline(self) -> None:
+        with self.repo.lock():
+            m = self.repo.load_members()
+            m["router"] = {"ade": "hc", "ref": "term-A1", "last_read_seq": 0, "last_notified_seq": 0,
+                           "last_alerted_seq": 0, "attached_at": "2026-12-12T10:00:00Z"}
+            self.repo.save_members(m)
+        out_path = Path(self.tmp.name) / "init_conflict.json"
+        with mock.patch("sa.commands.detect_router", return_value={"ade": "hc", "ref": "term-B2"}), \
+             mock.patch("sa.commands.is_router_live", return_value=True):
+            rc = main(["init", "--project", str(self.proj), "--output", str(out_path)])
+        self.assertEqual(rc, 2)
+        payload = json.loads(out_path.read_text(encoding="utf-8"))
+        self.assertEqual(payload["error_code"], "ROUTER_CONFLICT")
+        self.assertEqual(self.repo.load_members()["router"]["ref"], "term-A1")
+
+        # --takeover overrides a live router.
+        with mock.patch("sa.commands.detect_router", return_value={"ade": "hc", "ref": "term-B2"}), \
+             mock.patch("sa.commands.is_router_live", return_value=True):
+            rc2 = main(["init", "--project", str(self.proj), "--takeover"])
+        self.assertEqual(rc2, 0)
+        self.assertEqual(self.repo.load_members()["router"]["ref"], "term-B2")
+
+        # If the previous router is offline (e.g. after reboot), init takes over without --takeover.
+        with mock.patch("sa.commands.detect_router", return_value={"ade": "hc", "ref": "term-C3"}), \
+             mock.patch("sa.commands.is_router_live", return_value=False):
+            rc3 = main(["init", "--project", str(self.proj)])
+        self.assertEqual(rc3, 0)
+        self.assertEqual(self.repo.load_members()["router"]["ref"], "term-C3")
+
 if __name__ == "__main__":
     unittest.main()
