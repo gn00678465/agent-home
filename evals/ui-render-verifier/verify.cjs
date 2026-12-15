@@ -291,15 +291,44 @@ async function runFunctionalChecks(page, config) {
         leaked: leakedInEmpty,
       };
 
-      // Clear & restore probe: try visible clear/reset button first, else fill('')
-      const clearBtn = page
-        .locator('button:visible')
-        .filter({ hasText: /清除|重設|重置|清空|clear|reset/i })
-        .first();
-      if ((await clearBtn.count()) > 0) {
-        await clearBtn.click();
-      } else {
+      // Clear & restore probe: match visible clear/reset button by bounded text, aria-label, or title (avoiding false matches like "重設密碼")
+      const clearPattern =
+        /^(清除|清除搜尋|清除篩選|清除條件|重設篩選|重設條件|重置|清空|clear(\s+(search|filter|filters|all|input))?|reset(\s+(filter|filters|all))?)$/i;
+      const buttons = page.locator('button:visible');
+      const btnCount = await buttons.count();
+      let clearMethod = 'input.fill';
+      let clickedClearBtn = false;
+
+      for (let i = 0; i < btnCount; i++) {
+        const btn = buttons.nth(i);
+        const meta = await btn.evaluate((el) => ({
+          text: (el.innerText || '').trim(),
+          aria: (el.getAttribute('aria-label') || '').trim(),
+          title: (el.getAttribute('title') || '').trim(),
+        }));
+        if (clearPattern.test(meta.text)) {
+          await btn.click();
+          clearMethod = 'button:text';
+          clickedClearBtn = true;
+          break;
+        }
+        if (clearPattern.test(meta.aria)) {
+          await btn.click();
+          clearMethod = 'button:aria-label';
+          clickedClearBtn = true;
+          break;
+        }
+        if (clearPattern.test(meta.title)) {
+          await btn.click();
+          clearMethod = 'button:title';
+          clickedClearBtn = true;
+          break;
+        }
+      }
+
+      if (!clickedClearBtn || (await searchInput.inputValue()) !== '') {
         await searchInput.fill('');
+        if (!clickedClearBtn) clearMethod = 'input.fill';
       }
       await page.waitForTimeout(250);
       const restoredText = await getBodyText();
@@ -308,6 +337,7 @@ async function runFunctionalChecks(page, config) {
       const rowCountMatches = initialRowCount === 0 || restoredRowCount === initialRowCount;
       checks.clearRestore = {
         passed: missingAfterClear.length === 0 && rowCountMatches,
+        clearMethod,
         missing: missingAfterClear,
         initialRowCount,
         restoredRowCount,
