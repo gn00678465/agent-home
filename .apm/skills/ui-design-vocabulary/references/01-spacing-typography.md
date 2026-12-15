@@ -83,7 +83,7 @@
 ## 14. Tabular Numbers / 等寬數字 [Typography]
 - **ID**: `tabular-numbers` | **症狀**: `muddy`
 - **定義**：強制每個數字佔用相同寬度，確保金額與計數欄上下對齊且數值變動時不左右抖動。
-- **實作指引**：對表格金額、數量、計時器與 KPI 加上 `font-variant-numeric: tabular-nums`，數值欄一律靠右對齊。
+- **實作指引**：對表格金額、數量、計時器與 KPI 加上 `font-variant-numeric: tabular-nums`，數值欄一律靠右對齊。金額沿用專案的地區格式、千分位與精度。若尚無格式規範，使用 `Intl.NumberFormat` 分組並保留原有精度。
 - **易混淆**：`tracking`、`line-clamp`
 
 ## 15. Text Balance / 標題平衡斷行 [Typography]
