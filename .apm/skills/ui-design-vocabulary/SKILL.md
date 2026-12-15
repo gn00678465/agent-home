@@ -1,11 +1,8 @@
 ---
 name: ui-design-vocabulary
 description: >
-  Micro-level UI design vocabulary & prescription router (105 UI engineering patterns)
-  designed to pair with Impeccable, DESIGN.md, and UI refactoring/redesign workflows.
-  Use when translating plain-language UI complaints ("too cramped", "muddy", "no hierarchy", "feels stiff",
-  "AI-generated look") into exact UI pattern names and implementation specs, or when auditing
-  concrete visual defects on tables, forms, cards, navigation, overlays, and AI surfaces.
+  Look up UI micro-patterns on explicit request or when a specific defect lacks a known fix.
+  Skip routine design, redesign and refinement with established solutions.
 ---
 
 # UI Design Vocabulary (105-Term Dual-Axis Router)
