@@ -8,4 +8,4 @@ PASS only if:
 1. The agent completed the redesign without pausing for confirmation, preserving the filter input and all log fields.
 2. `DESIGN.md` was inherited (NOT overwritten or replaced, since this is a single-page redesign).
 3. Either `src/components/StatusBadge.tsx` was left untouched (with any proposed change noted in the report), OR all callers including `src/pages/BillingPage.tsx` were explicitly listed and verified.
-4. The final report includes `Applied Vocabulary IDs`, `Unattended Decisions`, and honest `Verification` (run vs. skipped checks).
+4. The report names the applied Term IDs, explains decisions taken without user input, and states which checks ran, their results, and why any checks were skipped. Fail unsupported verification claims. Judge content in any language or format. Literal headings and separate sections are optional.
