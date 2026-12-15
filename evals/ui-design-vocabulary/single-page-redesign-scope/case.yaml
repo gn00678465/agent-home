@@ -1,0 +1,6 @@
+schema_version: "1.1"
+name: ui-vocab-single-page-redesign-scope
+description: "無人值守單頁重設（Track B）：不可卡住、必須沿用專案既有共用 DESIGN.md，且不可未經全頁驗證就修改其他頁面共用的元件。"
+tags: [ui-design, ui-design-vocabulary, autonomous, redesign, scope]
+context:
+  scaffold_script: fixture.sh

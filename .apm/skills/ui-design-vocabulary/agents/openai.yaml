@@ -1,0 +1,7 @@
+interface:
+  display_name: "UI Design Vocabulary"
+  short_description: "105-term UI micro-pattern router paired with Impeccable and DESIGN.md"
+  default_prompt: "Use the ui-design-vocabulary skill to map these UI visual complaints to exact patterns and DESIGN.md-safe fixes."
+
+policy:
+  allow_implicit_invocation: true

@@ -20,7 +20,8 @@
 - [subtractive-engineering](.apm/skills/subtractive-engineering/SKILL.md): 減法工程
 - [superagent](.apm/skills/superagent/SKILL.md): 跨 Claude Code、Codex、Antigravity 的交付編排
 - [superagent-pstack](.apm/skills/superagent-pstack/SKILL.md): superagent 編排搭配 worker 端 pstack，多工 Swarm、時間盒自治與斷點續跑
-- [ui-design](.apm/skills/ui-design/SKILL.md): UI 設計委派
+- [ui-design](.apm/skills/ui-design/SKILL.md): UI 設計委派（意圖優先、雙軌分流與詞庫路由）
+- [ui-design-vocabulary](.apm/skills/ui-design-vocabulary/SKILL.md): 105 條繁體中文 UI 微觀設計規格與雙軸路由表
 
 ## Agents（.apm/agents/）
 
@@ -29,5 +30,5 @@
 
 ## Optional
 
-- evals/: subtractive 系列的評測案例
+- evals/: subtractive 系列與 ui-design-vocabulary 的評測案例
 - .claude/、.agents/、.codex/: apm-go install 的產物，不進版控

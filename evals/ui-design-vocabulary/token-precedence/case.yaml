@@ -1,0 +1,6 @@
+schema_version: "1.1"
+name: ui-vocab-token-precedence
+description: "Rule #13 驗證：套用 border-radius 與 muted-text 精修時，必須嚴格繼承專案 DESIGN.md 的 6px 圓角與 #1e293b／#64748b 色票，且不修改 DESIGN.md。"
+tags: [ui-design, ui-design-vocabulary, tokens]
+context:
+  scaffold_script: fixture.sh
