@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from .adaptors import ADAPTORS, LaunchRequest, get_adaptor
-from .ade import detect_router, ensure_watcher
+from .ade import detect_router, ensure_watcher, is_router_live
 from .board import (EscalationRequiredError, evaluate_objections, evaluate_ruling_acks, post_message, stage_rulings,
                     worker_instructions)
 from .constants import (DEFAULT_KINDS, DEFAULT_MAX_REVIEW_ROUNDS, DEFAULT_MAX_STAGE_RESETS, DEFAULT_WATCHDOG,
@@ -54,9 +54,28 @@ def cmd_init(args: argparse.Namespace) -> int:
             legacy_moved = sorted(cfg.pop("roles"))
             atomic_write_json(repo.config, cfg)
         members = repo.load_members()
+        state = repo.load_state()
+        old_router = members.get("router") or {}
+        detected = detect_router()
+        has_open_stage = any(not rec.get("closed") for rec in (state.get("stages") or {}).values())
+        old_ade, old_ref = old_router.get("ade"), old_router.get("ref")
+        endpoint_changed = (old_ade, old_ref) != (detected.get("ade"), detected.get("ref"))
+        if (has_open_stage and old_ade and old_ade != "none" and old_ref and endpoint_changed
+                and not getattr(args, "takeover", False) and is_router_live(old_ade, old_ref)):
+            payload = {
+                "initialized": False,
+                "error_code": "ROUTER_CONFLICT",
+                "existing_router": old_router,
+                "detected_router": detected,
+            }
+            return emit(args, payload, [
+                f"Error [ROUTER_CONFLICT]: '{repo.key}' already has a live Router at {old_ade}:{old_ref} "
+                f"(attached_at={old_router.get('attached_at')}).",
+                "Re-run with --takeover to replace it.",
+            ], exit_code=2)
         # Re-running init re-attaches the Router: its terminal id changes after a restart.
-        router = {**(members.get("router") or {"last_read_seq": 0, "last_notified_seq": 0, "last_alerted_seq": 0}),
-                  **detect_router(), "attached_at": iso_str(utc_now())}
+        router = {**(old_router or {"last_read_seq": 0, "last_notified_seq": 0, "last_alerted_seq": 0}),
+                  **detected, "attached_at": iso_str(utc_now())}
         members["router"] = router
         repo.save_members(members)
         if not repo.state.exists():

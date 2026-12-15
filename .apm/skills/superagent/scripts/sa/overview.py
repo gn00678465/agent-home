@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any
 
 from .board import evaluate_objections
+from .constants import ROUTER
 from .stage import gate_closable, stopped_status
 from .store import emit, iso_str, parse_iso, read_json, run_cmd, store_key, superagent_home, utc_now
 
@@ -25,6 +26,49 @@ LIGHTS = {
     "idle": "⚪ 閒置",
 }
 REMOTE_RE = re.compile(r"\[remote:\s*([^\]]+?)\s*\]")
+
+
+def _first_line(text: str | None, limit: int = 48) -> str:
+    lines = [ln.strip() for ln in (text or "").splitlines() if ln.strip()]
+    head = lines[0] if lines else ""
+    return head if len(head) <= limit else head[: limit - 1] + "…"
+
+
+def format_age(updated_iso: str | None, now: datetime | None = None) -> str:
+    dt = parse_iso(updated_iso)
+    if not dt:
+        return "-"
+    secs = max(0, int(((now or utc_now()) - dt).total_seconds()))
+    if secs < 3600:
+        return f"{max(1, secs // 60)}m"
+    if secs < 86400:
+        return f"{secs // 3600}h"
+    return f"{secs // 86400}d"
+
+
+def unresolved_asks(posts: list[dict[str, Any]], stage: str, attempt: int) -> list[dict[str, Any]]:
+    """Worker `ask` posts in (stage, attempt) without a subsequent Router answer/ruling reply."""
+    scoped = [p for p in posts if p.get("stage") == stage and int(p.get("attempt", 1)) == attempt]
+    out: list[dict[str, Any]] = []
+    for p in scoped:
+        if p.get("kind") != "ask" or p.get("from") == ROUTER:
+            continue
+        replied = any(
+            r["seq"] > p["seq"] and r.get("from") == ROUTER
+            and r.get("reply_to") == p["seq"] and r.get("kind") in ("answer", "ruling")
+            for r in scoped
+        )
+        if not replied:
+            out.append({"seq": p["seq"], "from": p.get("from"), "text": _first_line(p.get("text"))})
+    return out
+
+
+def recent_rulings(posts: list[dict[str, Any]], stage: str, attempt: int, limit: int = 3) -> list[dict[str, Any]]:
+    scoped = [p for p in posts if p.get("stage") == stage and int(p.get("attempt", 1)) == attempt and p.get("kind") == "ruling"]
+    return [
+        {"seq": p["seq"], "text": _first_line(p.get("text"), 60), "owner_ack": p.get("owner_ack")}
+        for p in scoped[-limit:]
+    ]
 
 
 def repo_index(home: Path) -> dict[str, dict[str, str]]:
@@ -58,8 +102,10 @@ def git_summary(path: str | None) -> dict[str, Any]:
 
 def stage_light(rec: dict[str, Any], workers: list[dict[str, Any]], posts: list[dict[str, Any]], stage: str) -> str:
     stopped = stopped_status(rec) or ""
-    objections = evaluate_objections(posts, stage, int(rec.get("attempt", 1)))["unresolved"]
-    if stopped.startswith("halted") or any(o["requires_owner_ack"] for o in objections):
+    attempt = int(rec.get("attempt", 1))
+    objections = evaluate_objections(posts, stage, attempt)["unresolved"]
+    asks = unresolved_asks(posts, stage, attempt)
+    if stopped.startswith("halted") or any(o["requires_owner_ack"] for o in objections) or asks:
         return "owner"
     active = [w for w in workers if w.get("status") == "active"]
     # watch clears alert_count as soon as the worker makes progress, so a non-zero count is a current stall.
@@ -73,12 +119,44 @@ def stage_light(rec: dict[str, Any], workers: list[dict[str, Any]], posts: list[
     return "review" if any(w.get("status") == "ready" for w in workers) else "idle"
 
 
+def stage_next_summary(rec: dict[str, Any], light: str, asks: list[dict[str, Any]],
+                       objections: list[dict[str, Any]], workers: list[dict[str, Any]]) -> str:
+    if objections:
+        o = objections[-1]
+        return f"異議#{o['seq']}: {_first_line(o.get('text'), 32)}"
+    if asks:
+        a = asks[-1]
+        return f"問#{a['seq']}: {a['text']}"
+    if light == "owner":
+        return stopped_status(rec) or "待 Owner 拍板"
+    if light == "stuck":
+        return stopped_status(rec) or "worker 卡住，需 diagnose"
+    if light == "merge":
+        commit = (rec.get("last_gate") or {}).get("commit") or ""
+        return f"待合併 {commit}".strip()
+    if light == "review":
+        return "待跑 verify-gate / 審查"
+    if light == "running":
+        active_ids = [w.get("id") or w.get("role") or "worker" for w in workers if w.get("status") == "active"]
+        return f"{active_ids[0]} 執行中" if active_ids else "執行中"
+    return "閒置（可用 recall 查最後對話）"
+
+
 def last_update(state: dict[str, Any], members: dict[str, Any], posts: list[dict[str, Any]]) -> str | None:
     """The newest work event. File mtimes would only show the watcher's own ticks."""
     stamps = [p.get("time") for p in posts]
     for rec in (state.get("stages") or {}).values():
         stamps += [rec.get("created_at"), (rec.get("last_gate") or {}).get("at")]
     for w in (members.get("workers") or {}).values():
+        stamps += [w.get(k) for k in ("started_at", "last_progress_at", "completed_at", "closed_at")]
+    times: list[datetime] = [t for t in (parse_iso(s) for s in stamps) if t]
+    return iso_str(max(times)) if times else None
+
+
+def stage_last_update(rec: dict[str, Any], workers: list[dict[str, Any]], posts: list[dict[str, Any]], stage: str) -> str | None:
+    stamps = [rec.get("created_at"), (rec.get("last_gate") or {}).get("at")]
+    stamps += [p.get("time") for p in posts if p.get("stage") == stage]
+    for w in workers:
         stamps += [w.get(k) for k in ("started_at", "last_progress_at", "completed_at", "closed_at")]
     times: list[datetime] = [t for t in (parse_iso(s) for s in stamps) if t]
     return iso_str(max(times)) if times else None
@@ -95,13 +173,33 @@ def project_row(store: Path, index: dict[str, dict[str, str]]) -> dict[str, Any]
             if board.is_file() else []
         path = known.get("path") or read_json(store / "config.json", {}).get("project_root")
         workers = list((members.get("workers") or {}).values())
+        router_last_read = int((members.get("router") or {}).get("last_read_seq", 0))
+        router_unread = sum(1 for p in posts if p["seq"] > router_last_read and ROUTER in (p.get("to") or []))
+        now = utc_now()
         stages = []
         for name, rec in (state.get("stages") or {}).items():
             if rec.get("closed"):
                 continue
             mine = [w for w in workers if w.get("stage") == name]
-            stages.append({"stage": name, "round": int(rec.get("round", 1)), "light": stage_light(rec, mine, posts, name),
-                           "active_workers": sum(1 for w in mine if w.get("status") == "active")})
+            attempt = int(rec.get("attempt", 1))
+            light = stage_light(rec, mine, posts, name)
+            asks = unresolved_asks(posts, name, attempt)
+            objs = evaluate_objections(posts, name, attempt)["unresolved"]
+            s_updated = stage_last_update(rec, mine, posts, name)
+            stages.append({
+                "stage": name,
+                "goal": rec.get("goal") or "",
+                "round": int(rec.get("round", 1)),
+                "light": light,
+                "active_workers": sum(1 for w in mine if w.get("status") == "active"),
+                "last_gate_commit": (rec.get("last_gate") or {}).get("commit") if (rec.get("last_gate") or {}).get("pass") else None,
+                "unresolved_asks": asks,
+                "unresolved_objections": [{"seq": o["seq"], "text": _first_line(o.get("text"))} for o in objs],
+                "recent_rulings": recent_rulings(posts, name, attempt),
+                "next": stage_next_summary(rec, light, asks, objs, mine),
+                "updated_at": s_updated,
+                "idle_age": format_age(s_updated, now),
+            })
     except (OSError, ValueError, KeyError, AttributeError) as exc:
         # One unreadable store (a post being appended, a hand edit) must not hide the other projects.
         return {**row, "error": str(exc)}
@@ -109,9 +207,21 @@ def project_row(store: Path, index: dict[str, dict[str, str]]) -> dict[str, Any]
     active_stage = state.get("active_stage")
     stages.sort(key=lambda s: (priority.index(s["light"]), s["stage"] != active_stage, s["stage"]))
     top = stages[0] if stages else None
-    return {**row, **git_summary(path), "stage": top["stage"] if top else None, "round": top["round"] if top else None,
-            "light": top["light"] if top else "idle", "active_workers": sum(s["active_workers"] for s in stages),
-            "open_stages": stages, "updated_at": last_update(state, members, posts)}
+    updated = last_update(state, members, posts)
+    return {
+        **row,
+        **git_summary(path),
+        "stage": top["stage"] if top else None,
+        "goal": top["goal"] if top else None,
+        "round": top["round"] if top else None,
+        "light": top["light"] if top else "idle",
+        "next": top["next"] if top else "閒置",
+        "active_workers": sum(s["active_workers"] for s in stages),
+        "router_unread": router_unread,
+        "open_stages": stages,
+        "updated_at": updated,
+        "idle_age": format_age(updated, now),
+    }
 
 
 def collect(home: Path) -> dict[str, Any]:
@@ -128,18 +238,43 @@ def format_row(r: dict[str, Any]) -> str:
     if len(r["open_stages"]) > 1:
         stage += f" (+{len(r['open_stages']) - 1})"
     trees = "?" if r["worktrees"] is None else r["worktrees"]
-    updated = parse_iso(r["updated_at"])
-    when = updated.astimezone().strftime("%m-%d %H:%M") if updated else "-"
-    return (f"{r['name']} | {r['branch'] or '?'} wt={trees} | {stage} | active={r['active_workers']} | "
-            f"{LIGHTS[r['light']]} | {when}")
+    unread = f" unread={r['router_unread']}" if r.get("router_unread") else ""
+    age = r.get("idle_age") or "-"
+    nxt = r.get("next") or "-"
+    return (f"{r['name']} | {r['branch'] or '?'} wt={trees} | {stage} | active={r['active_workers']}{unread} | "
+            f"{LIGHTS[r['light']]} | {age} | {nxt}")
+
+
+def format_detail(r: dict[str, Any]) -> list[str]:
+    lines = [format_row(r)]
+    if r.get("error"):
+        return lines
+    if r.get("path"):
+        lines.append(f"  path: {r['path']}")
+    for s in r.get("open_stages") or []:
+        gate = f"gate={s['last_gate_commit']}" if s.get("last_gate_commit") else "gate=pending"
+        lines.append(f"  - [{s['stage']} r{s['round']}] {LIGHTS[s['light']]} ({s['idle_age']}) | {gate} | {s['next']}")
+        if s.get("goal"):
+            lines.append(f"      goal: {s['goal']}")
+        for a in s.get("unresolved_asks") or []:
+            lines.append(f"      ask #{a['seq']}: {a['text']}")
+        for o in s.get("unresolved_objections") or []:
+            lines.append(f"      objection #{o['seq']}: {o['text']}")
+        for ru in s.get("recent_rulings") or []:
+            ack = f" [owner_ack: {ru['owner_ack']}]" if ru.get("owner_ack") else ""
+            lines.append(f"      ruling #{ru['seq']}: {ru['text']}{ack}")
+    return lines
 
 
 def cmd_overview(args: argparse.Namespace) -> int:
     home = superagent_home()
+    detail = getattr(args, "detail", False)
     while True:
         data = collect(home)
         if args.json:
             lines = [json.dumps(data, ensure_ascii=False)]
+        elif detail:
+            lines = [ln for r in data["projects"] for ln in format_detail(r)] or [f"{home / '.superagent'} 沒有任何專案紀錄。"]
         else:
             lines = [format_row(r) for r in data["projects"]] or [f"{home / '.superagent'} 沒有任何專案紀錄。"]
         if args.watch is None:

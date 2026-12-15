@@ -46,6 +46,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     sp = add("init", cmd_init, "Create or load .superagent/<repo>/ and attach the Router endpoint")
     sp.add_argument("--use-defaults", action="store_true", help="Create the config from defaults when none exists")
+    sp.add_argument("--takeover", action="store_true", help="Replace an existing live Router endpoint")
 
     sp = add("stage-new", cmd_stage_new, "Create a stage folder and brief skeleton")
     sp.add_argument("--stage", required=True)
@@ -160,6 +161,7 @@ def build_parser() -> argparse.ArgumentParser:
     # Spans every project's store, so it takes no --project.
     sp = sub.add_parser("overview", help="One line per project across all stores")
     sp.add_argument("--watch", nargs="?", const=3.0, type=float, metavar="SECONDS", help="Refresh until Ctrl+C (default 3s)")
+    sp.add_argument("--detail", action="store_true", help="Expand all open stages, goals, unresolved questions and recent rulings")
     sp.add_argument("--json", action="store_true", help="Print the full JSON (one document per refresh)")
     sp.add_argument("--output", help="Also write the full JSON result here")
     sp.set_defaults(func=cmd_overview)

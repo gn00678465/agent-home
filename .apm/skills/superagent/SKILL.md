@@ -52,7 +52,7 @@ Router 守則：
 
 | 子命令 | 用途 |
 |---|---|
-| `init [--use-defaults]` | 載入或建立 config，並登記 Router 端點。Router 換了 terminal 就再跑一次 |
+| `init [--use-defaults] [--takeover]` | 載入或建立 config，並登記 Router 端點。已有活著的 Router 且尚有未結 stage 時會擋下（`ROUTER_CONFLICT`），加 `--takeover` 才接管；原端點已離線則自動續跑 |
 | `set-role --stage <s> --role <名稱> [--kind write\|review] [--purpose] [--ade hc\|orca\|native] [--cli claude\|codex\|agy] [--model] [--effort] [--confirm]` | 建立或修改角色。新角色要給 `--kind`；沒加 `--confirm` 時只回傳建議值（exit 3），問過 Owner 才加 `--confirm` 寫入該階段 |
 | `stage-new --stage <s> --goal <g> [--base] [--user-visible]` | 建立階段與 brief 骨架（含空的 `scope` 區塊）；`--user-visible` 標記使用者看得到這個階段的結果 |
 | `mark-user-visible --stage <s>` | 把既有階段補標成使用者看得到，並作廢上一次 gate 結果。沒有取消標記的指令 |
@@ -67,7 +67,7 @@ Router 守則：
 | `board [--stage <s>] [--all]` | 回答「進度如何」用。每個未歸檔階段一行：狀態、輪次、gate、worker 數、未解異議；`--stage` 加列 worker 與角色，`--all` 加列已歸檔階段 |
 | `reset-stage --stage <s> --reason <r>` / `--owner-ack <裁定>` | 記一次從 base 重做（遞增 `attempt`，隔離舊異議與舊裁定）；達上限就停下交給 Owner |
 | `close-worker --worker <id> [--remove-worktree]` | 結束 worker 並清理 |
-| `overview [--watch [秒]] [--json]` | 跨專案總覽，不帶 `--project`。每個 store 一行：專案、分支與 worktree 數、最需要注意的 stage／round、active worker 數、燈號（待 Owner 拍板／卡住或 `ROUND_LIMIT`／已過 `verify-gate` 待合併／待驗收：沒有 active worker，但有已回報、還沒 `close-worker` 的 worker／執行中：有 active worker／閒置）、最後一次工作事件時間。專案路徑取自 `repos.local.md`，沒列的用 `config.json` 的 `project_root`。`--watch` 預設每 3 秒刷新 |
+| `overview [--detail] [--watch [秒]] [--json]` | 跨專案總覽，不帶 `--project`。加 `--detail` 展開所有未結 stage 的 `goal`、未解 `ask`/`objection` 與近期 `ruling`；預設單行亦顯示 `unread`、閒置時間與推導的下一步。每個 store 一行：專案、分支與 worktree 數、最需要注意的 stage／round、active worker 數、燈號（待 Owner 拍板／卡住或 `ROUND_LIMIT`／已過 `verify-gate` 待合併／待驗收：沒有 active worker，但有已回報、還沒 `close-worker` 的 worker／執行中：有 active worker／閒置）、最後一次工作事件時間。專案路徑取自 `repos.local.md`，沒列的用 `config.json` 的 `project_root`。`--watch` 預設每 3 秒刷新 |
 | `stage-close --stage <s> [--owner-ack <裁定>] [--keep-worktree] [--force-remove-worktree]` | 把結束的階段移到 `archive/<s>/`，並預設自動移除該階段的乾淨 worktree（不刪分支；有未提交改動時會擋下）；觸發條件見「5. 收尾」 |
 
 各 ADE 的差異見 [backends.md](references/backends.md)，brief 範本見 [brief_templates.md](references/brief_templates.md)。
