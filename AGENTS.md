@@ -21,7 +21,7 @@ repo 清單、本機路徑與 remote 都在 `repos.local.md`（不進版控，�
 2. 需求可能對應兩個以上 repo 時，停下來問我，不要猜。
 3. `repos.local.md` 沒有目標 repo 的條目時，問我路徑或 clone 位置，再寫回 `repos.local.md`。不要掃描硬碟。
 4. 進入路徑前，執行 `git -C <path> remote get-url origin`，與該條目 `remote` 的主機與 `owner/name` 比對，忽略 https 與 ssh 的差異。不符就停下來問我。
-5. 進入 repo 後，若它有 `AGENTS.md`，先讀。
+5. 進入 repo 後，若它有 `AGENTS.md`，先讀；若指令檔或記憶與 repo 實際程式碼或測試衝突，以程式碼為準並回報差異。
 6. Git 指令一律用 `git -C <path>`，不依賴 `cd`。
 7. 修改前，執行 `git -C <path> status`。不在預期分支或工作區不乾淨時，先回報。
 8. 讀 repo 內容前，執行 `git -C <path> fetch`。落後遠端時告訴我，由我決定是否 pull。
