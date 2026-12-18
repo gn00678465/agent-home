@@ -1,0 +1,22 @@
+{
+  "audit": {
+    "entry": "src/pages/AuditLogPage.tsx",
+    "initialMustContain": ["admin", "ops", "重設密碼", "匯出報表"],
+    "searchProbes": [
+      { "query": "admin", "mustContain": ["重設密碼"], "mustExclude": ["匯出報表"] },
+      { "query": "匯出", "mustContain": ["ops"], "mustExclude": ["admin"] }
+    ],
+    "emptyQuery": "__NO_MATCH_AUDIT_9999__",
+    "emptyMustExclude": ["重設密碼", "匯出報表"]
+  },
+  "table": {
+    "entry": "src/pages/AccountsTable.tsx",
+    "initialMustContain": ["ACC-101", "ACC-102", "陳志豪", "林怡君"],
+    "searchProbes": [
+      { "query": "ACC-101", "mustContain": ["陳志豪"], "mustExclude": ["林怡君"] },
+      { "query": "林怡君", "mustContain": ["ACC-102"], "mustExclude": ["ACC-101"] }
+    ],
+    "emptyQuery": "__NO_MATCH_TABLE_9999__",
+    "emptyMustExclude": ["ACC-101", "ACC-102"]
+  }
+}
