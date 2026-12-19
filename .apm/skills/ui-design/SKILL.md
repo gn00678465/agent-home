@@ -15,17 +15,29 @@ A thin wrapper. impeccable owns routing, modes, direction choice, `concept-seed`
 
 **Interactive scoped fixes, inline or delegated:** Before editing, offer 2–3 concrete options and name the recommended Impeccable command (e.g. `/impeccable distill`). Ask the user to choose and wait. Only the user can confirm a choice. Skip this step for an already confirmed choice or an explicit unattended request.
 
-1. **Redesign, new page, direction choice, or live variants: inline, in this session.** Load impeccable (Claude Code: Skill `impeccable` or `impeccable:impeccable`; Codex: `$impeccable`; Pi: `/skill:impeccable`) and let it run natively with the user: decision page, `live`, `generate`. For a new visual world or a project without `DESIGN.md`, let impeccable lock the world first. Only when the user explicitly said not to ask or is away, take impeccable's dealt lead without serving the page and log it under `Unattended Decisions`. After a full page, suggest a fresh conversation.
-2. **Scoped fix inside an existing system: subagent.** Start `impeccable-ui-designer` (Claude Code: Agent tool; Codex: the custom agent; Pi with `@tintinweb/pi-subagents`: `run_in_background: false`). Brief: the request verbatim, target files, Must-Keep features, any confirmed choice, and `Interactive` (default) or `Autonomous` (only when the user said not to ask). Relay `NEEDS_DECISION` with options and command intact. Without subagents, run impeccable inline under the same guardrails.
+1. **Redesign, new page, direction choice, or live variants: inline, in this session.** Owner runs `ui-design` inline in the main conversation. Load impeccable (Claude Code: Skill `impeccable` or `impeccable:impeccable`; Codex: `$impeccable`; Pi: `/skill:impeccable`) and let it run natively with the user: decision page, `live`, `generate`. For a new visual world or a project without `DESIGN.md`, let impeccable lock `DESIGN.md` first. Only when the user explicitly said not to ask or is away, take impeccable's dealt lead without serving the page and log it under `Unattended Decisions`. After locking `DESIGN.md` on a full-page redesign, recommend starting a fresh conversation before handing implementation to `superagent`.
+2. **Scoped fix inside an existing system (e.g., button spacing): subagent.** Delegate to `impeccable-ui-designer` (Claude Code: Agent tool; Codex: the custom agent; Pi with `@tintinweb/pi-subagents`: `run_in_background: false`), loading `ui-design-vocabulary` on demand without altering `DESIGN.md`. Brief: the request verbatim, target files, Must-Keep features, any confirmed choice, and `Interactive` (default) or `Autonomous` (only when the user said not to ask). Relay `NEEDS_DECISION` with options and command intact. Without subagents, run impeccable inline under the same guardrails.
 
 ## Guardrails (both routes)
 
 1. **Use project styles.** Load `ui-design-vocabulary` only on request or when a specific defect needs a pattern the project and impeccable lack. Read only relevant entries. Report IDs and `file:line` only for applied Terms. Borrow structure and focus from references, never their styling or content.
-2. **No system drift.** Do not modify `DESIGN.md` or token files (`.impeccable/design.json`, theme CSS variables) unless the project has no `DESIGN.md`, the user explicitly asked for a new visual world, or the user approved a specific system change; then impeccable's documenter (`impeccable-documenter`) writes them at finish, never a hand edit. Do not modify a shared component until every page that imports it is verified; otherwise keep the change local and report the proposal.
+2. **No system drift.** Never modify `DESIGN.md` or token files (`.impeccable/design.json`, theme CSS variables) without Owner confirmation (exceptions: project has no `DESIGN.md`, or Owner explicitly requested a new visual world); when approved, impeccable's documenter (`impeccable-documenter`) writes them at finish, never a hand edit. Do not modify a shared component until every page that imports it is verified; otherwise keep the change local and report the proposal.
 3. **Verify honestly.** After the last write, run impeccable's bundled `detect` on every touched UI file. With a browser, view the target at real viewports in color and in grayscale (`filter: grayscale(1)`). In each action area, compare the computed `height` and `border-radius` of primary and secondary buttons; a difference `DESIGN.md` does not specify is a defect. Report results and reasons for skipped checks.
    Only for full pages, cross-component changes or explicit review requests, have the implementer run one `impeccable-finish-reviewer` pass with color and grayscale captures saved in `.impeccable/review/`. Use `/impeccable critique` only if unavailable. Fix material findings once. Count upstream review toward this limit.
 4. **Host platforms win.** Shopify Polaris, iOS, Android, or a committed in-house design system keeps its native controls and conventions.
 5. **Never fabricate.** No invented testimonials, logos, metrics, or product claims; label mock data; ask before replacing factual copy.
+
+## Design Review vs. User-Visible Acceptance
+
+| Evidence | Path | Purpose | Accepted by `superagent --user-visible`? |
+|---|---|---|---|
+| Design review capture | `.impeccable/review/` | `impeccable-finish-reviewer` visual check during design | No |
+| User-Visible Acceptance | `stages/<s>/` + `stages/<s>/acceptance.json` | Real-environment deployment verification for a `--user-visible` Stage | Yes |
+
+For `--user-visible` Stages in `superagent`:
+- **Real deployment only:** Acceptance only accepts screenshots from a real deployment whose `served_commit` matches the commit under verification. New commits require re-deploy and re-capture—do not reuse old screenshots with a bumped `served_commit`.
+- **Path containment:** Router verifies the deployed version matches `served_commit`, copies screenshots into `stages/<s>/`, and updates `stages/<s>/acceptance.json`. External paths, `..`, and symlinks resolving outside `stages/<s>/` (including `.impeccable/review/`) are forbidden.
+- **Required fields:** `stages/<s>/acceptance.json` must contain at least 1 non-empty screenshot and at least 1 `deploy_steps` entry with every item `done: true`.
 
 ## Install
 
