@@ -36,18 +36,18 @@ disable-model-invocation: true
 uv run <superagent-skill>/scripts/superagent.py board --project <path> --all --output <tmp-file>
 ```
 
-- `board` **沒有 `--json` 旗標**，必須用 `--output <tmp-file>` 輸出 JSON（`<tmp-file>` 不可位於 `<home>/.superagent/` 內；無 `uv` 時改用 `python3`）。
-- **嚴禁**手動掃描 `.superagent/` 目錄或猜測 **Worker** 狀態。
+- `board` 沒有 `--json` 旗標，需透過 `--output <tmp-file>` 輸出 JSON（`<tmp-file>` 不可位於 `<home>/.superagent/` 內；無 `uv` 時改用 `python3`）。
+- 不手動掃描 `.superagent/` 目錄或猜測 **Worker** 狀態，以避免讀到過期或跨環境狀態。
 
-**嚴格依結束碼分流**：
+依結束碼分流（**僅在 `exit 0` 時**，本次 `board` 輸出的 JSON 為唯一依據）：
 
-1. **僅 `exit 0` 時**讀取剛產出的 JSON（檢查 `stages`、`archived`、`tidied`；**禁止**解析純文字輸出，**禁止**只憑 `active_stage` 判斷）：
-   - **State 1（`stages` 非空）**：存在任何未結 **Stage**（即使 `active_stage` 為 `null`）→ **讓位回 `superagent`** 回報 **Stage Status**，**不得**輸出 **Progress Check**。
+1. **`exit 0`**：讀取本次剛產出的 JSON（檢查 `stages`、`archived`、`tidied`；不解析純文字輸出，也不只憑 `active_stage` 判斷）：
+   - **State 1（`stages` 非空）**：存在任何未結 **Stage**（即使 `active_stage` 為 `null`）→ **讓位回 `superagent`** 回報 **Stage Status**，不輸出 **Progress Check**。
    - **State 2（`stages` 為空、`archived` 非空）**：明講目前無進行中 **Stage**；若任一已歸檔項目的 `tidied: false`，先回報這些待清理項目，再繼續執行 **Progress Check**。
    - **State 3（`stages` 與 `archived` 皆空）**：直接執行 **Progress Check**。
-2. **非零結束碼時（嚴禁讀取任何殘留的 `--output` 舊檔！）**：
+2. **非零結束碼**：**不讀取任何殘留的 `--output` 舊檔**，直接依本次 stderr／輸出分流：
    - **State 4（stderr／輸出符合 `Missing config`）**：容忍反引號變體（如 ``Missing config: … Run `init` first.``）→ 保留該缺設定提示，再執行 **Progress Check**。
-   - **State 5（其他任何錯誤）**：路徑不存在、權限不足、參數錯誤等 → 立即停止並明確回報錯誤原因，**嚴禁**假設專案閒置或未初始化。
+   - **State 5（其他任何錯誤）**：路徑不存在、權限不足、參數錯誤等 → 停止並明確回報錯誤原因，不假設專案閒置或未初始化。
 
 ---
 
@@ -68,13 +68,13 @@ uv run <superagent-skill>/scripts/superagent.py board --project <path> --all --o
 
 ### 工件寫入與保護規則
 
-- **輸出位置（嚴禁寫入 Stage Workspace）**：
-  - 必須寫在目標專案**主目錄**的 `.reports/history/{YYYY-MM-DD-HHmm}-{task-id}.md` 與 `.reports/latest-done.md`，**嚴禁**寫在 **Stage Workspace**（`<project>/.worktree/<stage>`）內。
-  - **定位主目錄**：不可依賴 `cwd`。透過 `git rev-parse --path-format=absolute --git-common-dir` 取得共用 `.git` 目錄，其上層目錄即為目標專案主目錄（舊版 git 以 `git rev-parse --git-common-dir` 轉絕對路徑後取父層）。
+- **輸出位置（目標專案主目錄）**：
+  - 寫在目標專案**主目錄**的 `.reports/history/{YYYY-MM-DD-HHmm}-{task-id}.md` 與 `.reports/latest-done.md`，不寫在 **Stage Workspace**（`<project>/.worktree/<stage>`）內，避免 **Stage Closure** 清理 worktree 時遺失實證。
+  - **定位主目錄**：不依賴 `cwd`。透過 `git rev-parse --path-format=absolute --git-common-dir` 取得共用 `.git` 目錄，其上層目錄即為目標專案主目錄（舊版 git 以 `git rev-parse --git-common-dir` 轉絕對路徑後取父層）。
   - 對話端超連結使用 `file:///{歷史報告絕對路徑}`（Windows 使用三斜線與正斜線路徑）。
 - **`.git/info/exclude` 保護**：
-  - 寫入 `.reports/` 前，先確認 `.reports/` 已加入目標專案本地 `<git-common-dir>/info/exclude` 一次；**嚴禁**修改團隊共用的 `.gitignore`。
-  - 此排除僅對未追蹤檔案生效：**嚴禁**對已被 git 追蹤的檔案（如已進版控的 `latest-done.md`）執行 `git rm --cached`；若目標檔案已被追蹤，改為警告 **Owner** 該追蹤檔已修改。
+  - 寫入 `.reports/` 前，先確認 `.reports/` 已加入目標專案本地 `<git-common-dir>/info/exclude` 一次；不修改團隊共用的 `.gitignore`，以免污染版本庫設定。
+  - 此排除僅對未追蹤檔案生效：不對已被 git 追蹤的檔案（如已進版控的 `latest-done.md`）執行 `git rm --cached`（避免從版控意外移除）；若目標檔案已被追蹤，改為警告 **Owner** 該追蹤檔已修改。
 - **同分鐘多版本保留與 PR 重驗重發**：
   - `.reports/history/` 不可覆寫既有版本；若同分鐘已有相同檔名，附加後綴（如 `-v2`、`-v3` 或秒數）保留全部歷史。
   - `.reports/latest-done.md` 以**直接覆寫複製**更新為最新一次通過驗證的版本（避免 Windows 符號連結權限問題）。

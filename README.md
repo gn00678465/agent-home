@@ -19,7 +19,7 @@
 
 ### Skills
 
-- [`be-delusional`](.apm/skills/be-delusional/SKILL.md)：將保守工程任務改寫為 10x–100x 且可客觀驗證的提示詞
+- [`be-delusional`](.apm/skills/be-delusional/SKILL.md)：將保守工程任務改寫為 10x–100x 且可客觀驗證的 **Objective**（Hard Invariants + Proof Bar）與 **Rewritten Prompt**
 - [`done-or-not`](.apm/skills/done-or-not/SKILL.md)：完工與進度回報，產出白話判決與實證卷宗
 - [`issue-template`](.apm/skills/issue-template/SKILL.md)：GitHub Issue Forms 模板
 - [`pull-request`](.apm/skills/pull-request/SKILL.md)：建立與修改 GitHub PR

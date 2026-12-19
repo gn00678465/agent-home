@@ -62,7 +62,7 @@ disable-model-invocation: true
 test/**
 ```
 
-- User-Visible Acceptance（僅 `--user-visible` 階段）：部署後複製真實環境截圖進 `stages/<stage>/`（`.impeccable/review/` 設計截圖不算）並寫 `stages/<stage>/acceptance.json`（`served_commit` 對齊實跑 commit、`screenshots` 至少一張非空、`deploy_steps` 全 `done: true`）。有新 commit 須重部署並重截圖。
+- User-Visible Acceptance（僅 `--user-visible` 階段）：Worker 可協助部署與真實環境截圖並回報 Router；由 Router 核對 `served_commit` 後依 `superagent/SKILL.md` §5 寫入 `stages/<stage>/acceptance.json`。
 - 禁止與紅線：不合併 main、不 force push、不跨範圍改檔、不碰資料庫遷移或對外發佈
 - 驗收指令（必過 exit=0）：`<指令>`。輸出寫到 <logs 絕對路徑> 下的 `.log`，每份最後一行單獨寫 `exit=<結束碼>`；第 n 輪修正的檔名加 `r<n>_` 前綴。
 - pstack 讀取：全部 pstack skill 設為 disable-model-invocation: true，勿等自動觸發。開工前先定位本機最新版 pstack 根目錄（優先選含 `skills/poteto-mode/worker.md` 的版本，如 `~/.codex/plugins/cache/...` 或 `~/.claude/plugins/cache/...`），直接 Read 以下檔案：<依第 1 節填入清單>（TS 檔補讀 `typescript-best-practices/SKILL.md`）。找不到則依本合約執行並在報告註明 `pstack: unavailable`。
@@ -121,11 +121,7 @@ test/**
 時間盒到期、達成階段目標或準備休眠／關機前執行。`handoff-brief.md` **僅供同機中斷續跑（Handoff），不是 Delivery Verdict**；完工報告一律依 `superagent/SKILL.md` §5 由 Router 讀 `done-or-not` 寫入目標專案**主目錄** `.reports/`（非 Stage Workspace）。
 
 1. **停進程並保留現場**：對所有背景 worker 執行 `close-worker --worker <id>`（**不加** `--remove-worktree`，也**不跑** `stage-close`，保留待合併分支與未完成 stage 的 `.worktree/<stage>` 供下次續跑或審閱）。
-2. **輸出 Handoff 簡報**：彙整 `board`、`overview`、`state.json`、`board.jsonl` 與各 stage 的 `verify-gate` 結果，寫入 `.superagent/<owner>-<repo>/handoff-brief.md` 並在對話中回報：
-   - **100 字以內白話總結**：已過 `verify-gate` 待合併項目、進行中待續跑項目、擱置項目與一句原因、以及新增的自動檢查或 `rules.md` 規則。
-   - **待使用者拍板清單**：每項決定附推薦選項、證據路徑（`report`／`logs`）、風險，以及批准後可直接執行的具體指令（如 `git -C <path> merge ...`）。
-   - **下次續跑切入點**：重開機後直接接續的 stage 編號與對應 worktree 分支。
-   - 不確定的一律寫 `'unknown'`，絕不瞎猜。
+2. **輸出 Handoff 簡報**：依 `superagent/SKILL.md` §5 的 Handoff 格式寫入 `.superagent/<owner>-<repo>/handoff-brief.md` 並在對話中回報（另於白話總結補註本輪新增的自動檢查或 `rules.md` 規則）。
 
 ### B. Stage Closure（`stage-close` 觸發條件與磁碟清理）
 

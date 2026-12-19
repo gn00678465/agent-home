@@ -232,11 +232,12 @@ A lane is one model at one effort, reached by one mechanism: a native subagent o
 
 Before editing any file in `fix`, determine whether the target is a retained `superagent` Stage **Workspace** or a standalone branch:
 
-1. Run `superagent.py board --project <target-project> --all --output <file>` to retrieve unclosed Stages.
-2. Run `git -C <target-project> worktree list --porcelain` and match `<target-project>/.worktree/<stage>` by **both repo root path and branch name** (never branch name alone, to prevent false matches on identically named branches in other repos).
-3. **Query failed or match is not unique**: stop `fix` immediately and hand off to the **Router** for confirmation.
-4. **Matched a retained Stage Workspace**: do **not** edit the Workspace directly. Hand the Owner-checked `RF` IDs back to the **Router** to write `ruling_r<n>.md` (referencing those `RF` IDs), dispatch via `next-round` (consumes a normal **Round**; if at the round limit, requires an Owner **Rule Exception** via `--owner-ack` for 1 extra Round), and re-run **Verify Gate**.
-5. **Standalone branch (no retained Stage Workspace match)**: execute `fix → verify` below, strictly limited to Owner-checked items.
+1. Run `uv run <superagent skill dir>/scripts/superagent.py board --project <target-project> --all --output <file>` (or `python3` without `uv`) to retrieve unclosed Stages, and confirm it queries the shared `.superagent/` store (`SUPERAGENT_HOME`).
+2. Run `git -C <target-project> worktree list --porcelain` and match every worktree entry against unclosed Stage Workspaces from `board` by **both repo root path and branch name** (never branch name alone, to prevent false matches on identically named branches in other repos; covers both `<target-project>/.worktree/<stage>` and Orca top-level worktrees outside `.worktree/`).
+3. **On `Missing config` (exit 1)**: do **not** treat it as an automatic standalone pass (a wrong `SUPERAGENT_HOME` or cross-machine setup also returns exit 1 / `Missing config`). Still inspect `git -C <target-project> worktree list --porcelain`; if a retained Stage Workspace cannot be ruled out (including `detached HEAD` or ambiguous linked worktrees), stop `fix` and ask **Router / Owner** to confirm. Only execute standalone `fix → verify` when confirmed standalone branch **and** Owner has checked the items.
+4. **Any other query failure or non-unique match**: stop `fix` immediately and ask **Router / Owner** to confirm.
+5. **Matched a retained Stage Workspace**: do **not** edit the Workspace directly. Hand the Owner-checked `RF` IDs back to the **Router** to write `ruling_r<n>.md` (referencing those `RF` IDs), dispatch via `next-round` (consumes a normal **Round**; if at the round limit, requires an Owner **Rule Exception** via `--owner-ack` for 1 extra Round), and re-run **Verify Gate**.
+6. **Confirmed standalone branch (no retained Stage Workspace match, and Owner-checked items)**: execute `fix → verify` below, strictly limited to Owner-checked items.
 
 ### Standalone Fix Execution
 

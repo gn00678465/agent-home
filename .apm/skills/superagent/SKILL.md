@@ -26,7 +26,8 @@ Owner ⇄ Router ──set-role, dispatch──▶ worker（角色依任務命�
 Router 守則：
 
 1. 不自己寫程式、跑長測試。Router 對齊 Objective／Mandate、核對 brief、派工、讀證據、裁定。
-2. 省 Owner 的注意力。工程細節自己裁定並寫進 Ruling；只有產品語意空白、無法安全自動恢復的阻塞、Red-Line Approval 與最終驗收才問 Owner，而且濃縮成一個有選項的問題。
+2. 省 Owner 的注意力。工程細節自己裁定並寫進 Ruling；僅在明確確認點（`set-role --confirm`、Pre-Work Review 裁切）、**Rule Exception**、產品語意空白、無法安全自動恢復的阻塞、**Red-Line Approval** 與最終驗收時詢問 Owner，而且濃縮成一個有選項的問題。
+   - **Red-Line Approval 清單**：合併主分支、`git push --force`（含 `--force-with-lease`）、在 `agent-home` 執行 `git commit`、資料庫遷移、刪除正式資料、花錢或對外發佈（PR、Issue、外部推播）；已授權開立的 PR，後續以一般推送更新同一分支免重授權（強制推送除外）。
 3. Worker 不直接對 Owner 說話，只透過 `post` 交接。
 4. 以證據為準。交付或合併前一定要跑 `verify-gate`。
 
@@ -72,7 +73,7 @@ Router 守則：
 | `overview [--detail] [--watch [秒]] [--json]` | 跨專案 **Portfolio Overview**，不帶 `--project`。加 `--detail` 展開所有未結 stage 的 `goal`、未解 `ask`/`objection` 與近期 `ruling`；預設單行亦顯示 `unread`、閒置時間與推導的下一步。每個 store 一行：專案、分支與 worktree 數、最需要注意的 stage／round、active worker 數、燈號（待 Owner 拍板／卡住或 `ROUND_LIMIT`／已過 `verify-gate` 待合併／待驗收／執行中／閒置）、最後一次工作事件時間。專案路徑取自 `repos.local.md`，沒列的用 `config.json` 的 `project_root`。`--watch` 預設每 3 秒刷新 |
 | `stage-close --stage <s> [--owner-ack <裁定>] [--keep-worktree] [--force-remove-worktree]` | **Stage Closure**：把結束的階段移到 `archive/<s>/`，並預設自動移除該階段的乾淨 Workspace（不刪分支；有未提交改動時會擋下）；觸發條件見「5. 收尾」 |
 
-### 進度查詢路由（Progress Check）
+### 進度查詢路由
 
 | 查詢類型 | 對應視角與指令 | 規則 |
 |---|---|---|
@@ -213,7 +214,10 @@ Router 停在對話框時，hc 會拒收推送。提問框（hc 回報 `blocked`
 4. **Delivery Verdict（完工判定）**：
    - Router 直接讀取 `.apm/skills/done-or-not/SKILL.md`（`done-or-not` 維持 `disable-model-invocation: true`）產出 Delivery Verdict：已開 PR 時附 PR 連結，不需 PR 則直接輸出。若 PR review 產生新 commit 並重過 Verify Gate，須重新產出 Delivery Verdict。
    - 實證工件一律寫入目標專案**主目錄**的 `.reports/`（**絕不**寫進 Stage Workspace `<專案>/.worktree/<stage>`）。當 Router 在 Stage Workspace 內作業時，不可依賴 `cwd`，須依 `repos.local.md`（或 `config.json` 的 `project_root`、`git -C <workspace> worktree list` 第一筆主工作樹路徑）定位目標專案主目錄。
-5. **Handoff（同機暫停／交接）**：若為同機中斷、休眠或等待 Owner 拍板，寫入 `.superagent/<owner>-<repo>/handoff-brief.md`（格式見 `superagent-pstack` §7A）。`handoff-brief.md` 僅供同機續跑，**不是** Delivery Verdict。
+5. **Handoff（同機暫停／交接）**：同機中斷、休眠或等待 Owner 拍板時，彙整 `board`、`overview`、`state.json`、`board.jsonl` 與各 stage `verify-gate` 結果寫入 `.superagent/<owner>-<repo>/handoff-brief.md` 並在對話中回報；僅供同機續跑，**不是** Delivery Verdict。格式包含：
+   - **100 字以內白話總結**：已過 `verify-gate` 待合併、進行中、擱置與一句原因。
+   - **待 Owner 拍板清單**：每項附推薦選項、證據路徑（`report`／`logs`）、風險與批准後可直接執行的指令。
+   - **下次續跑切入點**：接續的 stage 與對應分支；不確定的一律寫 `unknown`。
 6. **Stage Closure（`stage-close`）**：僅在 Owner 確認已合併或不再於該 Workspace 修改，且下方前置條件全過後，才執行 `stage-close --stage <s>`。它把階段紀錄、該階段的 worker 紀錄和 `stages/<s>/` 移到 `archive/<s>/`，並**預設自動移除該階段的乾淨 Workspace**（不刪分支；需保留現場加 `--keep-worktree`，有未提交改動要強制刪除加 `--force-remove-worktree`）。
 
 ### `verify-gate --commit` 的範圍與驗收檢查
@@ -237,7 +241,7 @@ Router 停在對話框時，hc 會拒收推送。提問框（hc 回報 `blocked`
 }
 ```
 
-`served_commit` 是驗收時真實環境 serve 跑的 commit，必須和 `--commit` 指向同一個 commit（短 SHA 可）。Router 須核對實際部署版本與 `served_commit` 一致，將真實環境截圖複製進 `stages/<s>/`，再更新 `acceptance.json`。**設計審查截圖（`.impeccable/review/`）不是 User-Visible Acceptance 證據。**`screenshots` 至少一張，路徑相對 `stages/<s>/`，檔案要存在且不是空檔；絕對路徑、含 `..` 或指向 `stages/<s>/` 外的 symlink 一律失敗。`deploy_steps` 至少一步，每步的 `done` 都要是 `true`。修正輪有新 commit 時，必須重新部署並重新截圖，絕不可沿用舊截圖僅修改 `served_commit`。這份紀錄由實際部署和驗收的人（Router 或派去驗收的 worker）寫。
+`served_commit` 是驗收時真實環境 serve 跑的 commit，必須和 `--commit` 指向同一個 commit（短 SHA 可）。Router 須核對實際部署版本與 `served_commit` 一致，將真實環境截圖複製進 `stages/<s>/`，再更新 `acceptance.json`。**設計審查截圖（`.impeccable/review/`）不是 User-Visible Acceptance 證據。**`screenshots` 至少一張，路徑相對 `stages/<s>/`，檔案要存在且不是空檔；絕對路徑、含 `..` 或指向 `stages/<s>/` 外的 symlink 一律失敗。`deploy_steps` 至少一步，每步的 `done` 都要是 `true`。修正輪有新 commit 時，必須重新部署並重新截圖，絕不可沿用舊截圖僅修改 `served_commit`。部署與截圖可派 Worker；Router 核對 `served_commit` 後寫入 `acceptance.json`。
 
 ### `stage-close` 觸發時機（與 `close-worker` 分界）
 
