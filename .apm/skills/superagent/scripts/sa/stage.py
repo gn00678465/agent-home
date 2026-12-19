@@ -428,6 +428,11 @@ def cmd_next_round(args: argparse.Namespace) -> int:
     if not ruling.is_file():
         print(f"Error: ruling file does not exist: {ruling}", file=sys.stderr)
         return 1
+    raw_ack = getattr(args, "owner_ack", None)
+    owner_ack = raw_ack.strip() if isinstance(raw_ack, str) else None
+    if raw_ack is not None and not owner_ack:
+        print("Error: --owner-ack must be non-empty", file=sys.stderr)
+        return 1
     now_iso = iso_str(utc_now())
     with repo.lock():
         state = repo.load_state()
@@ -443,16 +448,52 @@ def cmd_next_round(args: argparse.Namespace) -> int:
         cur = int(stage.get("round", 1))
         attempt = int(stage.get("attempt", 1))
         history = stage.setdefault("round_history", [])
+        if owner_ack and cur < cap:
+            print(f"Error: stage '{args.stage}' is at round {cur}/{cap} (not at round limit); omit --owner-ack.",
+                  file=sys.stderr)
+            return 1
+        exception_record: dict[str, Any] | None = None
         if cur >= cap:
-            if stage.get("status") != ROUND_LIMIT_STATUS:
-                stage["status"] = ROUND_LIMIT_STATUS
-                history.append({"at": now_iso, "event": "round_limit", "round": cur, "attempt": attempt, "ruling": str(ruling)})
-                repo.save_state(state)
-            return emit(args, {"ok": False, "error_code": "ROUND_LIMIT", "round": cur, "cap": cap, "round_history": history},
-                        [f"ROUND LIMIT: round {cur}/{cap} failed review; do not open round {cur + 1}. Find the brief gap "
-                         "across the review reports, then `reset-stage --reason \"<gap>\"` and redo from base."], exit_code=2)
-        stage.update(round=cur + 1, status=f"round:{cur + 1}")
-        history.append({"at": now_iso, "event": "next_round", "round": cur + 1, "attempt": attempt, "ruling": str(ruling)})
+            used_acks = {
+                h.get("owner_ack") for h in history
+                if int(h.get("attempt", 1)) == attempt and h.get("owner_ack")
+            }
+            if not owner_ack or owner_ack in used_acks:
+                if stage.get("status") != ROUND_LIMIT_STATUS:
+                    stage["status"] = ROUND_LIMIT_STATUS
+                    history.append({"at": now_iso, "event": "round_limit", "round": cur, "attempt": attempt, "ruling": str(ruling)})
+                    repo.save_state(state)
+                if owner_ack in used_acks:
+                    msg = (f"ROUND LIMIT: --owner-ack {owner_ack!r} was already used in attempt {attempt}; "
+                           f"a fresh Owner ruling is required to open round {cur + 1}.")
+                else:
+                    msg = (f"ROUND LIMIT: round {cur}/{cap} failed review; do not open round {cur + 1}. Find the brief gap "
+                           "across the review reports, then `reset-stage --reason \"<gap>\"` and redo from base "
+                           "(or ask the Owner for a single-round exception via `next-round --owner-ack \"<reason>\"`).")
+                return emit(args, {"ok": False, "error_code": "ROUND_LIMIT", "round": cur, "cap": cap,
+                                   "attempt": attempt, "round_history": history}, [msg], exit_code=2)
+            exception_record = {
+                "stage": args.stage,
+                "attempt": attempt,
+                "from_round": cur,
+                "target_round": cur + 1,
+                "owner_ack": owner_ack,
+            }
+            stage.update(round=cur + 1, status=f"round:{cur + 1}")
+            history.append({
+                "at": now_iso,
+                "event": "owner_ack_next_round",
+                "stage": args.stage,
+                "from_round": cur,
+                "round": cur + 1,
+                "target_round": cur + 1,
+                "attempt": attempt,
+                "ruling": str(ruling),
+                "owner_ack": owner_ack,
+            })
+        else:
+            stage.update(round=cur + 1, status=f"round:{cur + 1}")
+            history.append({"at": now_iso, "event": "next_round", "round": cur + 1, "attempt": attempt, "ruling": str(ruling)})
         repo.save_state(state)
         members = repo.load_members()
         active_stage_workers = sorted(
@@ -462,15 +503,22 @@ def cmd_next_round(args: argparse.Namespace) -> int:
     ruling_text = ruling.read_text(encoding="utf-8", errors="replace").strip() or f"Ruling round {cur}: {ruling}"
     ruling_res = post_message(
         repo, ROUTER, active_stage_workers, "ruling", ruling_text,
-        stage=args.stage, extra={"file": str(ruling), "round": cur}, push=bool(active_stage_workers),
+        stage=args.stage, owner_ack=owner_ack, extra={"file": str(ruling), "round": cur}, push=bool(active_stage_workers),
     )
     n = cur + 1
     rseq = ruling_res["post"]["seq"]
-    return emit(args, {"ok": True, "stage": args.stage, "round": n, "cap": cap, "attempt": attempt,
-                       "ruling_post_seq": rseq, "round_history": history},
-                [f"Stage '{args.stage}' round {n}/{cap}: write brief_r{n}.md; its logs go to logs/r{n}_*.log.",
-                 FIX_ROUND_SCOPE_RULE,
-                 f"Ruling posted as #{rseq} (pushed to active stage workers: {', '.join(active_stage_workers) or 'none'})."])
+    payload: dict[str, Any] = {"ok": True, "stage": args.stage, "round": n, "cap": cap, "attempt": attempt,
+                               "ruling_post_seq": rseq, "round_history": history}
+    summary = [f"Stage '{args.stage}' round {n}/{cap}: write brief_r{n}.md; its logs go to logs/r{n}_*.log."]
+    if exception_record:
+        payload["owner_ack"] = owner_ack
+        payload["rule_exception"] = exception_record
+        summary.insert(0, f"Single-round Owner exception granted for stage '{args.stage}' attempt {attempt} "
+                          f"(round {cur} -> {n}): {owner_ack}")
+    summary.extend([
+        FIX_ROUND_SCOPE_RULE,
+        f"Ruling posted as #{rseq} (pushed to active stage workers: {', '.join(active_stage_workers) or 'none'})."])
+    return emit(args, payload, summary)
 
 
 def cmd_reset_stage(args: argparse.Namespace) -> int:
