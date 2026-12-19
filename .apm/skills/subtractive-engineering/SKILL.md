@@ -1,6 +1,6 @@
 ---
 name: subtractive-engineering
-description: Applies Occam's Razor ("do not multiply entities beyond necessity") to block additive engineering reflexes, prune dependency paths, and compress verbose text into high-density tables.
+description: Applies Occam's Razor ("do not multiply entities beyond necessity") for Pre-Work Review via the read-only subtractive-brake agent to block additive reflexes, prune dependency paths, and compress verbose text into high-density tables.
 disable-model-invocation: true
 ---
 
@@ -8,15 +8,26 @@ disable-model-invocation: true
 
 Core Law: Every new entity (component, proxy, lock, cron job, config, abstraction, or prompt patch) has a non-zero failure rate. Among all structures that solve a problem, choose the one with the **fewest assumptions, fewest entities, and shortest dependency path**. Delete rather than keep; reuse rather than create.
 
-## 1. Pre-Action Razor Gate (Block Additive Reflexes)
+## 1. Pre-Work Review Gate (via `subtractive-brake`)
+
+When performing **Pre-Work Review** on an **Objective**, **Mandate**, or implementation proposal before `superagent` dispatch:
+
+- **Invoke `subtractive-brake`**: Run the read-only `subtractive-brake` agent (`.apm/agents/subtractive-brake.agent.md`, configured with `readonly: true`, `disallowedTools: Edit, Write`).
+- **Read-Only & Stop Before Dispatch**: Zero file modifications. Present the audit verdict and stop before dispatch for **Owner** confirmation.
+- **Unavailable Fallback**: If `subtractive-brake` cannot be invoked or is unavailable, explicitly report that `subtractive-brake` was **not run**—never silently skip it or declare a pass.
+- **Boundary**: This is a **Pre-Work Review** for entity and scope subtraction, **not** a general Code Review. It does not replace `review-forge` (**Standalone Review**) or `superagent` **Loop Review**.
+
 **Read Before Ruling:** Read the code the request touches before ruling. If a search finds nothing, widen it before concluding. Never give a verdict on code you have not read.
 
 Before generating code, architecture, or rules, audit the request against five additive traps:
-- **No Band-Aid Middleware:** If a call fails, fix the root contract—do NOT add a proxy, wrapper, or retry layer.
-- **No Sync Scripts for Bad State:** If state drifts, collapse to a single source of truth—do NOT add a reconciliation cron job or dual-write cache.
-- **No Locks for Bad Data Flow:** If concurrency collides, redesign for statelessness or immutability—do NOT stack locks over shared mutable state.
-- **No Prompt Patching:** If an AI rule fails, delete conflicting context or enforce a deterministic linter—do NOT append repetitive "NEVER do X" instructions.
-- **No Speculative Scope:** If a prompt bundles multiple goals, halt and output a `Core Loop vs. Cut List` table. Require cutting >=50% of non-essential scope before coding.
+
+| Additive Trap | Reject | Subtractive Rule |
+| :--- | :--- | :--- |
+| **Band-Aid Middleware** | Proxy, wrapper, or retry layer | Fix the root contract directly |
+| **Sync Scripts for Bad State** | Reconciliation cron job or dual-write cache | Collapse to a single source of truth |
+| **Locks for Bad Data Flow** | Stack locks over shared mutable state | Redesign for statelessness or immutability |
+| **Prompt Patching** | Append repetitive "NEVER do X" rules | Delete conflicting context or enforce a deterministic linter |
+| **Speculative Scope** | Bundling multiple goals in one prompt | Output `Core Loop vs. Cut List`; cut ≥50% non-essential scope before coding |
 
 ## 2. Subtractive Execution Rules
 ### Code & Architecture

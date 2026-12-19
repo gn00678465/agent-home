@@ -5,11 +5,16 @@ description: Use when orchestrating a code review across multiple models or agen
 
 # Review Forge
 
-Review Forge runs a conservative, feature-scoped code review. Every reviewer, whichever model or vendor, reviews one **frozen scope** against one stated **intent** and returns one **JSON artifact** that matches a schema. The host turns those artifacts into a human-controlled checklist, and fixes only what a human checks.
+Review Forge runs a conservative, feature-scoped **Standalone Review**. Every reviewer, whichever model or vendor, reviews one **frozen scope** against one stated **intent** and returns one **JSON artifact** that matches a schema. The host turns those artifacts into an **Owner**-controlled checklist under `.review/<feature>/`, and fixes only what the Owner checks.
 
 ```text
-scope → review → synthesize → vote → report → (human checks items) → fix → verify
+scope → review → synthesize → vote → report → (Owner checks items) → fix → verify
 ```
+
+## Boundary (Standalone Review vs Loop Review)
+
+- **Start / Stop / Output**: Invoked explicitly for a **Standalone Review** of a frozen target. Writes all artifacts exclusively under `.review/<feature>/` and stops after `final-report.md` (or `summary.md`) until the **Owner** checks items for `fix`.
+- **No `superagent` Loop Review interference**: Never interfere with `superagent` **Loop Review**, never act as a Stage's `review` Worker, and never edit a retained Stage **Workspace** directly (see [Fix Routing](#fix-routing-retained-stage-workspace-check)).
 
 ## Commands
 
@@ -21,7 +26,7 @@ scope → review → synthesize → vote → report → (human checks items) →
 - `fix`: implement checked items only, run tests, update status.
 - `verify`: verify fixed items from an independent perspective, update status.
 
-`review` and `vote` run `scope` first when `scope.json` is missing. If the user names no command, infer the safest one from the request; when ambiguous, use `review`. Only `fix` modifies product code.
+`review` and `vote` run `scope` first when `scope.json` is missing. If the user names no command, infer the safest one from the request; when ambiguous, use `review`. Only `fix` modifies product code, and only on standalone branches (never directly in a retained Stage Workspace).
 
 ## Inputs
 
@@ -75,7 +80,7 @@ Each command writes only its own artifacts:
 - `synthesize`: `summary.json`, `summary.md`.
 - `vote`: one `<model>-vote.json` per lane, plus `.lanes/` when lanes ran.
 - `report`: `final-report.json`, `final-report.md`.
-- `fix`: `fix-plan.md`, `status.md`, and the product code for checked items.
+- `fix`: `fix-plan.md`, `status.md`, and (on standalone branches only) product code for checked items.
 - `verify`: `verify.md`, `status.md`.
 
 Use stable names without timestamps, unless the user asks to keep several historical runs. `fix-plan.md`, `verify.md`, and `status.md` use their templates in `assets/templates/`.
@@ -223,11 +228,23 @@ A lane is one model at one effort, reached by one mechanism: a native subagent o
 
 ## Fix Rules
 
-In `fix`:
+### Fix Routing (Retained Stage Workspace Check)
+
+Before editing any file in `fix`, determine whether the target is a retained `superagent` Stage **Workspace** or a standalone branch:
+
+1. Run `superagent.py board --project <target-project> --all --output <file>` to retrieve unclosed Stages.
+2. Run `git -C <target-project> worktree list --porcelain` and match `<target-project>/.worktree/<stage>` by **both repo root path and branch name** (never branch name alone, to prevent false matches on identically named branches in other repos).
+3. **Query failed or match is not unique**: stop `fix` immediately and hand off to the **Router** for confirmation.
+4. **Matched a retained Stage Workspace**: do **not** edit the Workspace directly. Hand the Owner-checked `RF` IDs back to the **Router** to write `ruling_r<n>.md` (referencing those `RF` IDs), dispatch via `next-round` (consumes a normal **Round**; if at the round limit, requires an Owner **Rule Exception** via `--owner-ack` for 1 extra Round), and re-run **Verify Gate**.
+5. **Standalone branch (no retained Stage Workspace match)**: execute `fix → verify` below, strictly limited to Owner-checked items.
+
+### Standalone Fix Execution
+
+In `fix` (standalone branches only):
 
 1. Read the checked `RF` ids from `final-report.md` when it exists, otherwise from `summary.md`, and their details from the matching JSON.
 2. Select only checked items whose status allows fixing.
-3. Confirm the fix scope unless the user already explicitly approved it.
+3. Confirm the fix scope unless the Owner already explicitly approved it.
 4. Create or update `fix-plan.md`.
 5. Modify only the files the selected items need.
 6. Run tests.
@@ -276,6 +293,7 @@ A Review Forge workflow is complete only when:
 - every artifact is under `feature_dir`, and every JSON artifact validates;
 - every review and vote was made against the current `scope_sha256`;
 - checked items are the only fixed items;
+- retained Stage Workspaces are never edited directly (routed back to **Router** via `ruling_r<n>.md` + `next-round`);
 - test evidence or a `test_blocked` rationale is recorded after fixes;
 - verification status claims only what its evidence shows;
 - process artifacts remain isolated from product code.
