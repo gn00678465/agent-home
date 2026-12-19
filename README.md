@@ -7,6 +7,7 @@
 | 路徑 | 說明 |
 |---|---|
 | `AGENTS.md` | agent 的入口，引入 `repos.local.md` 並定義 repo 判定規則 |
+| `GLOSSARY.md` | 共用術語對照表 |
 | `.apm/skills/` | 共用 skills 的唯一來源 |
 | `.apm/agents/` | 共用 agents，檔名為 `<name>.agent.md` |
 | `evals/` | subtractive 系列 skill 與 agent 的評測案例 |
@@ -18,11 +19,21 @@
 
 ### Skills
 
-`be-delusional`、`done-or-not`、`issue-template`、`pull-request`、`review-forge`、`subtractive-engineering`、`superagent`、`ui-design`。
+- [`be-delusional`](.apm/skills/be-delusional/SKILL.md)：將保守工程任務改寫為 10x–100x 且可客觀驗證的提示詞
+- [`done-or-not`](.apm/skills/done-or-not/SKILL.md)：完工與進度回報，產出白話判決與實證卷宗
+- [`issue-template`](.apm/skills/issue-template/SKILL.md)：GitHub Issue Forms 模板
+- [`pull-request`](.apm/skills/pull-request/SKILL.md)：建立與修改 GitHub PR
+- [`review-forge`](.apm/skills/review-forge/SKILL.md)：多模型程式碼審查工作流
+- [`subtractive-engineering`](.apm/skills/subtractive-engineering/SKILL.md)：減法工程
+- [`superagent`](.apm/skills/superagent/SKILL.md)：跨 Claude Code、Codex、Antigravity 的交付編排
+- [`superagent-pstack`](.apm/skills/superagent-pstack/SKILL.md)：superagent 編排搭配 worker 端 pstack，多工 Swarm、時間盒自治與斷點續跑
+- [`ui-design`](.apm/skills/ui-design/SKILL.md)：UI 設計委派（意圖優先、雙軌分流與詞庫路由）
+- [`ui-design-vocabulary`](.apm/skills/ui-design-vocabulary/SKILL.md)：105 條繁體中文 UI 微觀設計規格與雙軸路由表
 
 ### Agents
 
-`impeccable-ui-designer`、`subtractive-brake`。
+- [`impeccable-ui-designer`](.apm/agents/impeccable-ui-designer.agent.md)
+- [`subtractive-brake`](.apm/agents/subtractive-brake.agent.md)
 
 ## 新機器設定
 
