@@ -1,0 +1,121 @@
+# GLOSSARY（術語對齊表）
+
+`agent-home` 是個人跨工具的 AI 開發協作入口，負責把需求拆成可驗證的 **Stage**、分派給獨立 **Worker** 執行與審查，並以一致的語言向 **Owner** 回報與交付。
+
+## 核心角色與工作單位
+
+**Owner**：
+對產品語意、**Red-Line Approval** 與最終驗收負最終決策權的人類使用者。
+*Avoid*：使用者、人類、PM
+
+**Router**：
+負責釐清需求、建立 **Stage**、派工、裁定一般爭議並對 **Owner** 單一窗口回報的主控協調者；不親自實作，升級的爭議交由 **Owner** 裁定。
+*Avoid*：主代理、總控、Orchestrator
+
+**Worker**：
+在 **Workspace** 中依指派的 **Role** 執行單一寫作或審查職責的執行者，不直接與 **Owner** 對話。
+*Avoid*：子代理、開發者、執行緒
+
+**Objective（任務目標）**：
+跨單一或多個 **Stage** 的整體需求（包含 **Feature Scope**、上限、Proof Bar 與 Hard Invariant），由 **Router** 在開工前向 **Owner** 確認後，再拆分為各 **Stage** 的 **Mandate**。
+*Avoid*：Mandate、總需求、大任務
+
+**Stage**：
+針對單一交付目標建立的獨立工作單位，擁有明確的 **Mandate**、**File Scope** 與專屬 **Workspace**。
+*Avoid*：任務、Ticket、回合
+
+**Mandate**：
+一個 **Stage** 要達成的預期結果與成功條件，只描述目標與邊界，不規定實作步驟。只指單一 **Stage** 層級；跨多個 **Stage** 的整體需求稱為 **Objective**。
+*Avoid*：實作計畫、Plan、Spec、Objective
+
+**Workspace（工作現場）**：
+**Stage** 專屬、與主分支隔離的工作副本；同一 **Stage** 的寫作與審查 **Worker** 共用它，**Stage Closure** 時清理。
+*Avoid*：隔離現場、沙盒、工作目錄
+
+**Role（角色）**：
+在單一 **Stage** 內由 **Router** 命名並經 **Owner** 確認的 **Worker** 職責設定，分為寫作類（補齊 **Mandate**、實作、修正）與審查類，並綁定執行工具與模型。
+*Avoid*：身分、Persona、Agent 類型
+
+## 狀態與進度（拆解「進度」撞車）
+
+**Stage Status（單專案進度）**：
+單一專案內所有進行中 **Stage** 的即時結構化狀態，包含 **Round**、**Verify Gate** 狀態與未解 **Objection**。
+*Avoid*：進度、目前狀態
+
+**Portfolio Overview（跨專案總覽）**：
+跨多個專案的統一注意力燈號清單，用來判斷哪個專案正在等待 **Owner** 拍板、卡住或可進入 **Stage Closure**。
+*Avoid*：總進度、儀表板
+
+**Progress Check（對話進度摘要）**：
+針對本輪一般對話沒有進行中的 **Stage** 時，提供給 **Owner** 的輕量文字進度摘要。
+*Avoid*：進度報告、狀態表
+
+## 邊界、審查與授權（拆解「範圍／審查／放行」撞車）
+
+**Feature Scope（需求邊界）**：
+開工前與 **Owner** 確認要做與不做的產品能力範圍。
+*Avoid*：範圍、白名單
+
+**File Scope（檔案白名單）**：
+一個 **Stage** 內允許被修改的檔案路徑集合，作為自動化驗證的硬性邊界。
+*Avoid*：範圍、改動清單
+
+**Pre-Work Review（開工前審查）**：
+在寫程式碼前，對 **Objective**、**Mandate** 與設計提案進行的紅隊或減法檢核，目的是補出工程與產品空白，並刪去多餘複雜度。
+*Avoid*：審查、Code Review
+
+**Loop Review（閉環審查）**：
+在 **Stage** 修正迴圈內部、預設以不同廠商模型執行的對抗式驗證；審查者給出通過或不通過的判定，再由 **Router** 以 **Ruling** 決定通過或進入下一個 **Round**。可平行指派多名審查者。
+*Avoid*：審查、PR Review
+
+**Standalone Review（獨立變更審查）**：
+針對一份凍結變更集或 PR 進行的多視角獨立評審與投票，不綁定多輪派工迴圈，修正項須經 **Owner** 勾選。
+*Avoid*：審查、Gauntlet
+
+**Rule Exception（規則例外核准）**：
+**Owner** 對超出 **File Scope**、達 **Round** 上限或重做上限等閘門規則所給的逐項裁定。
+*Avoid*：放行、確認、繞過規則
+
+**Red-Line Approval（紅線授權）**：
+**Owner** 對不可逆、對外或花費成本的高風險動作所給的明確許可，包括合併主分支、強制推送（含 `--force-with-lease`）、在 `agent-home` 執行 `git commit`、資料庫遷移、刪除正式資料、付費操作，以及建立 PR、Issue 或其他對外發佈。已授權開立的 PR，後續以一般推送更新同一分支不需重新授權（強制推送除外）。
+*Avoid*：放行、核准、確認
+
+## 迴圈、閘門與爭議
+
+**Round（輪次）**：
+一次寫作（第一輪是實作，之後是修正）加上它的 **Loop Review**；每個 **Stage** 有輪次上限，到上限就停止修正；**Owner** 給予 **Rule Exception** 時可再開一輪。
+*Avoid*：回合、迭代、Iteration
+
+**Attempt（重做）**：
+**Stage** 從起點重新開始的次數；僅於實際啟動重做時遞增（達到 **Round** 上限本身只會停止修正），並隔離舊的 **Objection** 與 **Ruling**。超過重做上限需要 **Rule Exception**。
+*Avoid*：重試、Retry、重來
+
+**Verify Gate（驗證閘門）**：
+**Stage** 宣告完成或合併前必過的自動化檢核，確認完成標記、驗證紀錄、**File Scope**、未解 **Objection** 與 **User-Visible Acceptance**。
+*Avoid*：檢查、CI、測試
+
+**Ruling（裁定）**：
+**Router** 對工程細節、審查意見或爭議所作、留有紀錄的決定，會帶入後續 **Worker** 的工作指示。
+*Avoid*：決議、回覆、結論
+
+**Objection（異議）**：
+**Worker** 對 **Ruling** 或回覆提出、附證據的正式反對；未解決前 **Verify Gate** 不通過。再次異議，或兩名以上 **Worker** 反對同一則 **Ruling** 時，升級由 **Owner** 裁定。
+*Avoid*：反對意見、抱怨、Comment
+
+**User-Visible Acceptance（真實環境驗收）**：
+對 **Owner** 會在真實環境看到結果的 **Stage**，部署後以截圖與部署步驟紀錄，證明驗收的對象就是待合併的版本。
+*Avoid*：UAT、手動測試、截圖驗證
+
+## 交接、交付與結案（拆解「收尾」撞車）
+
+**Handoff（暫停交接）**：
+因時間盒到期、達成階段目標、等待 **Owner** 拍板或準備關機而暫停時，保留 **Workspace** 並記錄接續切入點，供下一次 **Router** 續跑的狀態切換。
+*Avoid*：收尾、結案、完工報告
+
+**Delivery Verdict（完工交付判定）**：
+向 **Owner** 回報 **Stage** 或任務的交付結果時，提供的白話結果判定（已完成、部分完成或未完成）、影響半徑與可溯源實證紀錄，並須逐項列出未完成與未驗證項目的證據或原因。
+*Avoid*：收尾、總結、Handoff
+
+**Stage Closure（階段結案）**：
+在 **Owner** 完成最終確認或決定棄置後，封存該 **Stage** 紀錄並清理 **Workspace** 的終止動作；結案裁定生效後，即使 **Workspace** 清理中斷，**Stage** 仍維持已結案狀態。
+*Avoid*：收尾、暫停、關閉 Worker

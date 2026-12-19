@@ -125,6 +125,7 @@ def build_parser() -> argparse.ArgumentParser:
     sp = add("next-round", cmd_next_round, "Open the next fix round after a failed review; refuse past max_review_rounds")
     sp.add_argument("--stage", required=True)
     sp.add_argument("--ruling", required=True, help="The ruling_r<n>.md that failed this round")
+    sp.add_argument("--owner-ack", help="Owner ruling to grant a single-round exception past max_review_rounds")
 
     sp = add("board", cmd_board, "Summarize open stages, board head and Router unread")
     sp.add_argument("--stage", help="Also list this stage's workers and roles")
