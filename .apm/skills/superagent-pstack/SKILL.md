@@ -16,7 +16,7 @@ disable-model-invocation: true
 
 直接從使用者當次對話擷取（缺目標專案或核心需求時，在 Intake 一次用純文字問完）：
 
-- **任務目標（Mandate）**：需求、Issue 或待清理的開發任務。
+- **任務目標（Objective）**：跨 Stage 的整體需求、Issue 或待清理的開發任務（拆進單一 Stage `brief.md` 的合約為 **Mandate**）。
 - **時間盒／結束條件（動態）**：
   - 指定時長或截止點（如「跑 2 小時」、「17:30 前收尾」）：截止前預留 10–15 分鐘停止開新 stage，專心收斂與產出簡報。
   - 指定階段目標（如「先完成 Stage 1–2」）：達成即停。
@@ -33,7 +33,8 @@ disable-model-invocation: true
 
 ## 1. Intake 與 Swarm 拓樸路由
 
-- 用不超過 3 行複述：Mandate、交付物、不在範圍內事項、時間盒／結束條件。
+- 用不超過 3 行複述：**Objective**、交付物、不在範圍內事項、時間盒／結束條件。
+- **可選前置掛鉤（`be-delusional`）**：若需在拆 Stage 前拉高目標上限，可先跑 `be-delusional`（維持 `disable-model-invocation: true` 與 Stop Gate）。由 Router 直接讀取 `.apm/skills/be-delusional/SKILL.md` 執行，並於 Stop Gate 停下待 Owner 核准。核准後的 **Proof Bar** 與 **Hard Invariant** 歸屬整體 **Objective**；拆解 Stage 時，只將與該 Stage 相關的部分拆入對應 `brief.md` 的 **Mandate** 區塊，並保留該 Stage 的 `scope`（File Scope）區塊。
 - 依任務性質挑選 **Swarm 拓樸**與指派給 worker 讀取的 **`pstack` 檔案清單**：
 
 | 任務性質 | `superagent` Swarm 拓樸 | 指派給 worker 讀取的 `pstack` 檔案（相對 `pstack/skills/`） |
@@ -53,20 +54,20 @@ disable-model-invocation: true
 
 ````markdown
 # <stage> 合約
-- 目標：<1–3 句預期結果>
-- 允許改動範圍：`verify-gate --commit` 只認下面的 `scope` 區塊。一行一個 glob，相對 worktree 根目錄；`**` 跨目錄，`*` 不跨 `/`。範圍外的檔案會被逐一列名擋下，例外要 Owner 逐檔 `--owner-ack '<路徑>=<理由>'`。
+- Mandate（目標）：<1–3 句預期結果；若 Objective 含 Proof Bar／Hard Invariant，僅拆入本 Stage 相關條目>
+- 允許改動範圍（File Scope）：`verify-gate --commit` 只認下面的 `scope` 區塊。一行一個 glob，相對 Workspace 根目錄；`**` 跨目錄，`*` 不跨 `/`。範圍外的檔案會被逐一列名擋下，例外要 Owner 逐檔 `--owner-ack '<路徑>=<理由>'`。
 
 ```scope
 <負責的目錄>/**
 test/**
 ```
 
-- 真實環境驗收（僅 `--user-visible` 階段）：部署後寫 `stages/<stage>/acceptance.json`，`served_commit` 是 serve 跑的 commit、`screenshots` 至少一張且放在 `stages/<stage>/` 內、`deploy_steps` 每步 `done: true`。修正輪換了 commit 就重新部署、重新驗收。
+- User-Visible Acceptance（僅 `--user-visible` 階段）：部署後複製真實環境截圖進 `stages/<stage>/`（`.impeccable/review/` 設計截圖不算）並寫 `stages/<stage>/acceptance.json`（`served_commit` 對齊實跑 commit、`screenshots` 至少一張非空、`deploy_steps` 全 `done: true`）。有新 commit 須重部署並重截圖。
 - 禁止與紅線：不合併 main、不 force push、不跨範圍改檔、不碰資料庫遷移或對外發佈
 - 驗收指令（必過 exit=0）：`<指令>`。輸出寫到 <logs 絕對路徑> 下的 `.log`，每份最後一行單獨寫 `exit=<結束碼>`；第 n 輪修正的檔名加 `r<n>_` 前綴。
 - pstack 讀取：全部 pstack skill 設為 disable-model-invocation: true，勿等自動觸發。開工前先定位本機最新版 pstack 根目錄（優先選含 `skills/poteto-mode/worker.md` 的版本，如 `~/.codex/plugins/cache/...` 或 `~/.claude/plugins/cache/...`），直接 Read 以下檔案：<依第 1 節填入清單>（TS 檔補讀 `typescript-best-practices/SKILL.md`）。找不到則依本合約執行並在報告註明 `pstack: unavailable`。
 - Worker 邊界：
-  1. 禁用 `pstack` 內的 `swarm`、`autonomous-run`（`/loop`）、`opening-a-pr`、`shipping`；禁止透過 `hc`／Orca 派工或另建 worktree。
+  1. 禁用 `pstack` 內的 `swarm`、`autonomous-run`（`/loop`）、`opening-a-pr`、`shipping` 與 `pull-request`；禁止透過 `hc`／Orca 派工或另建 worktree。
   2. 僅在指定 skill 明確要求時（如 `no-comments`、`interrogate`）可使用 harness 內建 subagent，但不得修改 worktree 以外檔案，且 `post --kind done` 前須全部結束。
   3. 實作收尾前套用 `no-comments/SKILL.md`、`unslop/SKILL.md` 與 `show-me-your-work/SKILL.md` 實測紀錄，結尾寫出報告（末行 `DONE_<STAGE_ID>`）並 `post --kind done`。`show-me-your-work` 要求的跨廠商交叉審查跳過，由 Router 派的 `review` 角色負責。
 ````
@@ -85,7 +86,7 @@ test/**
   - 本機有裝 `hc` 時，`dispatch` 會自動啟動 `watch`；Router 在 Orca 時，`watch` 跑在 Orca terminal 補推（worker 當下推送若失敗由 watcher 補送，最遲約 180 秒送達）。
   - `hc + codex` 沒有 Stop hook，需依賴 `watch` 巡檢；疑似卡死先以 `diagnose --worker <id>` 檢查終端畫面與子行程樹。
   - **禁止阻塞推送**：仍有 active worker 時，Router 不可開著互動式提問框（如 `AskUserQuestion`），一律用純文字詢問。
-- **最多 3 輪（`max_review_rounds=3`）**：實作 → 審查 → Router 撰寫 `ruling_r<n>.md` → `next-round` 續派修正。修正輪的 `brief_r<n>.md` 不能放寬或改變 `scope`，gate 只認 `brief.md` 的區塊；範圍外的檔案只能由 Owner 逐檔 `--owner-ack`。偶發失敗最多重跑一次；再失敗或達 `ROUND_LIMIT`（exit 2）即停止該 stage（不硬推、不無限 `reset-stage`），記錄失敗指令、日誌路徑與一句擱置原因，並以 `close-worker` 清理。
+- **最多 3 輪（`max_review_rounds=3`）**：實作 → 審查 → Router 撰寫 `ruling_r<n>.md` → `next-round` 續派修正。修正輪的 `brief_r<n>.md` 不能放寬或改變 `scope`，gate 只認 `brief.md` 的區塊；範圍外的檔案只能由 Owner 逐檔 `--owner-ack`。偶發失敗最多重跑一次；再失敗或達 `ROUND_LIMIT`（exit 2）時原則停止該 stage（不硬推、不無限 `reset-stage`），記錄失敗指令、日誌路徑與一句擱置原因並以 `close-worker` 清理。僅在 Owner 明確核准時（如 PR review 修正），才以 `next-round --owner-ack "<理由>"` 開啟單輪 **Rule Exception**（綁定 Stage／Attempt／Round、記入 `round_history`、不影響 Attempt）。
 - **時間盒感知**：距截止時間剩 10–15 分鐘或收到收尾指令時，停開新 stage，進入第 7 節。
 
 ## 4. 跨模型審查與閘門驗收
@@ -104,25 +105,31 @@ test/**
   2. **把關**：後續動到受保護模組的 stage，直接將該形式化驗證指令納入薄 `brief.md` 與 `verify-gate`（必過 `exit=0`）。
   3. **防飄移**：大重構後或驗證失敗時，派維護輪次讓 worker 讀 `maintain-formal-verification-skill/SKILL.md`，明確判定是模型飄移（更新 model）或程式碼真 bug（退回 `next-round`）。
 
-## 6. 紅線審批
+## 6. 紅線審批與 PR 流程
 
-- 以下操作未經使用者明確同意絕對不做：合併到 `main`（或受保護主分支）、`git push --force`、在 `agent-home` 本身執行 `git commit`、資料庫遷移、刪除正式資料、任何花錢或對外公開（發 PR／Issue／外部推播）的操作。
+- 以下操作未經 Owner **Red-Line Approval** 絕對不做：合併到 `main`（或受保護主分支）、`git push --force`、在 `agent-home` 本身執行 `git commit`、資料庫遷移、刪除正式資料、任何花錢或對外公開（發 PR／Issue／外部推播）的操作。
 - 碰到紅線只暫停該 stage，把最後一步前的工作（分支 commit、過 `verify-gate` 的報告與待執行指令）全部備妥，其他 stage 照常推進。
+- **Post-Verify Gate PR 順序與更新邊界**（詳見 `superagent/SKILL.md` §5）：
+  1. `Verify Gate` 通過 → 先出示證據 → 取得 Owner **Red-Line Approval** → Router 核對目標 repo、Stage 分支與已驗證 commit SHA → 於該 Stage Workspace 內呼叫 `pull-request`（含 `git push -u origin HEAD`；Worker 禁止呼叫）→ 產出附 PR 連結的 **Delivery Verdict**（不需 PR 則直接產出）。
+  2. 開 PR 後**保留 Workspace**（不觸發 `stage-close`）。PR 經授權建立後，同一 Stage 分支因 PR review 修正並重過 Verify Gate 的後續一般 push **免再次授權**；`git push --force` 仍屬紅線。
+  3. PR review 修正消耗正常 Round（達上限用 `next-round --owner-ack "<理由>"`），產生新 commit 並重過 Verify Gate 後重新產出 Delivery Verdict。
 
-## 7. 安全收尾、階段結案與簡報（Handoff Brief）
+## 7. Handoff、Delivery Verdict 與 Stage Closure
 
-### A. 暫停／等待 Owner 拍板（時間盒到期、達成階段目標、或準備休眠／關機前）
+### A. Handoff（同機暫停／等待 Owner 拍板）
+
+時間盒到期、達成階段目標或準備休眠／關機前執行。`handoff-brief.md` **僅供同機中斷續跑（Handoff），不是 Delivery Verdict**；完工報告一律依 `superagent/SKILL.md` §5 由 Router 讀 `done-or-not` 寫入目標專案**主目錄** `.reports/`（非 Stage Workspace）。
 
 1. **停進程並保留現場**：對所有背景 worker 執行 `close-worker --worker <id>`（**不加** `--remove-worktree`，也**不跑** `stage-close`，保留待合併分支與未完成 stage 的 `.worktree/<stage>` 供下次續跑或審閱）。
-2. **輸出階段簡報**：彙整 `board`、`overview`、`state.json`、`board.jsonl` 與各 stage 的 `verify-gate` 結果，寫入 `.superagent/<owner>-<repo>/handoff-brief.md` 並在對話中回報：
+2. **輸出 Handoff 簡報**：彙整 `board`、`overview`、`state.json`、`board.jsonl` 與各 stage 的 `verify-gate` 結果，寫入 `.superagent/<owner>-<repo>/handoff-brief.md` 並在對話中回報：
    - **100 字以內白話總結**：已過 `verify-gate` 待合併項目、進行中待續跑項目、擱置項目與一句原因、以及新增的自動檢查或 `rules.md` 規則。
    - **待使用者拍板清單**：每項決定附推薦選項、證據路徑（`report`／`logs`）、風險，以及批准後可直接執行的具體指令（如 `git -C <path> merge ...`）。
    - **下次續跑切入點**：重開機後直接接續的 stage 編號與對應 worktree 分支。
    - 不確定的一律寫 `'unknown'`，絕不瞎猜。
 
-### B. 階段正式結案與磁碟清理（`stage-close` 觸發條件）
+### B. Stage Closure（`stage-close` 觸發條件與磁碟清理）
 
-`stage-close` 會歸檔 stage 並**預設自動移除 `.worktree/<stage>`**（不刪 git 分支；有未提交髒檔時會以 `WORKTREE_DIRTY` 擋下）：
+`stage-close` 會歸檔 stage 並**預設自動移除 `.worktree/<stage>`**（不刪 git 分支；有未提交髒檔時會以 `WORKTREE_DIRTY` 擋下）。**開 PR 時絕不觸發 `stage-close`**，僅於以下條件與所有前置條件全過後執行：
 
-- **正常結案（免 `--owner-ack`）**：Owner 已批准並完成合併（或確認不再於本機 worktree 修改），且該 stage 已過 `verify-gate --commit`（不帶 `--commit` 的 gate 不算）、無活著的 worker → 立即執行 `stage-close --stage <s>`。
+- **正常結案（免 `--owner-ack`）**：Owner 已確認合併（或確認不再於該 Workspace 修改），且該 stage 已過 `verify-gate --commit`（不帶 `--commit` 的 gate 不算）、無活著的 worker、無未解 Objection／待確認 Ruling → 執行 `stage-close --stage <s>`。
 - **棄置結案（必帶 `--owner-ack "<原因>"`）**：Arena 落選候選、達 `ROUND_LIMIT` 決定放棄、或 Owner 裁定取消 → 先 `close-worker` 再執行 `stage-close --stage <s> --owner-ack "<原因>"`（若有未提交髒檔加 `--force-remove-worktree`）。
