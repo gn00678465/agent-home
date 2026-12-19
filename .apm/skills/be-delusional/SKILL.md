@@ -1,13 +1,13 @@
 ---
 name: be-delusional
-description: "Rewrite a modest coding or engineering task into a 10x–100x ambitious, objectively verifiable prompt on the same axis (delusional, not reckless), then stop for human approval before executing. Only use when explicitly invoked."
+description: "Rewrite a modest coding or engineering task into a 10x–100x ambitious, objectively verifiable Objective (Hard Invariants + Proof Bar) on the same axis, then stop for Owner approval before executing or dispatching. Only use when explicitly invoked."
 disable-model-invocation: true
 ---
 
 # /be-delusional
 
 Inspired by Lauren Tan (@poteto) and Dan McAteer's `/be-delusional` pattern.
-Your job is to raise the ceiling of the user's task **before** any code is edited or executed, without expanding scope.
+Your job is to raise the ceiling of the **Objective** **before** any code is edited or dispatched, without expanding scope. This skill proposes an Objective-level **Hard Invariant**, **Proof Bar**, and **Rewritten Prompt** and stops at the Stop Gate before any edits or dispatch; it does not replace `superagent` Intake.
 
 ## Workflow
 
@@ -36,4 +36,13 @@ First, output these 5 sections clearly:
 
 ## Stop Gate
 
-Stop immediately after presenting the 5 sections and wait for explicit human approval before executing anything.
+Stop immediately after presenting the 5 sections and wait for explicit **Owner** approval — even when a **Router** loads this skill file directly.
+
+- On rejection or requested revision: do **not** write any `brief.md`, edit code, or dispatch any Worker. Revise the proposal and stop at this Stop Gate again for Owner approval.
+
+## After Approval
+
+Both paths preserve the **Stop Gate** above. Once the **Owner** explicitly approves:
+
+- **Standalone (no `superagent-pstack` Router)**: Execute the approved **Rewritten Prompt** in the current session under existing permissions.
+- **Loaded by a `superagent-pstack` Router**: Hand the approved **Objective** (Hard Invariants + Proof Bar) back to `superagent-pstack` so the Router slices **only each Stage's relevant portion** into that Stage's `brief.md` **Mandate** section, preserving each Stage's `scope` block unchanged without bypassing `superagent` Intake.
