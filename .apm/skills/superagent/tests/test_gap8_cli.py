@@ -266,17 +266,21 @@ class ReviewBriefAndNativeGuardTests(Base):
         rc = self.run_cli("stage-new", "--stage", "s-confirm-only", "--goal", "g", "--confirm")
         self.assertEqual(rc, 1)
 
-    def test_dispatch_effort_override_rejected(self) -> None:
-        """#8 P2-3: dispatch --effort differing from role config is rejected (prevents mid-stage cache invalidation)."""
+    def test_dispatch_role_field_overrides_rejected_without_launching_backend(self) -> None:
+        """#8 P1: dispatch --model/--ade/--cli/--effort differing from role config are rejected without launching backend."""
         self.assertEqual(
             self.run_cli("set-role", "--stage", "s1", "--role", "impl", "--kind", "write",
-                         "--ade", "native", "--cli", "claude", "--model", "opus", "--effort", "high", "--confirm"),
+                         "--ade", "hc", "--cli", "claude", "--model", "opus", "--effort", "high", "--confirm"),
             0,
         )
-        out = self._out("eff_err.json")
-        rc = self.run_cli("dispatch", "--stage", "s1", "--role", "impl", "--effort", "medium", "--output", str(out))
-        self.assertEqual(rc, 1)
-        self.assertEqual(json.loads(out.read_text(encoding="utf-8"))["error_code"], "EFFORT_OVERRIDE_FORBIDDEN")
+        for flag, val in (("--effort", "medium"), ("--model", "sonnet"), ("--ade", "native"), ("--cli", "codex")):
+            with self.subTest(flag=flag, val=val):
+                out = self._out(f"ovr_{flag.lstrip('-')}.json")
+                with mock.patch("sa.commands.run_cmd") as m_run:
+                    rc = self.run_cli("dispatch", "--stage", "s1", "--role", "impl", flag, val, "--output", str(out))
+                self.assertEqual(rc, 1)
+                self.assertEqual(json.loads(out.read_text(encoding="utf-8"))["error_code"], "ROLE_OVERRIDE_FORBIDDEN")
+                m_run.assert_not_called()
 
 
 if __name__ == "__main__":

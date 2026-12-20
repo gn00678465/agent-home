@@ -172,15 +172,6 @@ def cmd_dispatch(args: argparse.Namespace) -> int:
     ade = args.ade or role_cfg.get("ade")
     cli = args.cli or role_cfg.get("cli")
     model = args.model if args.model is not None else role_cfg.get("model")
-    if args.effort is not None and role_cfg.get("effort") and args.effort != role_cfg.get("effort"):
-        return emit(
-            args,
-            {"ok": False, "error_code": "EFFORT_OVERRIDE_FORBIDDEN", "role": args.role,
-             "role_effort": role_cfg.get("effort"), "requested_effort": args.effort},
-            [f"Error [EFFORT_OVERRIDE_FORBIDDEN]: role '{args.role}' has effort={role_cfg.get('effort')!r}; "
-             "do not override effort via `dispatch --effort` mid-stage (set effort before dispatch via `set-role`)."],
-            exit_code=1,
-        )
     effort = args.effort if args.effort is not None else role_cfg.get("effort")
     if role_cfg.get("kind") == "review" and ade == "native":
         return emit(
@@ -188,6 +179,20 @@ def cmd_dispatch(args: argparse.Namespace) -> int:
             {"ok": False, "error_code": "NATIVE_REVIEW_FORBIDDEN", "role": args.role, "kind": "review", "ade": "native"},
             [f"Error [NATIVE_REVIEW_FORBIDDEN]: role '{args.role}' (kind=review) cannot dispatch on ade='native' "
              "(native cannot receive ruling-ack pushes and shares the Router's vendor; use hc or orca)."],
+            exit_code=1,
+        )
+    override_diffs = {
+        k: {"role": role_cfg.get(k), "requested": getattr(args, k, None)}
+        for k in ("ade", "cli", "model", "effort")
+        if getattr(args, k, None) is not None and role_cfg.get(k) and getattr(args, k) != role_cfg.get(k)
+    }
+    if override_diffs:
+        fields = ", ".join(sorted(override_diffs))
+        return emit(
+            args,
+            {"ok": False, "error_code": "ROLE_OVERRIDE_FORBIDDEN", "role": args.role, "overrides": override_diffs},
+            [f"Error [ROLE_OVERRIDE_FORBIDDEN]: cannot override confirmed role '{args.role}' field(s) ({fields}) via "
+             "`dispatch`; update the role with `set-role --confirm` before dispatching."],
             exit_code=1,
         )
     if str(stage_rec.get("status", "")).startswith("halted"):
@@ -363,11 +368,12 @@ def cmd_dispatch(args: argparse.Namespace) -> int:
 
     def _clear_reservation(srec: dict[str, Any], decrement_count: bool) -> None:
         pending = srec.get("pending_dispatches")
-        if isinstance(pending, dict):
-            pending.pop(res_token, None)
-            if not pending:
-                srec.pop("pending_dispatches", None)
-        if decrement_count:
+        removed = pending.pop(res_token, None) if isinstance(pending, dict) else None
+        if isinstance(pending, dict) and not pending:
+            srec.pop("pending_dispatches", None)
+        # Only decrement dispatch_counts if THIS call actually removed its own reservation;
+        # if reap_stale_reservations() already reaped it, do not double-decrement!
+        if decrement_count and removed is not None:
             dc = srec.get("dispatch_counts")
             if isinstance(dc, dict) and count_key in dc:
                 new_val = max(0, int(dc[count_key]) - 1)

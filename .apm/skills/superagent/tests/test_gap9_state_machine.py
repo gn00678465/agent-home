@@ -450,6 +450,74 @@ class Spec01And05bTests(Gap9Base):
         archived = json.loads((self.repo.archive_dir("s1") / "stage.json").read_text(encoding="utf-8"))
         self.assertTrue(archived["closed"].get("worktrees_kept"))
 
+    def test_reaped_stale_dispatch_does_not_double_decrement_dispatch_count(self) -> None:
+        """#9 P1 (Codex): A expires -> B reaps A & dispatches (count=1) -> A returns DISPATCH_STALE -> count stays 1, C hits DISPATCH_LIMIT."""
+        self.set_config(max_dispatches_per_round=1)
+        self.run_cli("set-role", "--stage", "s1", "--role", "hcw", "--kind", "write",
+                     "--ade", "hc", "--cli", "claude", "--model", "opus", "--effort", "high", "--confirm")
+
+        b_called = False
+
+        def launch_hook(cmd, **kwargs):
+            nonlocal b_called
+            if not b_called:
+                b_called = True
+                # Expire A's reservation so B reaps it and takes the sole slot.
+                with self.repo.lock():
+                    st = self.repo.load_state()
+                    for info in (st["stages"]["s1"].get("pending_dispatches") or {}).values():
+                        info["deadline"] = "2020-01-01T00:00:00Z"
+                    self.repo.save_state(st)
+                # B dispatches cleanly and consumes the 1/1 slot.
+                rc_b = self.run_cli("dispatch", "--stage", "s1", "--role", "hcw", "--name", "hcw-b")
+                self.assertEqual(rc_b, 0)
+            return {"ok": True, "stdout": "started\n", "stderr": "", "code": 0}
+
+        out_a = Path(self.tmp.name) / "a_stale.json"
+        with mock.patch("sa.commands.run_cmd", side_effect=launch_hook), \
+                mock.patch("sa.adaptors.hc_adaptor.HcAdaptor.stop", return_value={"ok": True}):
+            rc_a = self.run_cli("dispatch", "--stage", "s1", "--role", "hcw", "--name", "hcw-a", "--output", str(out_a))
+        self.assertEqual(rc_a, 1)
+        self.assertEqual(json.loads(out_a.read_text(encoding="utf-8"))["error_code"], "DISPATCH_STALE")
+        # Count must still be 1 (NOT decremented to 0 by A's finally block).
+        self.assertEqual(self.repo.load_state()["stages"]["s1"]["dispatch_counts"]["1:1:hcw"], 1)
+        # C must hit DISPATCH_LIMIT (exit 2) without launching backend.
+        out_c = Path(self.tmp.name) / "c_lim.json"
+        with mock.patch("sa.commands.run_cmd") as m_c:
+            rc_c = self.run_cli("dispatch", "--stage", "s1", "--role", "hcw", "--name", "hcw-c", "--output", str(out_c))
+        self.assertEqual(rc_c, 2)
+        self.assertEqual(json.loads(out_c.read_text(encoding="utf-8"))["error_code"], "DISPATCH_LIMIT")
+        m_c.assert_not_called()
+
+    def test_s5_rerun_skips_worktree_when_branch_changed(self) -> None:
+        """#9 P2-1: If a worktree path now checks out a different branch, stage-close rerun skips removing it."""
+        self.assertEqual(self.run_cli("dispatch", "--stage", "s1", "--role", "impl",
+                                      "--create-worktree-branch", "feat/s1-orig"), 0)
+        wid = next(iter(self.repo.load_members()["workers"]))
+        wt_path = Path(self.repo.load_members()["workers"][wid]["workdir"])
+        self.assertEqual(self.run_cli("close-worker", "--worker", wid), 0)
+        self.assertEqual(self.pass_gate()[0], 0)
+
+        # First close fails worktree remove -> stays closed with worktrees_pending recording branch feat/s1-orig.
+        orig_run = sa_stage.run_cmd
+
+        def fail_remove(cmd, **kwargs):
+            if cmd[:4] == ["git", "-C", str(self.repo.project), "worktree"] and "remove" in cmd:
+                return {"ok": False, "stdout": "", "stderr": "locked", "code": 1}
+            return orig_run(cmd, **kwargs)
+
+        with mock.patch("sa.stage.run_cmd", side_effect=fail_remove):
+            rc1, res1 = self.close_stage()
+        self.assertEqual((rc1, res1["error_code"]), (1, "WORKTREE_REMOVE_FAILED"))
+
+        # Switch the worktree to a different branch (simulating another stage reusing the path).
+        subprocess.run(["git", "-C", str(wt_path), "checkout", "-b", "feat/other-stage"],
+                       check=True, capture_output=True)
+        rc2, res2 = self.close_stage()
+        self.assertEqual((rc2, res2["ok"]), (0, True))
+        self.assertTrue(wt_path.exists(), "worktree on another branch must NOT be deleted")
+        self.assertTrue(any("branch changed" in n for n in res2.get("notes", [])))
+
 
 if __name__ == "__main__":
     unittest.main()

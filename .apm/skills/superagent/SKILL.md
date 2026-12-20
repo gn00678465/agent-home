@@ -270,7 +270,7 @@ Router 停在對話框時，hc 會拒收推送。提問框（hc 回報 `blocked`
 1. 移除該階段獨占的乾淨 linked git worktree（除非指定 `--keep-worktree`），並執行 `git worktree prune`；若 `<專案>/.worktree/` 已空則順手移除空目錄。若任一 worktree 移除失敗，階段維持 `closed`（`tidied: false`，回 `WORKTREE_REMOVE_FAILED`、exit 1）不歸檔，重跑 `stage-close` 時會核對歸屬並僅重試尚未移除的 worktree。
 2. 從 members 移出這個階段的 worker。
 3. 把 `stages/<s>/` 搬到 `archive/<s>/files/`。
-4. 把階段紀錄寫成 `archive/<s>/stage.json`（含 `worktrees_removed`）。
+4. 把階段紀錄寫成 `archive/<s>/stage.json`（含 `worktrees_removed`，帶 `--keep-worktree` 時記於 `worktrees_kept`）。
 5. 從 state 刪掉這個階段。
 
 每一步都看現有檔案決定要不要做。中途中斷時，重跑同一行 `stage-close` 就會補完。重跑不再檢查前置條件。重跑帶的 `--owner-ack` 不會改掉已記的裁定，輸出會註明忽略了它。`board.jsonl` 不動，seq 和讀取游標照舊。
@@ -300,7 +300,7 @@ Router 停在對話框時，hc 會拒收推送。提問框（hc 回報 `blocked`
 - 修正輪的日誌沒加 `r<n>_` 前綴。`verify-gate` 找不到本輪日誌，回報 `logs_present` 失敗；在 brief 裡寫清楚日誌檔名。
 - 審查沒過卻沒跑 `next-round` 就派 `fix`。round 停在原地，`verify-gate` 會去看上一輪的日誌，上限也擋不住。
 - 回覆 `objection` 沒帶 `--reply-to <seq>`，導致 `verify-gate` 仍判 `unresolved_objections` 失敗；或是想駁回 `VERDICT: FAIL` 直接合併卻沒對原 reviewer 發 `ruling` 確認，被 `verify-gate --commit` 擋下。
-- 沒有先在這個階段 `set-role` 就派工，`dispatch` 會回 `ROLE_UNDEFINED`。角色的 model 或 effort 是空的，則回 `ROLE_UNPINNED`。用 `--cli` 換 CLI 時要同時給 `--model`。
+- 沒有先在這個階段 `set-role` 就派工，`dispatch` 回 `ROLE_UNDEFINED`；缺 model／effort 回 `ROLE_UNPINNED`；覆寫已確認角色的 `ade`/`cli`/`model`/`effort` 回 `ROLE_OVERRIDE_FORBIDDEN`（請走 `set-role --confirm`）。派工預留進行中時 `next-round`/`reset-stage` 回 `DISPATCH_IN_FLIGHT`，途中階段異動則派工中止回 `DISPATCH_STALE`；派工失敗後已清掉的 `last_gate` 不還原，須重跑 `verify-gate`。
 - Router 換了 terminal 卻沒再跑 `init`。推送會送到舊的端點。
 - brief 只用散文寫允許範圍，沒有 `scope` 區塊。`verify-gate --commit` 回 `scope` 失敗。
 - 修正輪換了 commit 卻沿用舊的 `acceptance.json`。`served_commit` 對不上，`verify-gate --commit` 擋下，要重新部署再驗收。
