@@ -499,6 +499,7 @@ class Spec01And05bTests(Gap9Base):
         self.assertEqual(self.pass_gate()[0], 0)
 
         # First close fails worktree remove -> stays closed with worktrees_pending recording branch feat/s1-orig.
+        from sa import stage as sa_stage
         orig_run = sa_stage.run_cmd
 
         def fail_remove(cmd, **kwargs):
