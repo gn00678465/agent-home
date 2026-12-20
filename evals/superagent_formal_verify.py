@@ -159,12 +159,10 @@ class StageState:
     worktree_exists: bool       # linked worktree present on disk
     worktree_dirty: bool        # uncommitted files in worktree
     wt_remove_blocked: bool     # transient OS/file lock blocking git worktree remove
+    kept_worktree: bool         # Owner explicitly passed --keep-worktree on stage-close
     pr_exists: bool             # PR opened on GitHub
     pr_redline_ack: bool        # Owner Red-Line Approval granted for PR
     pr_merged: bool             # Owner confirmed PR merged
-    # Ghost / audit variables for invariant checking (never alter guard logic)
-    orphaned_worktree_after_archive: bool = False
-    stopped_closed_without_ack: bool = False
 
 
 def gate_closable(s: StageState) -> bool:
@@ -209,7 +207,7 @@ def stage_next(s: StageState) -> Iterable[Transition]:
             )
             yield Transition(
                 "stage-close(--keep-worktree)",
-                dataclasses.replace(s, phase="archived", wt_remove_blocked=False),
+                dataclasses.replace(s, phase="archived", wt_remove_blocked=False, kept_worktree=True),
                 requires_owner=True,
             )
         else:
@@ -762,7 +760,7 @@ def main() -> int:
         unresolved_obj=False, pending_ruling_ack=False, unaddressed_fail=False,
         user_visible=False, acceptance_valid=False, gate_pass=False,
         gate_round=0, gate_attempt=0, worktree_exists=False,
-        worktree_dirty=False, wt_remove_blocked=False, pr_exists=False,
+        worktree_dirty=False, wt_remove_blocked=False, kept_worktree=False, pr_exists=False,
         pr_redline_ack=False, pr_merged=False,
     )
     states_a, adj_a, parent_a = explore_model(init_a, stage_next)
@@ -781,7 +779,9 @@ def main() -> int:
         "S4_ClosedNoLiveWorkers": lambda s: (s.phase not in ("closed", "archived")) or (
             not s.workers_live and not s.unresolved_obj and not s.pending_ruling_ack
         ),
-        "S5_NoOrphanedWorktreeOnArchive": lambda s: not s.orphaned_worktree_after_archive,
+        "S5_NoOrphanedWorktreeOnArchive": lambda s: (
+            (s.phase != "archived") or (not s.worktree_exists) or s.kept_worktree
+        ),
     }
 
     print("\n  Safety Invariants:")
