@@ -1755,11 +1755,13 @@ class StageClose(Base):
         self.assertFalse(self.repo.archive_dir("s1").exists())
         self.assertEqual(self.close("--owner-ack", "Owner 接受未過的 gate")[0], 0)
         self.assertEqual(json.loads((self.repo.archive_dir("s1") / "stage.json").read_text(encoding="utf-8"))["closed"]["owner_ack"], "Owner 接受未過的 gate")
-        # A halted stage closes without a gate or an Owner ruling.
+        # A halted stage requires a non-empty --owner-ack to close (SPEC-01).
         self.run_cli("stage-new", "--stage", "s2", "--goal", "g", "--base", "HEAD")
         for _ in range(3):
             self.run_cli("reset-stage", "--stage", "s2", "--reason", "gap")
-        self.assertEqual(self.run_cli("stage-close", "--stage", "s2"), 0)
+        self.assertEqual(self.run_cli("stage-close", "--stage", "s2"), 1)
+        self.assertEqual(self.run_cli("stage-close", "--stage", "s2", "--owner-ack", "   "), 1)
+        self.assertEqual(self.run_cli("stage-close", "--stage", "s2", "--owner-ack", "Owner 裁定結束"), 0)
 
     def test_close_moves_only_this_stage_and_keeps_board(self) -> None:
         self.run_cli("stage-new", "--stage", "s2", "--goal", "g", "--base", "HEAD")
@@ -1975,18 +1977,30 @@ class StageCloseInterrupted(Base):
                     self.assertEqual(self.repo.board.read_bytes(), self.board_bytes)
 
     def test_a_close_during_the_dispatch_launch_keeps_the_worker_off_the_stage(self) -> None:
-        # dispatch launches the backend unlocked; the stage-close that runs meanwhile must still win.
+        # Gap #9: dispatch reserves an in-flight slot and clears last_gate before launch,
+        # so a normal stage-close during launch is rejected (STAGE_NOT_CLOSABLE).
+        # If the stage is nevertheless closed mid-launch, dispatch still refuses with STAGE_CLOSED
+        # and keeps the worker off the stage while releasing its reservation.
         cls = type(get_adaptor("native"))
         real = cls.launch
+        close_rc: list[int] = []
 
         def launch(adaptor: object, req: LaunchRequest) -> object:
-            self.assertEqual(self.run_cli("stage-close", "--stage", "s1"), 0)
+            close_rc.append(self.run_cli("stage-close", "--stage", "s1"))
+            with self.repo.lock():
+                st = self.repo.load_state()
+                st["stages"]["s1"]["closed"] = {"at": "2026-01-01T00:00:00Z", "owner_ack": "forced", "workers": {}}
+                self.repo.save_state(st)
             return real(adaptor, req)
 
         with mock.patch.object(cls, "launch", launch):
             code, res = self.cli("dispatch", "--stage", "s1", "--role", "impl", "--name", "late")
+        self.assertEqual(close_rc, [1])
         self.assertEqual((code, res.get("error_code")), (1, "STAGE_CLOSED"))
         self.assertNotIn("late", self.repo.load_members()["workers"])
+        st = self.repo.load_state()["stages"]["s1"]
+        self.assertNotIn("pending_dispatches", st)
+        self.assertEqual(st.get("dispatch_seq"), 1)
         self.assertEqual(self.repo.board.read_bytes(), self.board_bytes)
 
     def test_stage_new_force_works_before_the_decision(self) -> None:

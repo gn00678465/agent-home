@@ -75,6 +75,7 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--create-worktree-branch")
     sp.add_argument("--base")
     sp.add_argument("--watch-log", action="append")
+    sp.add_argument("--owner-ack", help="Owner ruling to override max_dispatches_per_round for this (stage, attempt, round, role)")
     sp.add_argument("--dry-run", action="store_true")
 
     sp = add("post", cmd_post, "Append a board post and push a notice to each recipient")

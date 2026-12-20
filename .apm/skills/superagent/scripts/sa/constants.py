@@ -64,5 +64,8 @@ DEFAULT_MAX_STAGE_RESETS = 2
 DEFAULT_MAX_REVIEW_ROUNDS = 3
 ROUND_LIMIT_STATUS = "round_limit"
 
+# Max dispatches per (stage, attempt, round, role) before requiring Owner --owner-ack (prevents autonomous dispatch loops).
+DEFAULT_MAX_DISPATCHES_PER_ROUND = 3
+
 # Round 1 logs have no prefix (or r1_); round n >= 2 writes r<n>_*.log, as in the fix brief template.
 ROUND_LOG_RE = re.compile(r"r(\d+)_")

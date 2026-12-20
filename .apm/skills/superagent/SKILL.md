@@ -159,7 +159,7 @@ superagent.py dispatch --project $P --stage 01-x --role impl --marker "IMPL DONE
 - 自動啟動 `watch` 迴圈。Router 在 Orca 時開一個 Orca terminal 來跑，其他情況用 hc 背景 terminal。
 - 角色是 `native` 時，輸出 `native_spawn.prompt`。Router 用自己的 subagent 工具把它原樣交給 subagent。
 
-`dispatch` 輸出的 `Report:` 就是這次的報告路徑，`verify-gate --report` 用它。同一個角色再派一次（例如關掉卡死的 worker 後重派）時，報告依序改成 `report-<角色>-r2.md`、`-r3.md`，舊報告保留，它的完成標記也不會讓 `watch` 把新 worker 當成已完成。`--report` 指定的檔案已經存在時，`dispatch` 回 `REPORT_EXISTS`。
+`dispatch` 輸出的 `Report:` 就是這次的報告路徑，`verify-gate --report` 用它。同一個角色再派一次（例如關掉卡死的 worker 後重派）時，報告依序改成 `report-<角色>-r2.md`、`-r3.md`，舊報告保留，它的完成標記也不會讓 `watch` 把新 worker 當成已完成。同一 `(stage, attempt, round, role)` 預設最多派工 `max_dispatches_per_round` 次（預設 3），超過回 `DISPATCH_LIMIT`（exit 2），需 Owner 附 `--owner-ack "<理由>"` 解鎖。`--report` 指定的檔案已經存在時，`dispatch` 回 `REPORT_EXISTS`。
 
 worker 執行 `post --kind done` 時，會先在本地檢查完成標記與佔位符；非 `review` 角色還會檢查本輪既有日誌的 `exit=`（空日誌不擋，避免誤擋 `brief`；特殊情況可加 `--skip-check`）。沒過會直接在 worker 端 exit 1 退件，不會送進 board。
 
@@ -222,7 +222,7 @@ Router 停在對話框時，hc 會拒收推送。提問框（hc 回報 `blocked`
 
 ### `verify-gate --commit` 的範圍與驗收檢查
 
-只有帶 `--commit` 的 gate 會寫進 `state.json` 的 `last_gate`，`stage-close` 只認這筆。不帶 `--commit` 的 gate 照樣可跑，結果只印出來，不會蓋掉帶 commit 的結果。gate 執行期間若 stage 的 `user_visible`、`attempt`、`base` 或 `brief.md` 內容變了（例如有人跑了 `mark-user-visible`、`reset-stage` 或 `stage-new --force`），這次結果不記錄，回 `stage_unchanged` 失敗，重跑即可。
+只有帶 `--commit` 的 gate 會寫進 `state.json` 的 `last_gate`，`stage-close` 只認這筆。不帶 `--commit` 的 gate 照樣可跑，結果只印出來，不會蓋掉帶 commit 的結果。gate 執行期間若 stage 的 `user_visible`、`attempt`、`base`、`brief.md` 內容或派工狀態（`dispatch_seq`／進行中的 `dispatch`）變了，這次結果不記錄，回 `stage_unchanged` 失敗，重跑即可。
 
 帶 `--commit` 時多兩道檢查，沒過就把原因逐行印在該項 `FAIL` 底下：
 
@@ -256,9 +256,9 @@ Router 停在對話框時，hc 會拒收推送。提問框（hc 回報 `blocked`
 
 決定收尾前，它檢查這些前置條件，不符就 exit 1，什麼都不寫：
 
-- 該階段沒有 `active` 或 `ready` 的 worker。有的話先 `close-worker`，並從它的 cleanup 輸出確認後端已停止。用了 `--skip-backend` 或停止失敗時，該 worker 的行程可能還在跑；closed 代表 Router 不再接收它的產出，所以它之後的 `post` 會被拒絕。
+- 該階段沒有 `active`、`ready` 的 worker，也沒有進行中的 `dispatch` 保留槽。有活著的 worker 時先 `close-worker`，並從它的 cleanup 輸出確認後端已停止。用了 `--skip-backend` 或停止失敗時，該 worker 的行程可能還在跑；closed 代表 Router 不再接收它的產出，所以它之後的 `post` 會被拒絕。
 - 目前 `attempt` 沒有未解的 `objection`，也沒有待確認的 `ruling`。`--owner-ack` 不能繞過這條。
-- 最後一次 `verify-gate --commit` 在目前的 round 和 attempt 通過，或階段已經 `halted`、`round_limit`。不帶 `--commit` 的 gate 不算。都不是時，Owner 裁定後加 `--owner-ack "<裁定>"`，裁定會記進收尾決定。
+- 階段若已處於 `halted` 或 `round_limit`，即使已有舊的 `verify-gate --commit` 通過紀錄，也必須附非空 `--owner-ack "<裁定>"` 才能結案。其餘開放階段須最後一次 `verify-gate --commit` 在目前的 round 和 attempt 通過（不帶 `--commit` 的 gate 不算）且本輪無未處理的 `VERDICT: FAIL`；不符時須由 Owner 裁定後加 `--owner-ack "<裁定>"`，裁定會記進收尾決定。
 
 條件都符合時，`stage-close` 在 `state.json` 的階段紀錄寫入 `closed`，內含時間、`owner_ack` 和該階段的 worker 紀錄。同一次寫入也清掉指向這個階段的 `active_stage`。收尾決定只存在這裡，`archive/<s>/` 的檔案都不算。
 
@@ -266,7 +266,7 @@ Router 停在對話框時，hc 會拒收推送。提問框（hc 回報 `blocked`
 
 接著整理，依序做五步：
 
-1. 移除該階段獨占的乾淨 linked git worktree（除非指定 `--keep-worktree`），並執行 `git worktree prune`；若 `<專案>/.worktree/` 已空則順手移除空目錄。
+1. 移除該階段獨占的乾淨 linked git worktree（除非指定 `--keep-worktree`），並執行 `git worktree prune`；若 `<專案>/.worktree/` 已空則順手移除空目錄。若任一 worktree 移除失敗，階段維持 `closed`（`tidied: false`，回 `WORKTREE_REMOVE_FAILED`、exit 1）不歸檔，重跑 `stage-close` 時會核對歸屬並僅重試尚未移除的 worktree。
 2. 從 members 移出這個階段的 worker。
 3. 把 `stages/<s>/` 搬到 `archive/<s>/files/`。
 4. 把階段紀錄寫成 `archive/<s>/stage.json`（含 `worktrees_removed`）。
