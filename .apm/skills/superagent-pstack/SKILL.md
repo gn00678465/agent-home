@@ -73,17 +73,16 @@ test/**
 ````
 
 - **角色設定與派工**：
-  - 每個 stage 以 `set-role --stage <s> --role <r> --kind write|review ...` 建立角色（`model`/`effort` 不可留空）：
-    - `write` 類預設：`hc + claude opus high`
-    - `review` 類預設：`hc + codex gpt-6.1-terra high`
-  - 首次建立或變更模型／effort 時須列清單請使用者確認 `--confirm`；**若 Owner 已明說沿用角色設定，後續 stage 不再逐次確認**。
-  - 以 `dispatch --stage <s> --role <r> --marker DONE_<STAGE_ID> --create-worktree-branch feat/<stage>` 啟動（同時併發預設 2–4 個、上限 6 個）；預設自動建立在 `<目標專案>/.worktree/<stage>` 並寫入目標專案 `.git/info/exclude`，不需再建於 `agent-home` 平行路徑。
+  - 一般階段直接以 `stage-new --stage <s> --goal <g> --with-default-roles` 一次註冊 `impl`（`write`：`hc + claude opus high`）與 `review`（`review`：`hc + codex gpt-6.1-terra high`）。首次或 `config.json` `kinds` 的 `ade`/`cli`/`model`/`effort` 變更時回 exit 3（`ROLE_CONFIRM_REQUIRED`），經 Owner 確認一次補 `--confirm` 後，後續階段設定未變動即直接沿用免重問。自訂角色仍用 `set-role --confirm`。
+  - **`native` 僅限非審查角色**：`kind=review` 禁止使用 `ade=native`（`NATIVE_REVIEW_FORBIDDEN`，因無推送通道且違反跨模型審查）；`native` 僅可用於輕量 `write`/偵察角色。
+  - **`effort` 鎖定**：`effort` 由 Owner 於派工前指定（Router 僅可依風險提案，如文件小修 `medium`、核心狀態機 `high`）；工作途中不調整 `effort`，避免快取失效。
+  - 以 `dispatch --stage <s> --role <r> --marker DONE_<STAGE_ID> --create-worktree-branch feat/<stage>` 啟動（同時併發預設 2–4 個、上限 6 個）；預設自動建立在 `<目標專案>/.worktree/<stage>` 並寫入目標專案 `.git/info/exclude`。worker 指令優先使用 `python3`（`>= 3.10`），不符才退回 `uv run --no-cache`。
   - 所有交接一律透過 `board.jsonl`，由 Router 透過 `read --as router` 彙整拍板。
 
 ## 3. 執行監控、時間盒與修正迴圈
 
 - **監控與推送（對齊實測行為）**：
-  - 本機有裝 `hc` 時，`dispatch` 會自動啟動 `watch`；Router 在 Orca 時，`watch` 跑在 Orca terminal 補推（worker 當下推送若失敗由 watcher 補送，最遲約 180 秒送達）。
+  - 本機有裝 `hc` 時，`dispatch` 會自動啟動 `watch`；Router 在 Orca 時，`watch` 跑在 Orca terminal 補推（快速輪詢每 `fast_poll_sec` 2 秒檢查、同批未讀冷卻 `retry_cooldown_sec` 10 秒，完整巡檢維持 `poll_interval_sec` 180 秒）。
   - `hc + codex` 沒有 Stop hook，需依賴 `watch` 巡檢；疑似卡死先以 `diagnose --worker <id>` 檢查終端畫面與子行程樹。
   - **禁止阻塞推送**：仍有 active worker 時，Router 不可開著互動式提問框（如 `AskUserQuestion`），一律用純文字詢問。
 - **最多 3 輪（`max_review_rounds=3`）**：實作 → 審查 → Router 撰寫 `ruling_r<n>.md` → `next-round` 續派修正。修正輪的 `brief_r<n>.md` 不能放寬或改變 `scope`，gate 只認 `brief.md` 的區塊；範圍外的檔案只能由 Owner 逐檔 `--owner-ack`。偶發失敗最多重跑一次；再失敗或達 `ROUND_LIMIT`（exit 2）時原則停止該 stage（不硬推、不無限 `reset-stage`），記錄失敗指令、日誌路徑與一句擱置原因並以 `close-worker` 清理。僅在 Owner 明確核准時（如 PR review 修正），才以 `next-round --owner-ack "<理由>"` 開啟單輪 **Rule Exception**（綁定 Stage／Attempt／Round、記入 `round_history`、不影響 Attempt）。
@@ -94,7 +93,7 @@ test/**
 - `write` worker 發出 `post --kind done` 後，Router 派跨模型 `review` worker（單一或 **Gauntlet** 平行 role）讀取 `interrogate/SKILL.md` 與 `blast-radius/SKILL.md`（無 `pstack` 時走「對抗找漏洞＋實跑受波及測試」準則）：
   - 只保留實測可復現並附日誌的問題，未驗證的臆測直接移除；
   - 輸出含 `VERDICT: PASS` 或 `VERDICT: FAIL` 的 `report-<角色>.md`。
-- `review` 角色不共用實作的 `brief.md`（它的末行標記是 `DONE_<STAGE_ID>`）。Router 另寫 `stages/<stage>/brief-review.md`：唯讀、不 commit、末行單獨寫 `VERDICT: PASS` 或 `VERDICT: FAIL`。派工時進實作的同一個 worktree，不加 `--create-worktree-branch`：`dispatch --stage <s> --role <r> --worktree <目標專案>/.worktree/<stage> --brief <brief-review.md 絕對路徑> --marker "VERDICT: PASS|VERDICT: FAIL"`。
+- `review` 角色不共用實作的 `brief.md`（它的末行標記是 `DONE_<STAGE_ID>`）。`dispatch --stage <s> --role <r> --worktree <目標專案>/.worktree/<stage>` 未傳 `--brief` 時會自動產生唯讀 `stages/<stage>/brief-review.md` 並套用預設標記 `VERDICT: PASS|VERDICT: FAIL`（有特殊審查重點時再先寫 `brief-review.md` 或另傳 `--brief`）；派工進實作的同一個 worktree，不加 `--create-worktree-branch`。
 - 宣告完成前必過 `verify-gate --stage <s> --report <f> --marker <m> --commit <SHA>`，確認完成標記、無佔位符、本輪日誌皆 `exit=0`、已正確 commit、無未解 `objection` 或 `VERDICT: FAIL`、改動都在 brief 的 `scope` 區塊內，且使用者看得到的階段有對上這個 commit 的 `acceptance.json`。
 
 ## 5. 錯誤沉澱與高風險形式化驗證
@@ -107,11 +106,11 @@ test/**
 
 ## 6. 紅線審批與 PR 流程
 
-- 以下操作未經 Owner **Red-Line Approval** 絕對不做：合併到 `main`（或受保護主分支）、`git push --force`、在 `agent-home` 本身執行 `git commit`、資料庫遷移、刪除正式資料、任何花錢或對外公開（發 PR／Issue／外部推播）的操作。
+- 以下操作未經 Owner **Red-Line Approval** 絕對不做：合併到 `main`（或受保護主分支）、`git push --force`（含 `--force-with-lease`）、在 `agent-home` 本身執行 `git commit`、資料庫遷移、刪除正式資料、任何花錢或對外公開（發 PR／Issue／外部推播）的操作。
 - 碰到紅線只暫停該 stage，把最後一步前的工作（分支 commit、過 `verify-gate` 的報告與待執行指令）全部備妥，其他 stage 照常推進。
 - **Post-Verify Gate PR 順序與更新邊界**（詳見 `superagent/SKILL.md` §5）：
   1. `Verify Gate` 通過 → 先出示證據 → 取得 Owner **Red-Line Approval** → Router 核對目標 repo、Stage 分支與已驗證 commit SHA → 於該 Stage Workspace 內呼叫 `pull-request`（含 `git push -u origin HEAD`；Worker 禁止呼叫）→ 產出附 PR 連結的 **Delivery Verdict**（不需 PR 則直接產出）。
-  2. 開 PR 後**保留 Workspace**（不觸發 `stage-close`）。PR 經授權建立後，同一 Stage 分支因 PR review 修正並重過 Verify Gate 的後續一般 push **免再次授權**；`git push --force` 仍屬紅線。
+  2. 開 PR 後**保留 Workspace**（不觸發 `stage-close`）。PR 經授權建立後，同一 Stage 分支因 PR review 修正並重過 Verify Gate 的後續一般 push **免再次授權**；`git push --force`（含 `--force-with-lease`）仍屬紅線。
   3. PR review 修正消耗正常 Round（達上限用 `next-round --owner-ack "<理由>"`），產生新 commit 並重過 Verify Gate 後重新產出 Delivery Verdict。
 
 ## 7. Handoff、Delivery Verdict 與 Stage Closure

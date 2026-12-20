@@ -42,6 +42,10 @@ WATCHER = "watch"
 
 DEFAULT_WATCHDOG = {
     "poll_interval_sec": 180,
+    "fast_poll_sec": 2.0,
+    "retry_cooldown_sec": 10.0,
+    "marker_grace_sec": 30.0,
+    "max_probe_workers": 8,
     "state_stall_sec": 180,
     "prompt_stall_sec": 120,
     "silent_hang_sec": 600,
@@ -63,6 +67,9 @@ DEFAULT_MAX_STAGE_RESETS = 2
 # Round n = one write pass (impl in round 1, fix after) plus its review; no round past the cap, reset instead.
 DEFAULT_MAX_REVIEW_ROUNDS = 3
 ROUND_LIMIT_STATUS = "round_limit"
+
+# Max dispatches per (stage, attempt, round, role) before requiring Owner --owner-ack (prevents autonomous dispatch loops).
+DEFAULT_MAX_DISPATCHES_PER_ROUND = 3
 
 # Round 1 logs have no prefix (or r1_); round n >= 2 writes r<n>_*.log, as in the fix brief template.
 ROUND_LOG_RE = re.compile(r"r(\d+)_")

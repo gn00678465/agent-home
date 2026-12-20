@@ -5,8 +5,11 @@ from __future__ import annotations
 import argparse
 import contextlib
 import json
+import os
+import re
 import shutil
 import sys
+from datetime import timedelta
 from pathlib import Path
 from typing import Any
 
@@ -14,10 +17,10 @@ from .adaptors import ADAPTORS, LaunchRequest, get_adaptor
 from .ade import detect_router, ensure_watcher, is_router_live
 from .board import (EscalationRequiredError, evaluate_objections, evaluate_ruling_acks, post_message, stage_rulings,
                     worker_instructions)
-from .constants import (DEFAULT_KINDS, DEFAULT_MAX_REVIEW_ROUNDS, DEFAULT_MAX_STAGE_RESETS, DEFAULT_WATCHDOG,
-                        ROLE_NAME_RE, ROUND_LIMIT_STATUS, ROUTER)
+from .constants import (DEFAULT_KINDS, DEFAULT_MAX_DISPATCHES_PER_ROUND, DEFAULT_MAX_REVIEW_ROUNDS,
+                        DEFAULT_MAX_STAGE_RESETS, DEFAULT_WATCHDOG, ROLE_NAME_RE, ROUND_LIMIT_STATUS, ROUTER)
 from .hooks import write_claude_settings
-from .stage import display_status, local_done_check
+from .stage import display_status, local_done_check, reap_stale_reservations
 from .store import (Repo, atomic_write_json, default_worktree_path, emit, ensure_home_ignored,
                     ensure_project_worktree_excluded, hc_name, iso_str, read_json, refuse_closed, run_cmd,
                     stage_phase, utc_now)
@@ -33,13 +36,14 @@ def cmd_init(args: argparse.Namespace) -> int:
         # The script cannot ask a person: hand the defaults to the Router, which asks the Owner and reruns.
         payload = {"initialized": False, "error_code": "CONFIG_MISSING", "config_path": str(repo.config),
                    "defaults_preview": {"kinds": DEFAULT_KINDS, "max_review_rounds": DEFAULT_MAX_REVIEW_ROUNDS,
-                                        "max_stage_resets": DEFAULT_MAX_STAGE_RESETS}}
+                                        "max_stage_resets": DEFAULT_MAX_STAGE_RESETS,
+                                        "max_dispatches_per_round": DEFAULT_MAX_DISPATCHES_PER_ROUND}}
         return emit(args, payload, [f"No config at {repo.config}. Ask the Owner to confirm the write/review kind defaults (ade/cli/model/effort), "
                                     "or rerun with --use-defaults; roles are created per task with `set-role`."], exit_code=3)
     else:
         cfg = {"version": 3, "repo_key": repo.key, "project_root": str(repo.project), "max_review_rounds": DEFAULT_MAX_REVIEW_ROUNDS,
-               "max_stage_resets": DEFAULT_MAX_STAGE_RESETS, "herdr_space": "router",
-               "watchdog": dict(DEFAULT_WATCHDOG), "kinds": json.loads(json.dumps(DEFAULT_KINDS))}
+               "max_stage_resets": DEFAULT_MAX_STAGE_RESETS, "max_dispatches_per_round": DEFAULT_MAX_DISPATCHES_PER_ROUND,
+               "herdr_space": "router", "watchdog": dict(DEFAULT_WATCHDOG), "kinds": json.loads(json.dumps(DEFAULT_KINDS))}
         config_status = "created_defaults"
     with repo.lock():
         if config_status == "created_defaults":
@@ -86,7 +90,8 @@ def cmd_init(args: argparse.Namespace) -> int:
                       if v.get("ade") in ADAPTORS and ADAPTORS[v["ade"]].needs_pinned_model
                       and not (v.get("model") and v.get("effort")))
     tools = {k: v for k, v in {**{n: a.bin() for n, a in ADAPTORS.items() if a.bin()}, "claude": shutil.which("claude"),
-                               "codex": shutil.which("codex"), "agy": shutil.which("agy"), "uv": shutil.which("uv")}.items()}
+                               "codex": shutil.which("codex"), "agy": shutil.which("agy"),
+                               "python3": shutil.which("python3"), "uv": shutil.which("uv")}.items()}
     payload = {"initialized": True, "config_status": config_status, "repo_key": repo.key, "dir": str(repo.dir),
                "router": router, "gitignore": ignore, "unpinned_roles": unpinned, "legacy_roles_moved": legacy_moved,
                "detected_tools": tools, "config": cfg}
@@ -103,8 +108,52 @@ def cmd_init(args: argparse.Namespace) -> int:
 
 
 
+AUTO_REVIEW_TAG_RE = re.compile(r"^<!-- superagent-auto-review attempt=(\d+) base=([^\s>]+) -->")
+
+
+def default_review_brief_text(stage: str, stage_rec: dict[str, Any], project: Path) -> str:
+    """Standard read-only review brief generated when dispatching a review role without --brief."""
+    impl_brief = stage_rec.get("brief_path") or ""
+    goal = stage_rec.get("goal") or ""
+    base = stage_rec.get("base") or "HEAD"
+    attempt = int(stage_rec.get("attempt", 1))
+    return (
+        f"<!-- superagent-auto-review attempt={attempt} base={base} -->\n"
+        f"# 階段 {stage}：跨模型獨立審查 Brief\n\n"
+        f"## 審查目標與參考\n"
+        f"- **目標**：{goal}\n"
+        f"- **起點（base）**：`{base}`\n"
+        f"- **專案目錄**：`{project}`\n"
+        f"- **實作合約參考**：`{impl_brief}`（僅供核對 Mandate、不變量與 `scope` 區塊）\n\n"
+        f"## 唯讀規則\n"
+        f"- 本角色為**唯讀審查**：不可修改程式碼、不可執行 `git commit` / `git push`，僅能執行唯讀檢查與測試指令。\n"
+        f"- 所有 P1／P2 問題須附觸發路徑、重現指令或契約依據，並說明影響；未驗證的臆測直接移除。\n\n"
+        f"## 報告與完成標記\n"
+        f"- 報告路徑與回報指令見你的 prompt 檔。\n"
+        f"- 報告最後一行必須單獨寫 `VERDICT: PASS` 或 `VERDICT: FAIL`（不可加其他字元）。\n"
+    )
+
+
+def _needs_review_brief_refresh(brief: Path, stage_rec: dict[str, Any]) -> bool:
+    """Refresh auto-generated brief-review.md if attempt/base changed; preserve hand-written files."""
+    if not brief.exists():
+        return True
+    first_line = brief.read_text(encoding="utf-8", errors="replace").splitlines()[:1]
+    m = AUTO_REVIEW_TAG_RE.match(first_line[0]) if first_line else None
+    if not m:
+        return False
+    cur_attempt = str(int(stage_rec.get("attempt", 1)))
+    cur_base = str(stage_rec.get("base") or "HEAD")
+    return m.group(1) != cur_attempt or m.group(2) != cur_base
+
+
 def cmd_dispatch(args: argparse.Namespace) -> int:
     repo = Repo(args.project)
+    raw_ack = getattr(args, "owner_ack", None)
+    owner_ack = raw_ack.strip() if isinstance(raw_ack, str) else None
+    if raw_ack is not None and not owner_ack:
+        print("Error: --owner-ack must be non-empty", file=sys.stderr)
+        return 1
     cfg = repo.load_config()
     state = repo.load_state()
     stage_rec = (state.get("stages") or {}).get(args.stage)
@@ -124,6 +173,28 @@ def cmd_dispatch(args: argparse.Namespace) -> int:
     cli = args.cli or role_cfg.get("cli")
     model = args.model if args.model is not None else role_cfg.get("model")
     effort = args.effort if args.effort is not None else role_cfg.get("effort")
+    if role_cfg.get("kind") == "review" and ade == "native":
+        return emit(
+            args,
+            {"ok": False, "error_code": "NATIVE_REVIEW_FORBIDDEN", "role": args.role, "kind": "review", "ade": "native"},
+            [f"Error [NATIVE_REVIEW_FORBIDDEN]: role '{args.role}' (kind=review) cannot dispatch on ade='native' "
+             "(native cannot receive ruling-ack pushes and shares the Router's vendor; use hc or orca)."],
+            exit_code=1,
+        )
+    override_diffs = {
+        k: {"role": role_cfg.get(k), "requested": getattr(args, k, None)}
+        for k in ("ade", "cli", "model", "effort")
+        if getattr(args, k, None) is not None and role_cfg.get(k) and getattr(args, k) != role_cfg.get(k)
+    }
+    if override_diffs:
+        fields = ", ".join(sorted(override_diffs))
+        return emit(
+            args,
+            {"ok": False, "error_code": "ROLE_OVERRIDE_FORBIDDEN", "role": args.role, "overrides": override_diffs},
+            [f"Error [ROLE_OVERRIDE_FORBIDDEN]: cannot override confirmed role '{args.role}' field(s) ({fields}) via "
+             "`dispatch`; update the role with `set-role --confirm` before dispatching."],
+            exit_code=1,
+        )
     if str(stage_rec.get("status", "")).startswith("halted"):
         return emit(args, {"ok": False, "error_code": "STAGE_HALTED", "stage": args.stage, "halt": stage_rec.get("halt")},
                     [f"Error: stage '{args.stage}' is halted; Owner must rule via `reset-stage --owner-ack`."], exit_code=1)
@@ -145,24 +216,21 @@ def cmd_dispatch(args: argparse.Namespace) -> int:
         return emit(args, {"ok": False, "error_code": invalid, "ade": ade}, [f"Error: {invalid} ({ade})"], exit_code=1)
 
     sdir = repo.stage_dir(args.stage)
-    brief = Path(args.brief).resolve() if args.brief else Path(stage_rec["brief_path"])
+    role_kind = role_cfg.get("kind", "write")
+    if args.brief:
+        brief = Path(args.brief).resolve()
+    elif role_kind == "review":
+        brief = sdir / "brief-review.md"
+        if not args.dry_run and _needs_review_brief_refresh(brief, stage_rec):
+            brief.parent.mkdir(parents=True, exist_ok=True)
+            brief.write_text(default_review_brief_text(args.stage, stage_rec, repo.project), encoding="utf-8")
+    else:
+        brief = Path(stage_rec["brief_path"])
     if not brief.exists() and not args.dry_run:
         print(f"Error: brief file does not exist: {brief}", file=sys.stderr)
         return 1
-    members = repo.load_members()
-    taken = {w.get("report_path") for w in (members.get("workers") or {}).values()}
-    if args.report:
-        report = Path(args.report).resolve()
-        if report.exists() or str(report) in taken:
-            return emit(args, {"ok": False, "error_code": "REPORT_EXISTS", "report": str(report)},
-                        [f"Error: report {report} already exists or belongs to another worker; "
-                         "omit --report to get a fresh numbered path."], exit_code=1)
-    else:
-        report = fresh_report_path(sdir, args.role, taken)
+    expected_marker = args.marker or ("VERDICT: PASS|VERDICT: FAIL" if role_kind == "review" else None)
     wid = hc_name(args.name or f"{args.role}-{args.stage}")
-    if wid in (members.get("workers") or {}) and members["workers"][wid].get("status") in ("active", "ready"):
-        print(f"Error: worker '{wid}' is still {members['workers'][wid]['status']}; close it or pass --name", file=sys.stderr)
-        return 1
 
     # An ADE that makes its own worktree is launched from the project; the path it picks is read back from its output.
     own_worktree = bool(args.create_worktree_branch) and adaptor.creates_worktree
@@ -175,74 +243,237 @@ def cmd_dispatch(args: argparse.Namespace) -> int:
         workdir = default_worktree_path(repo.project, args.stage)
     else:
         workdir = repo.project
-    if args.create_worktree_branch and not args.dry_run and not adaptor.creates_worktree:
-        if workdir.is_relative_to((repo.project / ".worktree").resolve()):
-            ensure_project_worktree_excluded(repo.project)
-        workdir.parent.mkdir(parents=True, exist_ok=True)
-        wt = run_cmd(["git", "-C", str(repo.project), "worktree", "add", "-b", args.create_worktree_branch,
-                      str(workdir), args.base or "HEAD"], timeout=30.0)
-        if not wt["ok"]:
-            return emit(args, {"ok": False, "error_code": "WORKTREE_ERROR", "stderr": wt["stderr"]},
-                        [f"Failed to create worktree: {wt['stderr'].strip()}"], exit_code=1)
 
-    attempt = int(stage_rec.get("attempt", 1))
-    prior_rulings = stage_rulings(repo.read_board(), stage_rec, args.stage, attempt)
-    instructions = worker_instructions(
-        repo, wid, args.role, brief, report,
-        role_kind=role_cfg.get("kind", "write"), prior_rulings=prior_rulings,
-    )
-    prompt_file = sdir / f"{wid}.prompt.md"
-    if not args.dry_run:
-        prompt_file.parent.mkdir(parents=True, exist_ok=True)
-        prompt_file.write_text(instructions, encoding="utf-8")
     # Only claude takes a per-run Stop hook (codex needs a trusted hooks.json, agy has none); others rely on watch.
     stop_hook = adaptor.passes_cli_args and cli == "claude"
+    prompt_file = sdir / f"{wid}.prompt.md"
     settings_file = sdir / f"{wid}.settings.json" if stop_hook else None
-    if settings_file and not args.dry_run:
-        write_claude_settings(repo, wid, settings_file)
-    space = cfg.get("herdr_space")
-    if space == "router":
-        space = (members.get("router") or {}).get("herdr_space")
-    plan = adaptor.launch(LaunchRequest(wid=wid, role=args.role, stage=args.stage, workdir=workdir, prompt_file=prompt_file,
-                                        instructions=instructions, cli=cli, model=model, effort=effort,
-                                        extra_dirs=[repo.dir], herdr_space=space, branch=args.create_worktree_branch,
-                                        settings_file=settings_file))
-    command, native_spawn = plan.command, plan.native_spawn
 
     if args.dry_run:
-        return emit(args, {"ok": True, "dry_run": True, "worker_id": wid, "ade": ade, "cli": cli, "model": model,
-                           "effort": effort, "workdir": str(workdir), "report_path": str(report), "command": command, "native_spawn": native_spawn,
-                           "prior_rulings": prior_rulings, "instructions": instructions},
-                    [f"[dry-run] Would dispatch {wid} via {ade} ({cli}).", f"Report: {report}"])
-
-    backend_ref = None
-    if command:
-        res = run_cmd(command, cwd=workdir, timeout=plan.timeout)
-        if not res["ok"]:
-            return emit(args, {"ok": False, "error_code": "BACKEND_ERROR", "command": command, "stderr": res["stderr"],
-                               "stdout": res["stdout"]}, [f"Dispatch failed: {res['stderr'].strip() or res['stdout'].strip()}"],
-                        exit_code=1)
-        backend_ref = adaptor.parse_ref(res["stdout"], wid)
-        workdir = adaptor.parse_workdir(res["stdout"]) or workdir
-
-    now_iso = iso_str(utc_now())
-    record = {"id": wid, "stage": args.stage, "round": stage_rec.get("round", 1), "attempt": attempt, "role": args.role, "kind": role_cfg.get("kind"), "stop_hook": stop_hook, "ade": ade, "cli": cli, "model": model, "effort": effort,
-              "backend_ref": backend_ref, "workdir": str(workdir), "brief_path": str(brief), "report_path": str(report),
-              "prompt_path": str(prompt_file), "expected_marker": args.marker, "watch_logs": [str(Path(p).resolve()) for p in (args.watch_log or [])],
-              "status": "active", "started_at": now_iso, "last_progress_at": now_iso, "last_read_seq": 0,
-              "last_notified_seq": 0, "prompt_seen_since": None, "nudged_at": None, "last_probe": None,
-              "alert_count": 0, "last_alert_sig": None, "last_alert_at": None, "last_incident_path": None}
-    with repo.lock():
-        state = repo.load_state()
-        # The launch above ran unlocked; a close decided meanwhile must still keep this worker off the stage.
-        if stage_phase(repo, state, args.stage) != "open":
-            return refuse_closed(args, args.stage)
         members = repo.load_members()
-        members.setdefault("workers", {})[wid] = record
-        repo.save_members(members)
-        state["idle_ticks"] = 0
-        state["stages"][args.stage]["status"] = f"running:{args.role}"
+        pending_reports = {p.get("report_path") for p in (stage_rec.get("pending_dispatches") or {}).values()}
+        taken = {w.get("report_path") for w in (members.get("workers") or {}).values()} | pending_reports
+        if args.report:
+            report = Path(args.report).resolve()
+            if report.exists() or str(report) in taken:
+                return emit(args, {"ok": False, "error_code": "REPORT_EXISTS", "report": str(report)},
+                            [f"Error: report {report} already exists or belongs to another worker; "
+                             "omit --report to get a fresh numbered path."], exit_code=1)
+        else:
+            report = fresh_report_path(sdir, args.role, taken)
+        if wid in (members.get("workers") or {}) and members["workers"][wid].get("status") in ("active", "ready"):
+            print(f"Error: worker '{wid}' is still {members['workers'][wid]['status']}; close it or pass --name", file=sys.stderr)
+            return 1
+        attempt = int(stage_rec.get("attempt", 1))
+        prior_rulings = stage_rulings(repo.read_board(), stage_rec, args.stage, attempt)
+        instructions = worker_instructions(
+            repo, wid, args.role, brief, report,
+            role_kind=role_cfg.get("kind", "write"), prior_rulings=prior_rulings,
+        )
+        space = cfg.get("herdr_space")
+        if space == "router":
+            space = (members.get("router") or {}).get("herdr_space")
+        plan = adaptor.launch(LaunchRequest(wid=wid, role=args.role, stage=args.stage, workdir=workdir, prompt_file=prompt_file,
+                                            instructions=instructions, cli=cli, model=model, effort=effort,
+                                            extra_dirs=[repo.dir], herdr_space=space, branch=args.create_worktree_branch,
+                                            settings_file=settings_file))
+        return emit(args, {"ok": True, "dry_run": True, "worker_id": wid, "ade": ade, "cli": cli, "model": model,
+                           "effort": effort, "workdir": str(workdir), "brief_path": str(brief),
+                           "report_path": str(report), "expected_marker": expected_marker, "command": plan.command,
+                           "native_spawn": plan.native_spawn, "prior_rulings": prior_rulings, "instructions": instructions},
+                    [f"[dry-run] Would dispatch {wid} via {ade} ({cli}).", f"Brief: {brief}", f"Report: {report}"])
+
+    # Pre-launch atomic reservation: enforce per-round dispatch cap, invalidate last_gate, bump monotonic dispatch_seq,
+    # and mark an in-flight reservation before launching any external process so verify-gate / stage-close cannot race.
+    with repo.lock():
+        cfg = repo.load_config()
+        state = repo.load_state()
+        phase = stage_phase(repo, state, args.stage)
+        if phase == "closed":
+            return refuse_closed(args, args.stage)
+        if phase != "open":
+            print(f"Error: stage '{args.stage}' not found; run stage-new first", file=sys.stderr)
+            return 1
+        stage_rec = state["stages"][args.stage]
+        if reap_stale_reservations(stage_rec):
+            repo.save_state(state)
+        if str(stage_rec.get("status", "")).startswith("halted"):
+            return emit(args, {"ok": False, "error_code": "STAGE_HALTED", "stage": args.stage, "halt": stage_rec.get("halt")},
+                        [f"Error: stage '{args.stage}' is halted; Owner must rule via `reset-stage --owner-ack`."], exit_code=1)
+        if stage_rec.get("status") == ROUND_LIMIT_STATUS:
+            return emit(args, {"ok": False, "error_code": "ROUND_LIMIT", "stage": args.stage, "round": stage_rec.get("round")},
+                        [f"Error: stage '{args.stage}' used all {stage_rec.get('round')} review rounds; "
+                         "run `reset-stage --reason` and redo from base instead of another round."], exit_code=1)
+        members = repo.load_members()
+        pending_map = stage_rec.get("pending_dispatches") or {}
+        if wid in (members.get("workers") or {}) and members["workers"][wid].get("status") in ("active", "ready"):
+            print(f"Error: worker '{wid}' is still {members['workers'][wid]['status']}; close it or pass --name", file=sys.stderr)
+            return 1
+        if any(p.get("worker_id") == wid for p in pending_map.values()):
+            print(f"Error: worker '{wid}' already has a dispatch in-flight; wait or pass --name", file=sys.stderr)
+            return 1
+        taken = (
+            {w.get("report_path") for w in (members.get("workers") or {}).values()}
+            | {p.get("report_path") for p in pending_map.values()}
+        )
+        if args.report:
+            report = Path(args.report).resolve()
+            if report.exists() or str(report) in taken:
+                return emit(args, {"ok": False, "error_code": "REPORT_EXISTS", "report": str(report)},
+                            [f"Error: report {report} already exists or belongs to another worker; "
+                             "omit --report to get a fresh numbered path."], exit_code=1)
+        else:
+            report = fresh_report_path(sdir, args.role, taken)
+        attempt = int(stage_rec.get("attempt", 1))
+        rnd = int(stage_rec.get("round", 1))
+        dispatch_cap = int(cfg.get("max_dispatches_per_round", DEFAULT_MAX_DISPATCHES_PER_ROUND))
+        counts = stage_rec.setdefault("dispatch_counts", {})
+        count_key = f"{attempt}:{rnd}:{args.role}"
+        cur_count = int(counts.get(count_key, 0))
+        if owner_ack and cur_count < dispatch_cap:
+            print(f"Error: stage '{args.stage}' role '{args.role}' is at dispatch {cur_count}/{dispatch_cap} "
+                  "(not at dispatch limit); omit --owner-ack.", file=sys.stderr)
+            return 1
+        if cur_count >= dispatch_cap and not owner_ack:
+            return emit(
+                args,
+                {"ok": False, "error_code": "DISPATCH_LIMIT", "stage": args.stage, "attempt": attempt, "round": rnd,
+                 "role": args.role, "count": cur_count, "cap": dispatch_cap},
+                [f"DISPATCH LIMIT: role '{args.role}' already dispatched {cur_count}/{dispatch_cap} times in "
+                 f"stage '{args.stage}' attempt {attempt} round {rnd}; pass --owner-ack \"<reason>\" to override."],
+                exit_code=2,
+            )
+        counts[count_key] = cur_count + 1
+        stage_rec.pop("last_gate", None)
+        dispatch_seq = int(stage_rec.get("dispatch_seq", 0)) + 1
+        stage_rec["dispatch_seq"] = dispatch_seq
+        res_token = f"{wid}:{dispatch_seq}"
+        now_dt = utc_now()
+        stage_rec.setdefault("pending_dispatches", {})[res_token] = {
+            "worker_id": wid, "role": args.role, "attempt": attempt, "round": rnd,
+            "dispatch_seq": dispatch_seq, "report_path": str(report),
+            "at": iso_str(now_dt), "pid": os.getpid(),
+            "deadline": iso_str(now_dt + timedelta(seconds=180)),
+            **({"owner_ack": owner_ack} if owner_ack else {}),
+        }
+        if owner_ack and cur_count >= dispatch_cap:
+            stage_rec.setdefault("dispatch_history", []).append({
+                "at": iso_str(now_dt), "event": "owner_ack_dispatch_limit",
+                "worker_id": wid, "role": args.role, "attempt": attempt, "round": rnd,
+                "dispatch_seq": dispatch_seq, "owner_ack": owner_ack,
+            })
         repo.save_state(state)
+        router_herdr_space = (members.get("router") or {}).get("herdr_space")
+        stage_snapshot_for_rulings = dict(stage_rec)
+
+    def _clear_reservation(srec: dict[str, Any], decrement_count: bool) -> None:
+        pending = srec.get("pending_dispatches")
+        removed = pending.pop(res_token, None) if isinstance(pending, dict) else None
+        if isinstance(pending, dict) and not pending:
+            srec.pop("pending_dispatches", None)
+        # Only decrement dispatch_counts if THIS call actually removed its own reservation;
+        # if reap_stale_reservations() already reaped it, do not double-decrement!
+        if decrement_count and removed is not None:
+            dc = srec.get("dispatch_counts")
+            if isinstance(dc, dict) and count_key in dc:
+                new_val = max(0, int(dc[count_key]) - 1)
+                if new_val == 0:
+                    dc.pop(count_key, None)
+                else:
+                    dc[count_key] = new_val
+        # dispatch_seq is strictly monotonic and must NEVER decrease.
+
+    def release_reservation() -> None:
+        with repo.lock():
+            st = repo.load_state()
+            srec = (st.get("stages") or {}).get(args.stage)
+            if srec is not None:
+                _clear_reservation(srec, decrement_count=True)
+                repo.save_state(st)
+
+    launched_ok = False
+    backend_ref = None
+    try:
+        if args.create_worktree_branch and not adaptor.creates_worktree:
+            if workdir.is_relative_to((repo.project / ".worktree").resolve()):
+                ensure_project_worktree_excluded(repo.project)
+            workdir.parent.mkdir(parents=True, exist_ok=True)
+            wt = run_cmd(["git", "-C", str(repo.project), "worktree", "add", "-b", args.create_worktree_branch,
+                          str(workdir), args.base or "HEAD"], timeout=30.0)
+            if not wt["ok"]:
+                return emit(args, {"ok": False, "error_code": "WORKTREE_ERROR", "stderr": wt["stderr"]},
+                            [f"Failed to create worktree: {wt['stderr'].strip()}"], exit_code=1)
+
+        prior_rulings = stage_rulings(repo.read_board(), stage_snapshot_for_rulings, args.stage, attempt)
+        instructions = worker_instructions(
+            repo, wid, args.role, brief, report,
+            role_kind=role_cfg.get("kind", "write"), prior_rulings=prior_rulings,
+        )
+        prompt_file.parent.mkdir(parents=True, exist_ok=True)
+        prompt_file.write_text(instructions, encoding="utf-8")
+        if settings_file:
+            write_claude_settings(repo, wid, settings_file)
+        space = cfg.get("herdr_space")
+        if space == "router":
+            space = router_herdr_space
+        plan = adaptor.launch(LaunchRequest(wid=wid, role=args.role, stage=args.stage, workdir=workdir, prompt_file=prompt_file,
+                                            instructions=instructions, cli=cli, model=model, effort=effort,
+                                            extra_dirs=[repo.dir], herdr_space=space, branch=args.create_worktree_branch,
+                                            settings_file=settings_file))
+        command, native_spawn = plan.command, plan.native_spawn
+
+        if command:
+            res = run_cmd(command, cwd=workdir, timeout=plan.timeout)
+            if not res["ok"]:
+                return emit(args, {"ok": False, "error_code": "BACKEND_ERROR", "command": command, "stderr": res["stderr"],
+                                   "stdout": res["stdout"]}, [f"Dispatch failed: {res['stderr'].strip() or res['stdout'].strip()}"],
+                            exit_code=1)
+            backend_ref = adaptor.parse_ref(res["stdout"], wid)
+            workdir = adaptor.parse_workdir(res["stdout"]) or workdir
+
+        now_iso = iso_str(utc_now())
+        record = {"id": wid, "stage": args.stage, "round": rnd, "attempt": attempt, "dispatch_seq": dispatch_seq,
+                  "role": args.role, "kind": role_cfg.get("kind"), "stop_hook": stop_hook, "ade": ade, "cli": cli,
+                  "model": model, "effort": effort, "backend_ref": backend_ref, "workdir": str(workdir),
+                  "brief_path": str(brief), "report_path": str(report), "prompt_path": str(prompt_file),
+                  "expected_marker": expected_marker, "watch_logs": [str(Path(p).resolve()) for p in (args.watch_log or [])],
+                  "status": "active", "started_at": now_iso, "last_progress_at": now_iso, "last_read_seq": 0,
+                  "last_notified_seq": 0, "prompt_seen_since": None, "nudged_at": None, "last_probe": None,
+                  "alert_count": 0, "last_alert_sig": None, "last_alert_at": None, "last_incident_path": None,
+                  **({"owner_ack": owner_ack} if owner_ack else {})}
+        with repo.lock():
+            state = repo.load_state()
+            # The launch above ran unlocked; verify stage is still open AND reservation + (attempt, round) still match.
+            if stage_phase(repo, state, args.stage) != "open":
+                return refuse_closed(args, args.stage)
+            srec = state["stages"][args.stage]
+            pending_now = srec.get("pending_dispatches") or {}
+            if (res_token not in pending_now
+                    or int(srec.get("attempt", 1)) != attempt
+                    or int(srec.get("round", 1)) != rnd):
+                return emit(
+                    args,
+                    {"ok": False, "error_code": "DISPATCH_STALE", "stage": args.stage, "worker_id": wid,
+                     "expected_attempt": attempt, "actual_attempt": int(srec.get("attempt", 1)),
+                     "expected_round": rnd, "actual_round": int(srec.get("round", 1))},
+                    [f"Error [DISPATCH_STALE]: stage '{args.stage}' changed (attempt/round or reservation invalidated) "
+                     "while launching worker; aborted registration and stopped backend."],
+                    exit_code=1,
+                )
+            members = repo.load_members()
+            members.setdefault("workers", {})[wid] = record
+            repo.save_members(members)
+            state["idle_ticks"] = 0
+            srec["status"] = f"running:{args.role}"
+            _clear_reservation(srec, decrement_count=False)
+            repo.save_state(state)
+            launched_ok = True
+    finally:
+        if not launched_ok:
+            if backend_ref:
+                with contextlib.suppress(Exception):
+                    adaptor.stop(backend_ref)
+            release_reservation()
     # The worker already has its instructions; this post is the board's record of the hand-off, so no push.
     brief_post = post_message(repo, ROUTER, [wid], "brief", f"{args.role} 交辦：{brief}（報告：{report}）",
                               stage=args.stage, push=False)
@@ -452,6 +683,14 @@ def cmd_set_role(args: argparse.Namespace) -> int:
         entry = {"kind": kind, **{k: (v if v is not None else base.get(k)) for k, v in given.items()}}
         if args.clear_model:
             entry["model"] = None
+        if kind == "review" and entry.get("ade") == "native":
+            return emit(
+                args,
+                {"ok": False, "error_code": "NATIVE_REVIEW_FORBIDDEN", "role": args.role, "kind": kind, "ade": "native"},
+                [f"Error [NATIVE_REVIEW_FORBIDDEN]: role '{args.role}' (kind=review) cannot use ade='native' "
+                 "(native cannot receive ruling-ack pushes and shares the Router's vendor; use hc or orca)."],
+                exit_code=1,
+            )
         if args.purpose is not None or (cur or {}).get("purpose"):
             entry["purpose"] = args.purpose if args.purpose is not None else cur["purpose"]
         inherited = sorted(k for k, v in given.items() if v is None and cur is None)

@@ -123,19 +123,21 @@ class Board(Base):
     def test_home_override_travels_with_commands(self) -> None:
         cmd = cli_cmd("read", self.repo, "--as", "w1")
         self.assertEqual(cmd.split(" ", 1)[0], "env")
-        self.assertIn(f"SUPERAGENT_HOME={self.home.resolve()}", cmd.split(" uv run ")[0])
+        self.assertIn(f"SUPERAGENT_HOME={self.home.resolve()}", cmd)
 
-    def test_worker_commands_prefer_uv_without_cache(self) -> None:
-        # A sandboxed worker cannot write uv's cache: uv must skip it, and python3 is the fallback without uv.
-        with mock.patch("sa.store.shutil.which", return_value="/usr/bin/uv"):
+    def test_worker_commands_prefer_python3_over_uv_without_cache(self) -> None:
+        # Prefer python3 (>= 3.10) over uv run --no-cache; fall back to uv run --no-cache when python3 is absent or < 3.10.
+        with mock.patch("sa.store._python3_meets_min", return_value=True), \
+                mock.patch("sa.store.shutil.which", return_value="/usr/bin/uv"):
+            cmd = cli_cmd("post", self.repo, "--as", "w1")
+            self.assertIn(" python3 ", cmd)
+            self.assertNotIn("uv run", cmd)
+        with mock.patch("sa.store._python3_meets_min", return_value=False), \
+                mock.patch("sa.store.shutil.which", return_value="/usr/bin/uv"):
             self.assertIn(" uv run --no-cache ", cli_cmd("post", self.repo, "--as", "w1"))
             post = {"seq": 1, "from": "w1", "to": ["router"], "kind": "done", "text": "ok"}
             self.assertIn(" uv run --no-cache ", notice_text(self.repo, post, "router"))  # the pushed `read` command
             self.assertIn("--no-cache", ensure_watcher(self.repo, dry_run=True)["command"])
-        with mock.patch("sa.store.shutil.which", return_value=None):
-            cmd = cli_cmd("post", self.repo, "--as", "w1")
-        self.assertIn(" python3 ", cmd)
-        self.assertNotIn("uv run", cmd)
 
 
     def test_watcher_does_not_need_router_on_hc(self) -> None:
@@ -958,7 +960,7 @@ class RulingsAndObjections(Base):
         self.assertEqual(post["to"], ["active-w"])
         self.assertEqual(self.repo.load_members()["workers"]["ready-w"]["status"], "ready")
 
-        self.run_cli("set-role", "--stage", "s1", "--role", "rev", "--kind", "review", "--ade", "native", "--confirm")
+        self.run_cli("set-role", "--stage", "s1", "--role", "rev", "--kind", "review", "--ade", "hc", "--confirm")
         dout = Path(self.tmp.name) / "d.json"
         self.assertEqual(self.run_cli("dispatch", "--stage", "s1", "--role", "rev", "--dry-run", "--output", str(dout)), 0)
         d = json.loads(dout.read_text(encoding="utf-8"))
@@ -1064,7 +1066,7 @@ class RulingsAndObjections(Base):
 
     def test_fail_to_pass_ruling_reactivates_reviewer_and_guards_merge(self) -> None:
         sha = self.make_commit()
-        self.run_cli("set-role", "--stage", "s1", "--role", "rev", "--kind", "review", "--ade", "native", "--confirm")
+        self.run_cli("set-role", "--stage", "s1", "--role", "rev", "--kind", "review", "--ade", "hc", "--confirm")
         self.add_worker("rev-s1", ade="hc", marker="VERDICT: PASS|VERDICT: FAIL")
         with self.repo.lock():
             m = self.repo.load_members()
@@ -1755,11 +1757,13 @@ class StageClose(Base):
         self.assertFalse(self.repo.archive_dir("s1").exists())
         self.assertEqual(self.close("--owner-ack", "Owner 接受未過的 gate")[0], 0)
         self.assertEqual(json.loads((self.repo.archive_dir("s1") / "stage.json").read_text(encoding="utf-8"))["closed"]["owner_ack"], "Owner 接受未過的 gate")
-        # A halted stage closes without a gate or an Owner ruling.
+        # A halted stage requires a non-empty --owner-ack to close (SPEC-01).
         self.run_cli("stage-new", "--stage", "s2", "--goal", "g", "--base", "HEAD")
         for _ in range(3):
             self.run_cli("reset-stage", "--stage", "s2", "--reason", "gap")
-        self.assertEqual(self.run_cli("stage-close", "--stage", "s2"), 0)
+        self.assertEqual(self.run_cli("stage-close", "--stage", "s2"), 1)
+        self.assertEqual(self.run_cli("stage-close", "--stage", "s2", "--owner-ack", "   "), 1)
+        self.assertEqual(self.run_cli("stage-close", "--stage", "s2", "--owner-ack", "Owner 裁定結束"), 0)
 
     def test_close_moves_only_this_stage_and_keeps_board(self) -> None:
         self.run_cli("stage-new", "--stage", "s2", "--goal", "g", "--base", "HEAD")
@@ -1975,18 +1979,30 @@ class StageCloseInterrupted(Base):
                     self.assertEqual(self.repo.board.read_bytes(), self.board_bytes)
 
     def test_a_close_during_the_dispatch_launch_keeps_the_worker_off_the_stage(self) -> None:
-        # dispatch launches the backend unlocked; the stage-close that runs meanwhile must still win.
+        # Gap #9: dispatch reserves an in-flight slot and clears last_gate before launch,
+        # so a normal stage-close during launch is rejected (STAGE_NOT_CLOSABLE).
+        # If the stage is nevertheless closed mid-launch, dispatch still refuses with STAGE_CLOSED
+        # and keeps the worker off the stage while releasing its reservation.
         cls = type(get_adaptor("native"))
         real = cls.launch
+        close_rc: list[int] = []
 
         def launch(adaptor: object, req: LaunchRequest) -> object:
-            self.assertEqual(self.run_cli("stage-close", "--stage", "s1"), 0)
+            close_rc.append(self.run_cli("stage-close", "--stage", "s1"))
+            with self.repo.lock():
+                st = self.repo.load_state()
+                st["stages"]["s1"]["closed"] = {"at": "2026-01-01T00:00:00Z", "owner_ack": "forced", "workers": {}}
+                self.repo.save_state(st)
             return real(adaptor, req)
 
         with mock.patch.object(cls, "launch", launch):
             code, res = self.cli("dispatch", "--stage", "s1", "--role", "impl", "--name", "late")
+        self.assertEqual(close_rc, [1])
         self.assertEqual((code, res.get("error_code")), (1, "STAGE_CLOSED"))
         self.assertNotIn("late", self.repo.load_members()["workers"])
+        st = self.repo.load_state()["stages"]["s1"]
+        self.assertNotIn("pending_dispatches", st)
+        self.assertEqual(st.get("dispatch_seq"), 1)
         self.assertEqual(self.repo.board.read_bytes(), self.board_bytes)
 
     def test_stage_new_force_works_before_the_decision(self) -> None:

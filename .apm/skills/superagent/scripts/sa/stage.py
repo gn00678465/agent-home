@@ -4,17 +4,20 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import ctypes
 import hashlib
 import json
+import os
 import re
 import sys
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
 from .board import evaluate_objections, evaluate_ruling_acks, post_message
-from .constants import (DEFAULT_MAX_REVIEW_ROUNDS, DEFAULT_MAX_STAGE_RESETS, PLACEHOLDER_RE, ROUND_LIMIT_STATUS,
-                        ROUND_LOG_RE, ROUTER)
-from .store import Repo, atomic_write_json, emit, iso_str, refuse_closed, run_cmd, stage_phase, utc_now
+from .constants import (DEFAULT_KINDS, DEFAULT_MAX_REVIEW_ROUNDS, DEFAULT_MAX_STAGE_RESETS, PLACEHOLDER_RE,
+                        ROUND_LIMIT_STATUS, ROUND_LOG_RE, ROUTER)
+from .store import Repo, atomic_write_json, emit, iso_str, parse_iso, refuse_closed, run_cmd, stage_phase, utc_now
 from .watch import check_report_marker
 
 
@@ -29,6 +32,124 @@ ACCEPTANCE_FORMAT = ('{"served_commit": "<serve 跑的 commit>", "screenshots": 
                      '"deploy_steps": [{"step": "install", "done": true}]}')
 
 
+DEFAULT_STAGE_ROLES: tuple[tuple[str, str], ...] = (("impl", "write"), ("review", "review"))
+
+
+def _default_roles_snapshot(cfg: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    """Build the normalized default (impl/review) role map from config.json `kinds`."""
+    kinds_cfg = cfg.get("kinds") or {}
+    roles: dict[str, dict[str, Any]] = {}
+    for role_name, kind in DEFAULT_STAGE_ROLES:
+        base = {**DEFAULT_KINDS.get(kind, {}), **(kinds_cfg.get(kind) or {})}
+        roles[role_name] = {
+            "kind": kind,
+            "ade": base.get("ade"),
+            "cli": base.get("cli"),
+            "model": base.get("model"),
+            "effort": base.get("effort"),
+        }
+    return roles
+
+
+def _pid_alive(pid: int) -> bool:
+    if pid <= 0:
+        return False
+    if sys.platform == "win32":
+        kernel32 = ctypes.windll.kernel32
+        handle = kernel32.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
+        if not handle:
+            return False
+        try:
+            code = ctypes.c_ulong()
+            if not kernel32.GetExitCodeProcess(handle, ctypes.byref(code)):
+                return False
+            return code.value == 259  # STILL_ACTIVE
+        finally:
+            kernel32.CloseHandle(handle)
+    try:
+        os.kill(pid, 0)
+        return True
+    except PermissionError:
+        return True
+    except OSError:
+        return False
+
+
+def reap_stale_reservations(stage_rec: dict[str, Any], now: datetime | None = None) -> list[str]:
+    """Reap expired or dead-pid entries in pending_dispatches (decrements dispatch_counts, never dispatch_seq).
+
+    Note: PID liveness checks assume a single-host `.superagent/` store (per SKILL.md: `.superagent/` is per-machine).
+    """
+    pending = stage_rec.get("pending_dispatches")
+    if not isinstance(pending, dict) or not pending:
+        return []
+    now_dt = now or utc_now()
+    stale_tokens: list[tuple[str, dict[str, Any], str]] = []
+    for token, info in list(pending.items()):
+        if not isinstance(info, dict):
+            stale_tokens.append((token, {}, "malformed"))
+            continue
+        reason = None
+        deadline = parse_iso(info.get("deadline"))
+        if deadline is not None and now_dt >= deadline:
+            reason = "deadline expired"
+        else:
+            pid = info.get("pid")
+            if isinstance(pid, int) and not _pid_alive(pid):
+                reason = f"pid {pid} not running"
+        if reason:
+            stale_tokens.append((token, info, reason))
+    if not stale_tokens:
+        return []
+    dc = stage_rec.get("dispatch_counts")
+    notes: list[str] = []
+    for token, info, reason in stale_tokens:
+        pending.pop(token, None)
+        if isinstance(dc, dict) and info.get("role"):
+            ck = f"{int(info.get('attempt', 1))}:{int(info.get('round', 1))}:{info['role']}"
+            if ck in dc:
+                new_val = max(0, int(dc[ck]) - 1)
+                if new_val == 0:
+                    dc.pop(ck, None)
+                else:
+                    dc[ck] = new_val
+        notes.append(f"reaped stale dispatch reservation '{token}' ({reason})")
+    if not pending:
+        stage_rec.pop("pending_dispatches", None)
+    return notes
+
+
+def _check_default_roles(
+    stage: str, cfg: dict[str, Any], approved: Any, confirm_roles: bool,
+) -> tuple[dict[str, dict[str, Any]], tuple[dict[str, Any], list[str], int] | None]:
+    """Validate default roles against native-review guard and Owner approval snapshot."""
+    proposed_roles = _default_roles_snapshot(cfg)
+    for rname, rcfg in proposed_roles.items():
+        if rcfg.get("kind") == "review" and rcfg.get("ade") == "native":
+            return proposed_roles, (
+                {"ok": False, "error_code": "NATIVE_REVIEW_FORBIDDEN", "role": rname, "kind": "review", "ade": "native"},
+                [f"Error [NATIVE_REVIEW_FORBIDDEN]: default role '{rname}' (kind=review) cannot use ade='native' "
+                 "(update config.json kinds.review.ade to hc or orca)."],
+                1,
+            )
+    if proposed_roles != approved and not confirm_roles:
+        changed = bool(approved)
+        lines = [
+            f"Default roles for stage '{stage}' require Owner confirmation"
+            + (" (config.json kinds changed since last approval):" if changed else ":"),
+            *(f"  {n} ({v['kind']}): ade={v['ade']} cli={v['cli']} model={v['model']} effort={v['effort']}"
+              for n, v in proposed_roles.items()),
+            "Ask the Owner to accept these values, then rerun `stage-new --with-default-roles --confirm`.",
+        ]
+        return proposed_roles, (
+            {"ok": False, "error_code": "ROLE_CONFIRM_REQUIRED", "stage": stage,
+             "proposal": proposed_roles, "approved_snapshot_changed": changed},
+            lines,
+            3,
+        )
+    return proposed_roles, None
+
+
 def cmd_stage_new(args: argparse.Namespace) -> int:
     repo = Repo(args.project)
     repo.load_config()
@@ -36,41 +157,27 @@ def cmd_stage_new(args: argparse.Namespace) -> int:
     if not re.fullmatch(r"[A-Za-z0-9._-]+", stage):
         print(f"Error: invalid stage name '{stage}'", file=sys.stderr)
         return 1
-    def archived() -> bool:
-        # Recreating a closed or archived stage would start it over with no reset count or round.
-        phase = stage_phase(repo, repo.load_state(), stage)
-        if phase in ("closed", "archived"):
-            print(f"Error: stage '{stage}' is {phase} ({repo.archive_dir(stage)}); use a new stage name.", file=sys.stderr)
-            return True
-        return False
-
-    # Checked before creating files so a refusal leaves no stray stage dir, and again under the lock below.
-    if archived():
+    with_default_roles = bool(getattr(args, "with_default_roles", False))
+    confirm_roles = bool(getattr(args, "confirm", False))
+    if confirm_roles and not with_default_roles:
+        print("Error: --confirm requires --with-default-roles", file=sys.stderr)
         return 1
-    sdir = repo.stage_dir(stage)
-    logs = sdir / "logs"
-    for d in (sdir, logs, sdir / "watchdog"):
-        d.mkdir(parents=True, exist_ok=True)
+
     base_ref = args.base
     if not base_ref:
         git_res = run_cmd(["git", "-C", str(repo.project), "rev-parse", "--short", "HEAD"], timeout=5.0)
         base_ref = git_res["stdout"].strip() if git_res["ok"] else "HEAD"
+    sdir = repo.stage_dir(stage)
+    logs = sdir / "logs"
     brief = sdir / "brief.md"
-    if not brief.exists() or args.force:
-        brief.write_text(
-            f"# 階段 {stage}：實作 Brief\n\n"
-            f"## Mandate（目標與邊界）\n- **目標**：{args.goal}\n- **起點（base）**：`{base_ref}`\n"
-            f"- **專案目錄**：`{repo.project}`\n- **日誌目錄**：`{logs}`（每份 `.log` 最後一行必須寫 `exit=<結束碼>`；第 n 輪修正的日誌檔名加 `r<n>_` 前綴）\n\n"
-            f"## 允許改動範圍\n{SCOPE_RULE}\n\n```scope\n```\n\n"
-            f"## 不變量與邊界條件\n- （由 Router / Brief Worker 補齊不變量與禁止碰觸範圍）\n\n"
-            # One brief serves several roles, so the report path lives in each worker's prompt, not here.
-            "## 報告\n- 報告路徑和回報指令寫在各 worker 的 prompt 檔（dispatch 依角色各產生一份）。"
-            "報告最後一行單獨寫完成標記，例如 `IMPL DONE`。\n",
-            encoding="utf-8")
+    roles_registered: list[str] = []
     with repo.lock():
-        if archived():
-            return 1
+        cfg = repo.load_config()
         state = repo.load_state()
+        phase = stage_phase(repo, state, stage)
+        if phase in ("closed", "archived"):
+            print(f"Error: stage '{stage}' is {phase} ({repo.archive_dir(stage)}); use a new stage name.", file=sys.stderr)
+            return 1
         prior = (state.get("stages") or {}).get(stage) or {}
         if str(prior.get("status", "")).startswith("halted"):
             print(f"Error: stage '{stage}' is halted; Owner must rule via `reset-stage --owner-ack`.", file=sys.stderr)
@@ -78,21 +185,53 @@ def cmd_stage_new(args: argparse.Namespace) -> int:
         if prior.get("status") == ROUND_LIMIT_STATUS:
             print(f"Error: stage '{stage}' used all its review rounds; redo it via `reset-stage --reason`.", file=sys.stderr)
             return 1
+        stage_roles: dict[str, Any] | None = dict(prior["roles"]) if "roles" in prior else None
+        if with_default_roles:
+            proposed_roles, err = _check_default_roles(stage, cfg, state.get("approved_default_roles"), confirm_roles)
+            if err is not None:
+                return emit(args, err[0], err[1], exit_code=err[2])
+            if confirm_roles:
+                state["approved_default_roles"] = proposed_roles
+            # Preserve any existing Owner-customized roles on `stage-new --force --with-default-roles`.
+            stage_roles = {**proposed_roles, **(stage_roles or {})}
+            roles_registered = sorted(proposed_roles)
+        for d in (sdir, logs, sdir / "watchdog"):
+            d.mkdir(parents=True, exist_ok=True)
+        if not brief.exists() or args.force:
+            brief.write_text(
+                f"# 階段 {stage}：實作 Brief\n\n"
+                f"## Mandate（目標與邊界）\n- **目標**：{args.goal}\n- **起點（base）**：`{base_ref}`\n"
+                f"- **專案目錄**：`{repo.project}`\n- **日誌目錄**：`{logs}`（每份 `.log` 最後一行必須寫 `exit=<結束碼>`；第 n 輪修正的日誌檔名加 `r<n>_` 前綴）\n\n"
+                f"## 允許改動範圍\n{SCOPE_RULE}\n\n```scope\n```\n\n"
+                f"## 不變量與邊界條件\n- （由 Router / Brief Worker 補齊不變量與禁止碰觸範圍）\n\n"
+                # One brief serves several roles, so the report path lives in each worker's prompt, not here.
+                "## 報告\n- 報告路徑和回報指令寫在各 worker 的 prompt 檔（dispatch 依角色各產生一份）。"
+                "報告最後一行單獨寫完成標記，例如 `IMPL DONE`。\n",
+                encoding="utf-8")
+        if prior:
+            reap_stale_reservations(prior)
         state["active_stage"] = stage
         state.setdefault("stages", {})[stage] = {
             # Recreating a stage must not clear its reset count, round or attempt, or the stop-losses can be bypassed.
             "round": 1,
             "attempt": 1,
             **{k: prior[k] for k in ("reset_count", "reset_history", "round", "round_history", "attempt", "roles",
-                                     "user_visible")
+                                     "user_visible", "dispatch_seq", "dispatch_counts", "pending_dispatches")
                if k in prior},
+            **({"roles": stage_roles} if stage_roles is not None else {}),
             **({"user_visible": True} if args.user_visible else {}),
             "stage": stage, "goal": args.goal, "base": base_ref, "status": "briefing",
             "stage_dir": str(sdir), "logs_dir": str(logs), "brief_path": str(brief),
             "created_at": iso_str(utc_now()),
         }
         repo.save_state(state)
-    return emit(args, {"stage": state["stages"][stage]}, [f"Stage '{stage}' ready (base={base_ref}).", f"Brief: {brief}"])
+    summary = [f"Stage '{stage}' ready (base={base_ref}).", f"Brief: {brief}"]
+    if roles_registered:
+        summary.append(f"Default roles registered: {', '.join(roles_registered)}")
+    payload: dict[str, Any] = {"stage": state["stages"][stage]}
+    if roles_registered:
+        payload["roles_registered"] = roles_registered
+    return emit(args, payload, summary)
 
 
 def cmd_mark_user_visible(args: argparse.Namespace) -> int:
@@ -167,7 +306,14 @@ def check_scope(repo: Repo, rec: dict[str, Any], commit: str, acks: dict[str, st
 def gate_snapshot(rec: dict[str, Any]) -> tuple[Any, ...]:
     brief = Path(rec.get("brief_path") or "")
     digest = hashlib.sha256(brief.read_bytes()).hexdigest() if brief.is_file() else None
-    return bool(rec.get("user_visible")), int(rec.get("attempt", 1)), str(rec.get("base") or ""), digest
+    return (
+        bool(rec.get("user_visible")),
+        int(rec.get("attempt", 1)),
+        str(rec.get("base") or ""),
+        digest,
+        int(rec.get("dispatch_seq", 0)),
+        bool(rec.get("pending_dispatches")),
+    )
 
 
 def resolve_commit(repo: Repo, ref: str) -> str | None:
@@ -399,12 +545,14 @@ def cmd_verify_gate(args: argparse.Namespace) -> int:
             if phase == "closed":
                 return refuse_closed(args, args.stage)
             now_rec = state["stages"][args.stage]
-            # A mark-user-visible, reset-stage or stage-new --force while the checks ran makes this result stale.
-            if gate_snapshot(now_rec) != snapshot:
+            if reap_stale_reservations(now_rec):
+                repo.save_state(state)
+            # A mark-user-visible, reset-stage, stage-new --force or dispatch while the checks ran makes this result stale.
+            if gate_snapshot(now_rec) != snapshot or bool(now_rec.get("pending_dispatches")):
                 all_pass = False
                 checks.append({"name": "stage_unchanged", "pass": False,
-                               "hint": ["user_visible, attempt, base or the brief changed while the gate ran; "
-                                        "result not recorded, rerun verify-gate"]})
+                               "hint": ["user_visible, attempt, base, brief or dispatch state changed (or a dispatch is in-flight) "
+                                        "while the gate ran; result not recorded, rerun verify-gate"]})
             else:
                 now_rec["last_gate"] = {
                     "pass": all_pass, "round": rnd, "attempt": attempt, "report": str(report), "at": iso_str(utc_now()),
@@ -442,6 +590,16 @@ def cmd_next_round(args: argparse.Namespace) -> int:
             return 1
         if stage_phase(repo, state, args.stage) == "closed":
             return refuse_closed(args, args.stage)
+        if reap_stale_reservations(stage):
+            repo.save_state(state)
+        if stage.get("pending_dispatches"):
+            return emit(
+                args,
+                {"ok": False, "error_code": "DISPATCH_IN_FLIGHT", "stage": args.stage,
+                 "pending_dispatches": sorted(stage["pending_dispatches"])},
+                [f"Error [DISPATCH_IN_FLIGHT]: stage '{args.stage}' has active dispatch reservation(s); wait before next-round."],
+                exit_code=1,
+            )
         if str(stage.get("status", "")).startswith("halted"):
             return emit(args, {"ok": False, "error_code": "STAGE_HALTED", "halt": stage.get("halt")},
                         [f"Error: stage '{args.stage}' is halted; Owner must rule via `reset-stage --owner-ack`."], exit_code=1)
@@ -480,6 +638,7 @@ def cmd_next_round(args: argparse.Namespace) -> int:
                 "owner_ack": owner_ack,
             }
             stage.update(round=cur + 1, status=f"round:{cur + 1}")
+            stage.pop("dispatch_counts", None)
             history.append({
                 "at": now_iso,
                 "event": "owner_ack_next_round",
@@ -493,6 +652,7 @@ def cmd_next_round(args: argparse.Namespace) -> int:
             })
         else:
             stage.update(round=cur + 1, status=f"round:{cur + 1}")
+            stage.pop("dispatch_counts", None)
             history.append({"at": now_iso, "event": "next_round", "round": cur + 1, "attempt": attempt, "ruling": str(ruling)})
         repo.save_state(state)
         members = repo.load_members()
@@ -534,6 +694,16 @@ def cmd_reset_stage(args: argparse.Namespace) -> int:
             return 1
         if stage_phase(repo, state, args.stage) == "closed":
             return refuse_closed(args, args.stage)
+        if reap_stale_reservations(stage):
+            repo.save_state(state)
+        if stage.get("pending_dispatches"):
+            return emit(
+                args,
+                {"ok": False, "error_code": "DISPATCH_IN_FLIGHT", "stage": args.stage,
+                 "pending_dispatches": sorted(stage["pending_dispatches"])},
+                [f"Error [DISPATCH_IN_FLIGHT]: stage '{args.stage}' has active dispatch reservation(s); wait before reset-stage."],
+                exit_code=1,
+            )
         history = stage.setdefault("reset_history", [])
         halted = str(stage.get("status", "")).startswith("halted")
         next_attempt = int(stage.get("attempt", 1)) + 1
@@ -543,6 +713,7 @@ def cmd_reset_stage(args: argparse.Namespace) -> int:
                 return 1
             stage.update(reset_count=0, status="briefing", round=1, attempt=next_attempt)
             stage.pop("halt", None)
+            stage.pop("dispatch_counts", None)
             archived = archive_logs(repo.stage_dir(args.stage))
             history.append({"at": now_iso, "event": "owner_ack", "attempt": next_attempt, "note": args.owner_ack, "archived_logs": archived})
             repo.save_state(state)
@@ -564,6 +735,7 @@ def cmd_reset_stage(args: argparse.Namespace) -> int:
                         [f"HALT: stage '{args.stage}' already reset {count}/{cap} times; escalate to Owner, "
                          "then resume via `reset-stage --owner-ack \"<ruling>\"`."], exit_code=2)
         stage.update(reset_count=count + 1, round=1, attempt=next_attempt, status="briefing")
+        stage.pop("dispatch_counts", None)
         archived = archive_logs(repo.stage_dir(args.stage))
         history.append({"at": now_iso, "event": "reset", "attempt": next_attempt, "note": args.reason, "archived_logs": archived})
         repo.save_state(state)
@@ -616,6 +788,26 @@ def stage_linked_worktrees(repo: Repo, stage_workers: dict[str, Any], other_work
     return out
 
 
+def _worktree_branches(project: Path) -> dict[Path, str | None]:
+    """Map resolved git worktree paths to their checked-out branch ref (or None if detached)."""
+    res = run_cmd(["git", "-C", str(project), "worktree", "list", "--porcelain"], timeout=10.0)
+    if not res["ok"]:
+        return {}
+    out: dict[Path, str | None] = {}
+    cur_path: Path | None = None
+    cur_branch: str | None = None
+    for line in res["stdout"].splitlines() + [""]:
+        if not line.strip():
+            if cur_path is not None:
+                out[cur_path] = cur_branch
+            cur_path, cur_branch = None, None
+        elif line.startswith("worktree "):
+            cur_path = Path(line[len("worktree "):].strip()).resolve()
+        elif line.startswith("branch "):
+            cur_branch = line[len("branch "):].strip()
+    return out
+
+
 def dirty_worktrees(worktrees: list[Path]) -> list[str]:
     dirty: list[str] = []
     for wd in worktrees:
@@ -629,6 +821,11 @@ def cmd_stage_close(args: argparse.Namespace) -> int:
     """Decide the close with one state write, then tidy the stage into archive/<s>/; board.jsonl stays whole."""
     repo = Repo(args.project)
     stage, adir = args.stage, repo.archive_dir(args.stage)
+    raw_ack = getattr(args, "owner_ack", None)
+    owner_ack = raw_ack.strip() if isinstance(raw_ack, str) else None
+    if raw_ack is not None and not owner_ack:
+        print("Error: --owner-ack must be non-empty", file=sys.stderr)
+        return 1
     keep_wt = bool(getattr(args, "keep_worktree", False))
     force_wt = bool(getattr(args, "force_remove_worktree", False))
     notes: list[str] = []
@@ -647,19 +844,37 @@ def cmd_stage_close(args: argparse.Namespace) -> int:
         workers = members.setdefault("workers", {})
         other_workers = {wid: w for wid, w in workers.items() if w.get("stage") != stage}
         if phase == "open":
+            reaped_notes = reap_stale_reservations(rec)
+            if reaped_notes:
+                notes.extend(reaped_notes)
+                repo.save_state(state)
             mine = {wid: w for wid, w in workers.items() if w.get("stage") == stage}
             live = sorted(wid for wid, w in mine.items() if w.get("status") in ("active", "ready"))
+            pending_dispatches = sorted((rec.get("pending_dispatches") or {}).keys())
             posts = repo.read_board()
             attempt = int(rec.get("attempt", 1))
+            rnd = int(rec.get("round", 1))
             objections, acks = evaluate_objections(posts, stage, attempt), evaluate_ruling_acks(posts, stage, attempt)
+            fail_rev = (
+                evaluate_fail_reviews(members, posts, stage, attempt, rnd)
+                if not owner_ack else {"pass": True, "unaddressed": []}
+            )
+            stopped = stopped_status(rec)
             reasons = []
             if live:
                 reasons.append(f"workers still active/ready: {', '.join(live)} (run `close-worker` first)")
+            if pending_dispatches:
+                reasons.append(f"dispatch(es) currently in-flight: {', '.join(pending_dispatches)} (wait for dispatch to finish)")
             if not objections["pass"]:
                 reasons.append("unresolved objections: " + ", ".join(f"#{o['seq']}" for o in objections["unresolved"]))
             if not acks["pass"]:
                 reasons.append("rulings awaiting ack: " + ", ".join(f"#{p['ruling_seq']} from {p['worker_id']}" for p in acks["pending"]))
-            if not (gate_closable(rec) or stopped_status(rec) or args.owner_ack):
+            if not fail_rev["pass"]:
+                reasons.append("unaddressed FAIL review(s): " + ", ".join(u["worker_id"] for u in fail_rev["unaddressed"]))
+            if stopped:
+                if not owner_ack:
+                    reasons.append(f"stage is {stopped}; closing a stopped stage requires --owner-ack \"<裁定>\"")
+            elif not (gate_closable(rec) or owner_ack):
                 reasons.append("no passing `verify-gate --commit <merge commit>` for the current round and attempt "
                                "(a gate without --commit does not count); run it, or close with --owner-ack \"<裁定>\"")
             stage_wts = stage_linked_worktrees(repo, mine, other_workers)
@@ -670,21 +885,66 @@ def cmd_stage_close(args: argparse.Namespace) -> int:
             if reasons:
                 err_code = "WORKTREE_DIRTY" if (dirty_wts and len(reasons) == 1) else "STAGE_NOT_CLOSABLE"
                 return emit(args, {"ok": False, "error_code": err_code, "stage": stage, "reasons": reasons,
-                                   "live_workers": live, "unresolved_objections": objections["unresolved"],
-                                   "pending_ruling_acks": acks["pending"], "dirty_worktrees": dirty_wts},
+                                   "live_workers": live, "pending_dispatches": pending_dispatches,
+                                   "unresolved_objections": objections["unresolved"],
+                                   "pending_ruling_acks": acks["pending"],
+                                   "unaddressed_fail_reviews": fail_rev["unaddressed"],
+                                   "dirty_worktrees": dirty_wts},
                             [f"Error: stage '{stage}' cannot be closed:", *[f"  - {r}" for r in reasons]], exit_code=1)
             # The decision is this one state write; every writer reads state under the lock, so none slips past it.
             # All workers are closed, so their records are final.
-            rec["closed"] = {"at": iso_str(utc_now()), "owner_ack": args.owner_ack, "workers": mine}
+            wt_branches = _worktree_branches(repo.project) if stage_wts else {}
+            rec["closed"] = {
+                "at": iso_str(utc_now()),
+                "owner_ack": owner_ack,
+                "workers": mine,
+                "worktrees_pending": [{"path": str(wd), "branch": wt_branches.get(wd)} for wd in stage_wts],
+            }
             if state.get("active_stage") == stage:
                 state["active_stage"] = None
             repo.save_state(state)
-        elif args.owner_ack:
+        elif owner_ack:
             notes.append(f"already closed with owner_ack={rec['closed'].get('owner_ack')!r}; --owner-ack ignored")
         # Tidy: no writer touches a closed stage, so each step is derived from what exists and a rerun converges.
         if not keep_wt:
-            stage_wts = stage_linked_worktrees(repo, rec["closed"].get("workers") or {}, other_workers)
-            for wd in stage_wts:
+            closed_workers = rec["closed"].get("workers") or {}
+            raw_pending = rec["closed"].get("worktrees_pending")
+            if raw_pending is not None:
+                candidate_entries: list[tuple[Path, str | None]] = [
+                    (Path(item["path"]).resolve(), item.get("branch")) if isinstance(item, dict)
+                    else (Path(item).resolve(), None)
+                    for item in raw_pending
+                ]
+            else:
+                candidate_entries = [(wd, None) for wd in stage_linked_worktrees(repo, closed_workers, other_workers)]
+            wt_branches_now = _worktree_branches(repo.project) if candidate_entries else {}
+            owned_by_stage = {
+                Path(w["workdir"]).resolve()
+                for w in closed_workers.values()
+                if w.get("workdir")
+            }
+            in_use_elsewhere = {
+                Path(w["workdir"]).resolve()
+                for w in other_workers.values()
+                if w.get("workdir") and w.get("status") in ("active", "ready")
+            }
+            failed_worktrees: list[dict[str, Any]] = []
+            attempted = False
+            for wd, expected_branch in candidate_entries:
+                if not wd.exists():
+                    continue
+                branch_mismatch = (
+                    expected_branch is not None
+                    and wd in wt_branches_now
+                    and wt_branches_now[wd] != expected_branch
+                )
+                if (wd == repo.project or wd not in owned_by_stage or wd in in_use_elsewhere
+                        or not (wd / ".git").is_file() or branch_mismatch):
+                    reason = (f"branch changed ({wt_branches_now.get(wd)!r} != {expected_branch!r})"
+                              if branch_mismatch else f"no longer a linked worktree owned exclusively by stage '{stage}'")
+                    notes.append(f"skipped worktree {wd}: {reason}")
+                    continue
+                attempted = True
                 cmd = ["git", "-C", str(repo.project), "worktree", "remove"]
                 if force_wt:
                     cmd.append("--force")
@@ -692,15 +952,38 @@ def cmd_stage_close(args: argparse.Namespace) -> int:
                 res = run_cmd(cmd, timeout=30.0)
                 removed_worktrees.append({"path": str(wd), "ok": res["ok"], "stderr": res["stderr"].strip()})
                 if not res["ok"]:
+                    failed_worktrees.append({"path": str(wd), "branch": expected_branch})
                     notes.append(f"worktree remove failed for {wd}: {res['stderr'].strip()}")
-            if stage_wts:
+            if attempted:
                 run_cmd(["git", "-C", str(repo.project), "worktree", "prune"], timeout=15.0)
                 wt_root = repo.project / ".worktree"
                 if wt_root.is_dir() and not any(wt_root.iterdir()):
                     with contextlib.suppress(OSError):
                         wt_root.rmdir()
             if removed_worktrees:
-                rec["closed"]["worktrees_removed"] = removed_worktrees
+                merged_by_path: dict[str, dict[str, Any]] = {}
+                for entry in [*(rec["closed"].get("worktrees_removed") or []), *removed_worktrees]:
+                    merged_by_path[entry["path"]] = entry
+                rec["closed"]["worktrees_removed"] = list(merged_by_path.values())
+            if failed_worktrees:
+                rec["closed"]["worktrees_pending"] = failed_worktrees
+                repo.save_state(state)
+                summary = [f"Error: stage '{stage}' remains closed (tidied=false); failed to remove {len(failed_worktrees)} worktree(s)."]
+                summary.extend(notes)
+                summary.append(f"Resolve the lock/error and rerun `stage-close --stage {stage}` to finish archiving.")
+                return emit(args, {"ok": False, "error_code": "WORKTREE_REMOVE_FAILED", "stage": stage, "tidied": False,
+                                   "remaining_worktrees": [f["path"] for f in failed_worktrees],
+                                   "worktrees_removed": rec["closed"].get("worktrees_removed", []),
+                                   "notes": notes}, summary, exit_code=1)
+            rec["closed"].pop("worktrees_pending", None)
+        else:
+            raw_kept = rec["closed"].pop("worktrees_pending", None) or []
+            kept_paths = [
+                item["path"] if isinstance(item, dict) else str(item)
+                for item in raw_kept
+            ]
+            if kept_paths:
+                rec["closed"]["worktrees_kept"] = kept_paths
         gone = [wid for wid, w in workers.items() if w.get("stage") == stage]
         if gone:
             for wid in gone:
@@ -717,11 +1000,12 @@ def cmd_stage_close(args: argparse.Namespace) -> int:
         del state["stages"][stage]
         repo.save_state(state)
     closed = rec["closed"]
+    all_removed = closed.get("worktrees_removed") or removed_worktrees
     summary = [f"Stage '{stage}' archived to {adir} ({len(closed['workers'])} worker record(s))."]
-    if removed_worktrees:
-        ok_n = sum(1 for r in removed_worktrees if r["ok"])
-        summary.append(f"Removed {ok_n}/{len(removed_worktrees)} worktree(s).")
+    if all_removed:
+        ok_n = sum(1 for r in all_removed if r["ok"])
+        summary.append(f"Removed {ok_n}/{len(all_removed)} worktree(s).")
     summary.extend(notes)
     return emit(args, {"ok": True, "stage": stage, "archive": str(adir), "workers": sorted(closed["workers"]),
-                       "owner_ack": closed.get("owner_ack"), "worktrees_removed": removed_worktrees, "notes": notes},
+                       "owner_ack": closed.get("owner_ack"), "worktrees_removed": all_removed, "notes": notes},
                 summary)

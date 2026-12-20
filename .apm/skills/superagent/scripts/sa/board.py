@@ -181,7 +181,8 @@ def stage_rulings(posts: list[dict[str, Any]], stage_rec: dict[str, Any], stage:
 
 def post_message(repo: Repo, sender: str, to: list[str], kind: str, text: str, *,
                  extra: dict[str, Any] | None = None, stage: str | None = None, reply_to: int | None = None,
-                 owner_ack: str | None = None, push: bool = True, dry_run: bool = False) -> dict[str, Any]:
+                 owner_ack: str | None = None, push: bool = True, dry_run: bool = False,
+                 expected_worker_identity: tuple[Any, Any, Any, Any] | None = None) -> dict[str, Any]:
     """Append one post, enforce objection/ruling rules, then push a short notice to each recipient."""
     unpushable_ack_workers: list[str] = []
     with repo.lock():
@@ -191,6 +192,16 @@ def post_message(repo: Repo, sender: str, to: list[str], kind: str, text: str, *
         by_seq = {p["seq"]: p for p in posts}
         workers = members.get("workers") or {}
         known = {ROUTER, *workers}
+
+        # Atomic identity guard (prevents watch -> post_message TOCTOU on same-name re-dispatch).
+        if expected_worker_identity is not None:
+            w = workers.get(sender)
+            cur_ident = (
+                (w.get("stage"), w.get("attempt"), w.get("round"), w.get("dispatch_seq"))
+                if w is not None else None
+            )
+            if w is None or w.get("status") != "active" or cur_ident != expected_worker_identity:
+                return {"post": None, "skipped_stale_worker": True, "notified": {}}
 
         if reply_to is not None and reply_to not in by_seq:
             raise ValueError(f"unknown reply_to post #{reply_to}")
@@ -291,6 +302,10 @@ def post_message(repo: Repo, sender: str, to: list[str], kind: str, text: str, *
             entry["require_ack_from"] = require_ack_from
         if extra:
             entry.update(extra)
+
+        # Skip duplicate watcher-synthesized `done` if the worker already posted `done`.
+        if kind == "done" and (extra or {}).get("by") == WATCHER and sender in workers and workers[sender].get("done_seq"):
+            return {"post": None, "skipped_duplicate": True, "notified": {}}
 
         post = repo.append_board(entry)
         if sender in workers:

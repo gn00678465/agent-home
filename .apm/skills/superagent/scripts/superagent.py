@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Superagent: board-based Router-Worker orchestration over herdr-core, Orca or native subagents.
 
-Stdlib-only Python 3. Always invoke via `uv run`:
-    uv run <skill-dir>/scripts/superagent.py <subcommand> --project <repo> ...
+Stdlib-only Python 3 (>= 3.10). Invoke via `python3` (preferred when >= 3.10) or `uv run --no-cache`:
+    python3 <skill-dir>/scripts/superagent.py <subcommand> --project <repo> ...
 
 All state lives in <superagent home>/.superagent/<owner>-<repo>/ (home = the git
 repo holding this script, or $SUPERAGENT_HOME), never inside the target project.
@@ -55,6 +55,10 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--force", action="store_true")
     sp.add_argument("--user-visible", action="store_true",
                     help="The Owner sees this stage's result; verify-gate --commit then requires stages/<s>/acceptance.json")
+    sp.add_argument("--with-default-roles", action="store_true",
+                    help="Register default impl/review roles from config.json kinds (reuses Owner-approved snapshot when unchanged)")
+    sp.add_argument("--confirm", action="store_true",
+                    help="Owner confirmed the proposed default roles for --with-default-roles")
 
     sp = add("mark-user-visible", cmd_mark_user_visible, "Mark an existing stage user-visible (no unmark)")
     sp.add_argument("--stage", required=True)
@@ -68,13 +72,14 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--effort", choices=EFFORT_CHOICES)
     sp.add_argument("--allow-cli-default", action="store_true")
     sp.add_argument("--name", help="Worker id (default <role>-<stage>)")
-    sp.add_argument("--brief", help="Default: the stage brief.md")
+    sp.add_argument("--brief", help="Default: brief.md (write) or auto-generated brief-review.md (review)")
     sp.add_argument("--report", help="Default: <stage>/report-<role>.md, then report-<role>-r2.md... (never reused)")
     sp.add_argument("--marker", help="Fallback completion marker in the report ('|' for alternatives)")
     sp.add_argument("--worktree")
     sp.add_argument("--create-worktree-branch")
     sp.add_argument("--base")
     sp.add_argument("--watch-log", action="append")
+    sp.add_argument("--owner-ack", help="Owner ruling to override max_dispatches_per_round for this (stage, attempt, round, role)")
     sp.add_argument("--dry-run", action="store_true")
 
     sp = add("post", cmd_post, "Append a board post and push a notice to each recipient")
