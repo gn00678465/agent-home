@@ -76,7 +76,10 @@ def _pid_alive(pid: int) -> bool:
 
 
 def reap_stale_reservations(stage_rec: dict[str, Any], now: datetime | None = None) -> list[str]:
-    """Reap expired or dead-pid entries in pending_dispatches (decrements dispatch_counts, never dispatch_seq)."""
+    """Reap expired or dead-pid entries in pending_dispatches (decrements dispatch_counts, never dispatch_seq).
+
+    Note: PID liveness checks assume a single-host `.superagent/` store (per SKILL.md: `.superagent/` is per-machine).
+    """
     pending = stage_rec.get("pending_dispatches")
     if not isinstance(pending, dict) or not pending:
         return []
@@ -587,6 +590,16 @@ def cmd_next_round(args: argparse.Namespace) -> int:
             return 1
         if stage_phase(repo, state, args.stage) == "closed":
             return refuse_closed(args, args.stage)
+        if reap_stale_reservations(stage):
+            repo.save_state(state)
+        if stage.get("pending_dispatches"):
+            return emit(
+                args,
+                {"ok": False, "error_code": "DISPATCH_IN_FLIGHT", "stage": args.stage,
+                 "pending_dispatches": sorted(stage["pending_dispatches"])},
+                [f"Error [DISPATCH_IN_FLIGHT]: stage '{args.stage}' has active dispatch reservation(s); wait before next-round."],
+                exit_code=1,
+            )
         if str(stage.get("status", "")).startswith("halted"):
             return emit(args, {"ok": False, "error_code": "STAGE_HALTED", "halt": stage.get("halt")},
                         [f"Error: stage '{args.stage}' is halted; Owner must rule via `reset-stage --owner-ack`."], exit_code=1)
@@ -681,6 +694,16 @@ def cmd_reset_stage(args: argparse.Namespace) -> int:
             return 1
         if stage_phase(repo, state, args.stage) == "closed":
             return refuse_closed(args, args.stage)
+        if reap_stale_reservations(stage):
+            repo.save_state(state)
+        if stage.get("pending_dispatches"):
+            return emit(
+                args,
+                {"ok": False, "error_code": "DISPATCH_IN_FLIGHT", "stage": args.stage,
+                 "pending_dispatches": sorted(stage["pending_dispatches"])},
+                [f"Error [DISPATCH_IN_FLIGHT]: stage '{args.stage}' has active dispatch reservation(s); wait before reset-stage."],
+                exit_code=1,
+            )
         history = stage.setdefault("reset_history", [])
         halted = str(stage.get("status", "")).startswith("halted")
         next_attempt = int(stage.get("attempt", 1)) + 1
@@ -762,6 +785,26 @@ def stage_linked_worktrees(repo: Repo, stage_workers: dict[str, Any], other_work
             continue
         seen.add(wd)
         out.append(wd)
+    return out
+
+
+def _worktree_branches(project: Path) -> dict[Path, str | None]:
+    """Map resolved git worktree paths to their checked-out branch ref (or None if detached)."""
+    res = run_cmd(["git", "-C", str(project), "worktree", "list", "--porcelain"], timeout=10.0)
+    if not res["ok"]:
+        return {}
+    out: dict[Path, str | None] = {}
+    cur_path: Path | None = None
+    cur_branch: str | None = None
+    for line in res["stdout"].splitlines() + [""]:
+        if not line.strip():
+            if cur_path is not None:
+                out[cur_path] = cur_branch
+            cur_path, cur_branch = None, None
+        elif line.startswith("worktree "):
+            cur_path = Path(line[len("worktree "):].strip()).resolve()
+        elif line.startswith("branch "):
+            cur_branch = line[len("branch "):].strip()
     return out
 
 
@@ -850,11 +893,12 @@ def cmd_stage_close(args: argparse.Namespace) -> int:
                             [f"Error: stage '{stage}' cannot be closed:", *[f"  - {r}" for r in reasons]], exit_code=1)
             # The decision is this one state write; every writer reads state under the lock, so none slips past it.
             # All workers are closed, so their records are final.
+            wt_branches = _worktree_branches(repo.project) if stage_wts else {}
             rec["closed"] = {
                 "at": iso_str(utc_now()),
                 "owner_ack": owner_ack,
                 "workers": mine,
-                "worktrees_pending": [str(wd) for wd in stage_wts],
+                "worktrees_pending": [{"path": str(wd), "branch": wt_branches.get(wd)} for wd in stage_wts],
             }
             if state.get("active_stage") == stage:
                 state["active_stage"] = None
@@ -864,10 +908,16 @@ def cmd_stage_close(args: argparse.Namespace) -> int:
         # Tidy: no writer touches a closed stage, so each step is derived from what exists and a rerun converges.
         if not keep_wt:
             closed_workers = rec["closed"].get("workers") or {}
-            if "worktrees_pending" in rec["closed"]:
-                candidate_wts = [Path(p).resolve() for p in (rec["closed"].get("worktrees_pending") or [])]
+            raw_pending = rec["closed"].get("worktrees_pending")
+            if raw_pending is not None:
+                candidate_entries: list[tuple[Path, str | None]] = [
+                    (Path(item["path"]).resolve(), item.get("branch")) if isinstance(item, dict)
+                    else (Path(item).resolve(), None)
+                    for item in raw_pending
+                ]
             else:
-                candidate_wts = stage_linked_worktrees(repo, closed_workers, other_workers)
+                candidate_entries = [(wd, None) for wd in stage_linked_worktrees(repo, closed_workers, other_workers)]
+            wt_branches_now = _worktree_branches(repo.project) if candidate_entries else {}
             owned_by_stage = {
                 Path(w["workdir"]).resolve()
                 for w in closed_workers.values()
@@ -878,13 +928,21 @@ def cmd_stage_close(args: argparse.Namespace) -> int:
                 for w in other_workers.values()
                 if w.get("workdir") and w.get("status") in ("active", "ready")
             }
-            failed_worktrees: list[str] = []
+            failed_worktrees: list[dict[str, Any]] = []
             attempted = False
-            for wd in candidate_wts:
+            for wd, expected_branch in candidate_entries:
                 if not wd.exists():
                     continue
-                if wd == repo.project or wd not in owned_by_stage or wd in in_use_elsewhere or not (wd / ".git").is_file():
-                    notes.append(f"skipped worktree {wd}: no longer a linked worktree owned exclusively by stage '{stage}'")
+                branch_mismatch = (
+                    expected_branch is not None
+                    and wd in wt_branches_now
+                    and wt_branches_now[wd] != expected_branch
+                )
+                if (wd == repo.project or wd not in owned_by_stage or wd in in_use_elsewhere
+                        or not (wd / ".git").is_file() or branch_mismatch):
+                    reason = (f"branch changed ({wt_branches_now.get(wd)!r} != {expected_branch!r})"
+                              if branch_mismatch else f"no longer a linked worktree owned exclusively by stage '{stage}'")
+                    notes.append(f"skipped worktree {wd}: {reason}")
                     continue
                 attempted = True
                 cmd = ["git", "-C", str(repo.project), "worktree", "remove"]
@@ -894,7 +952,7 @@ def cmd_stage_close(args: argparse.Namespace) -> int:
                 res = run_cmd(cmd, timeout=30.0)
                 removed_worktrees.append({"path": str(wd), "ok": res["ok"], "stderr": res["stderr"].strip()})
                 if not res["ok"]:
-                    failed_worktrees.append(str(wd))
+                    failed_worktrees.append({"path": str(wd), "branch": expected_branch})
                     notes.append(f"worktree remove failed for {wd}: {res['stderr'].strip()}")
             if attempted:
                 run_cmd(["git", "-C", str(repo.project), "worktree", "prune"], timeout=15.0)
@@ -914,12 +972,18 @@ def cmd_stage_close(args: argparse.Namespace) -> int:
                 summary.extend(notes)
                 summary.append(f"Resolve the lock/error and rerun `stage-close --stage {stage}` to finish archiving.")
                 return emit(args, {"ok": False, "error_code": "WORKTREE_REMOVE_FAILED", "stage": stage, "tidied": False,
-                                   "remaining_worktrees": failed_worktrees,
+                                   "remaining_worktrees": [f["path"] for f in failed_worktrees],
                                    "worktrees_removed": rec["closed"].get("worktrees_removed", []),
                                    "notes": notes}, summary, exit_code=1)
             rec["closed"].pop("worktrees_pending", None)
         else:
-            rec["closed"].pop("worktrees_pending", None)
+            raw_kept = rec["closed"].pop("worktrees_pending", None) or []
+            kept_paths = [
+                item["path"] if isinstance(item, dict) else str(item)
+                for item in raw_kept
+            ]
+            if kept_paths:
+                rec["closed"]["worktrees_kept"] = kept_paths
         gone = [wid for wid, w in workers.items() if w.get("stage") == stage]
         if gone:
             for wid in gone:

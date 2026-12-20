@@ -24,15 +24,38 @@ DEFAULT_MAX_PROBE_WORKERS = 8
 
 
 class FastLoopState:
-    """Per-loop dedup and retry cooldown state for lightweight fast-loop ticks."""
+    """Per-loop dedup, retry cooldown, and board-stat cache for lightweight fast-loop ticks."""
 
     def __init__(self) -> None:
         self.last_attempt_seqs: tuple[int, ...] = ()
         self.last_attempt_mono: float | None = None
+        self.board_cache_valid: bool = False
+        self.last_board_sig: tuple[int, int] | None = None
+        self.last_router_cursors: tuple[int, int] | None = None
+        self.had_backlog: bool = False
 
     def reset(self) -> None:
         self.last_attempt_seqs = ()
         self.last_attempt_mono = None
+        self.had_backlog = False
+
+    def board_unchanged_without_backlog(
+        self, board_sig: tuple[int, int] | None, router_cursors: tuple[int, int],
+    ) -> bool:
+        return (
+            not self.had_backlog
+            and self.board_cache_valid
+            and board_sig == self.last_board_sig
+            and router_cursors == self.last_router_cursors
+        )
+
+    def update_board_cache(
+        self, board_sig: tuple[int, int] | None, router_cursors: tuple[int, int], has_backlog: bool,
+    ) -> None:
+        self.board_cache_valid = True
+        self.last_board_sig = board_sig
+        self.last_router_cursors = router_cursors
+        self.had_backlog = has_backlog
 
     def should_attempt(self, backlog_seqs: tuple[int, ...], now_mono: float, cooldown_sec: float) -> bool:
         if not backlog_seqs:
@@ -197,7 +220,11 @@ def watch_tick(repo: Repo, args: argparse.Namespace, *, fast_state: FastLoopStat
                 found, line = check_report_marker(Path(w["report_path"]), w.get("expected_marker"))
                 if found:
                     # The worker finished but skipped `post`: report for it so the Router's single inbox stays the board.
-                    marker_posts.append((wid, f"(watch) 報告已有完成標記 `{line}`，但 worker 沒有 post。報告：{w['report_path']}"))
+                    marker_posts.append((
+                        wid,
+                        f"(watch) 報告已有完成標記 `{line}`，但 worker 沒有 post。報告：{w['report_path']}",
+                        _worker_identity(w),
+                    ))
                     events.append({"worker_id": wid, "event": "MARKER_WITHOUT_POST", "tier": 0, "should_notify": True})
                     continue
             snap = snapshots.get(wid)
@@ -291,7 +318,11 @@ def watch_tick(repo: Repo, args: argparse.Namespace, *, fast_state: FastLoopStat
             members = repo.load_members()
             follow_new_refs(members, nudge_results)
             repo.save_members(members)
-    sent = [post_message(repo, wid, [ROUTER], "done", text, extra={"by": WATCHER}, dry_run=bool(mock)) for wid, text in marker_posts]
+    sent = [
+        post_message(repo, wid, [ROUTER], "done", text, extra={"by": WATCHER},
+                     expected_worker_identity=ident, dry_run=bool(mock))
+        for wid, text, ident in marker_posts
+    ]
     alerts = [e for e in events if e.get("should_notify") and e["event"] != "MARKER_WITHOUT_POST"]
     # One alert per stage, tagged with it: post_message would otherwise label a watch post with active_stage.
     by_stage: dict[str | None, list[dict[str, Any]]] = {}
@@ -379,7 +410,7 @@ def watch_fast_tick(repo: Repo, args: argparse.Namespace, *,
             if age >= marker_grace:
                 marker_candidates.append((snap["id"], snap, line))
 
-    marker_posts: list[tuple[str, str]] = []
+    marker_posts: list[tuple[str, str, tuple[Any, Any, Any, Any]]] = []
     if marker_candidates:
         with repo.lock():
             fresh_workers = repo.load_members().get("workers") or {}
@@ -388,17 +419,35 @@ def watch_fast_tick(repo: Repo, args: argparse.Namespace, *,
                 if (w is None or w.get("status") != "active" or w.get("done_seq")
                         or _worker_identity(w) != _worker_identity(snap)):
                     continue
-                marker_posts.append((wid, f"(watch) 報告已有完成標記 `{line}`，但 worker 沒有 post。報告：{w['report_path']}"))
+                marker_posts.append((
+                    wid,
+                    f"(watch) 報告已有完成標記 `{line}`，但 worker 沒有 post。報告：{w['report_path']}",
+                    _worker_identity(w),
+                ))
                 events.append({"worker_id": wid, "event": "MARKER_WITHOUT_POST", "tier": 0, "should_notify": True})
 
     sent = [
-        post_message(repo, wid, [ROUTER], "done", text, extra={"by": WATCHER}, dry_run=bool(mock))
-        for wid, text in marker_posts
+        post_message(repo, wid, [ROUTER], "done", text, extra={"by": WATCHER},
+                     expected_worker_identity=ident, dry_run=bool(mock))
+        for wid, text, ident in marker_posts
     ]
+    posted_count = sum(1 for p in sent if p.get("post") is not None)
+
+    board_sig: tuple[int, int] | None = None
+    try:
+        st = repo.board.stat()
+        board_sig = (st.st_mtime_ns, st.st_size)
+    except OSError:
+        board_sig = None
 
     with repo.lock():
         router = repo.load_members().get("router") or {}
-        backlog = unnotified({"router": router}, repo.read_board())
+        router_cursors = (int(router.get("last_read_seq", 0)), int(router.get("last_notified_seq", 0)))
+        if not posted_count and state_tracker.board_unchanged_without_backlog(board_sig, router_cursors):
+            backlog = []
+        else:
+            backlog = unnotified({"router": router}, repo.read_board())
+            state_tracker.update_board_cache(board_sig, router_cursors, bool(backlog))
 
     backlog_seqs = tuple(p["seq"] for p in backlog)
     delivered = any((p.get("notified") or {}).get(ROUTER, {}).get("sent") for p in sent)
@@ -436,7 +485,7 @@ def watch_fast_tick(repo: Repo, args: argparse.Namespace, *,
 
     return {
         "checked_at": now_iso,
-        "marker_posts": len(marker_posts),
+        "marker_posts": posted_count,
         "backlog_seqs": list(backlog_seqs),
         "attempted_push": attempted_push,
         "pushed": pushed,

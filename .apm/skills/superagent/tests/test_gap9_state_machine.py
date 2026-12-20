@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import sys
 import threading
@@ -389,6 +390,65 @@ class Spec01And05bTests(Gap9Base):
         self.assertEqual(len(hist), 1)
         self.assertEqual(hist[0]["owner_ack"], "retry stalled")
         self.assertEqual(hist[0]["event"], "owner_ack_dispatch_limit")
+
+    def test_premature_dispatch_owner_ack_under_limit_rejected(self) -> None:
+        """#9 P2-3: Passing --owner-ack when under DISPATCH_LIMIT exits 1 (matches next-round)."""
+        rc = self.run_cli("dispatch", "--stage", "s1", "--role", "impl", "--owner-ack", "not at limit")
+        self.assertEqual(rc, 1)
+
+    def test_next_round_and_reset_stage_blocked_while_dispatch_reserved(self) -> None:
+        """#9 P1 (a): Active dispatch reservation blocks next-round and reset-stage with DISPATCH_IN_FLIGHT."""
+        st = self.repo.load_state()
+        st["stages"]["s1"]["pending_dispatches"] = {
+            "impl-s1:1": {
+                "worker_id": "impl-s1", "role": "impl", "attempt": 1, "round": 1,
+                "dispatch_seq": 1, "report_path": "r.md",
+                "at": "2099-01-01T00:00:00Z", "deadline": "2099-01-01T00:03:00Z", "pid": os.getpid(),
+            }
+        }
+        self.repo.save_state(st)
+        ruling = self.repo.stage_dir("s1") / "ruling_r1.md"
+        ruling.write_text("fix\n", encoding="utf-8")
+        out_nr = Path(self.tmp.name) / "nr_blocked.json"
+        out_rs = Path(self.tmp.name) / "rs_blocked.json"
+        self.assertEqual(self.run_cli("next-round", "--stage", "s1", "--ruling", str(ruling), "--output", str(out_nr)), 1)
+        self.assertEqual(json.loads(out_nr.read_text(encoding="utf-8"))["error_code"], "DISPATCH_IN_FLIGHT")
+        self.assertEqual(self.run_cli("reset-stage", "--stage", "s1", "--reason", "gap", "--output", str(out_rs)), 1)
+        self.assertEqual(json.loads(out_rs.read_text(encoding="utf-8"))["error_code"], "DISPATCH_IN_FLIGHT")
+
+    def test_dispatch_aborts_registration_and_stops_backend_when_attempt_changes_mid_launch(self) -> None:
+        """#9 P1 (b): If stage attempt changes while external backend launches, dispatch aborts and stops backend."""
+        self.run_cli("set-role", "--stage", "s1", "--role", "hcw", "--kind", "write",
+                     "--ade", "hc", "--cli", "claude", "--model", "opus", "--effort", "high", "--confirm")
+
+        def launch_and_mutate_attempt(cmd, **kwargs):
+            # Simulate attempt bumping to 2 while backend is starting
+            with self.repo.lock():
+                st = self.repo.load_state()
+                st["stages"]["s1"]["attempt"] = 2
+                self.repo.save_state(st)
+            return {"ok": True, "stdout": "started\n", "stderr": "", "code": 0}
+
+        out = Path(self.tmp.name) / "stale_disp.json"
+        with mock.patch("sa.commands.run_cmd", side_effect=launch_and_mutate_attempt), \
+                mock.patch("sa.adaptors.hc_adaptor.HcAdaptor.stop", return_value={"ok": True}) as m_stop:
+            rc = self.run_cli("dispatch", "--stage", "s1", "--role", "hcw", "--output", str(out))
+        self.assertEqual(rc, 1)
+        self.assertEqual(json.loads(out.read_text(encoding="utf-8"))["error_code"], "DISPATCH_STALE")
+        m_stop.assert_called_once()
+        self.assertNotIn("hcw-s1", self.repo.load_members().get("workers") or {})
+
+    def test_keep_worktree_records_worktrees_kept_in_archive(self) -> None:
+        """#9 P2-2: stage-close --keep-worktree preserves kept worktree paths in archive stage.json."""
+        self.assertEqual(self.run_cli("dispatch", "--stage", "s1", "--role", "impl",
+                                      "--create-worktree-branch", "feat/s1-keep"), 0)
+        wid = next(iter(self.repo.load_members()["workers"]))
+        self.assertEqual(self.run_cli("close-worker", "--worker", wid), 0)
+        self.assertEqual(self.pass_gate()[0], 0)
+        rc, res = self.close_stage("s1", "--keep-worktree")
+        self.assertEqual((rc, res["ok"]), (0, True))
+        archived = json.loads((self.repo.archive_dir("s1") / "stage.json").read_text(encoding="utf-8"))
+        self.assertTrue(archived["closed"].get("worktrees_kept"))
 
 
 if __name__ == "__main__":

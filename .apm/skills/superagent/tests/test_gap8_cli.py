@@ -266,6 +266,18 @@ class ReviewBriefAndNativeGuardTests(Base):
         rc = self.run_cli("stage-new", "--stage", "s-confirm-only", "--goal", "g", "--confirm")
         self.assertEqual(rc, 1)
 
+    def test_dispatch_effort_override_rejected(self) -> None:
+        """#8 P2-3: dispatch --effort differing from role config is rejected (prevents mid-stage cache invalidation)."""
+        self.assertEqual(
+            self.run_cli("set-role", "--stage", "s1", "--role", "impl", "--kind", "write",
+                         "--ade", "native", "--cli", "claude", "--model", "opus", "--effort", "high", "--confirm"),
+            0,
+        )
+        out = self._out("eff_err.json")
+        rc = self.run_cli("dispatch", "--stage", "s1", "--role", "impl", "--effort", "medium", "--output", str(out))
+        self.assertEqual(rc, 1)
+        self.assertEqual(json.loads(out.read_text(encoding="utf-8"))["error_code"], "EFFORT_OVERRIDE_FORBIDDEN")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -172,6 +172,15 @@ def cmd_dispatch(args: argparse.Namespace) -> int:
     ade = args.ade or role_cfg.get("ade")
     cli = args.cli or role_cfg.get("cli")
     model = args.model if args.model is not None else role_cfg.get("model")
+    if args.effort is not None and role_cfg.get("effort") and args.effort != role_cfg.get("effort"):
+        return emit(
+            args,
+            {"ok": False, "error_code": "EFFORT_OVERRIDE_FORBIDDEN", "role": args.role,
+             "role_effort": role_cfg.get("effort"), "requested_effort": args.effort},
+            [f"Error [EFFORT_OVERRIDE_FORBIDDEN]: role '{args.role}' has effort={role_cfg.get('effort')!r}; "
+             "do not override effort via `dispatch --effort` mid-stage (set effort before dispatch via `set-role`)."],
+            exit_code=1,
+        )
     effort = args.effort if args.effort is not None else role_cfg.get("effort")
     if role_cfg.get("kind") == "review" and ade == "native":
         return emit(
@@ -316,6 +325,10 @@ def cmd_dispatch(args: argparse.Namespace) -> int:
         counts = stage_rec.setdefault("dispatch_counts", {})
         count_key = f"{attempt}:{rnd}:{args.role}"
         cur_count = int(counts.get(count_key, 0))
+        if owner_ack and cur_count < dispatch_cap:
+            print(f"Error: stage '{args.stage}' role '{args.role}' is at dispatch {cur_count}/{dispatch_cap} "
+                  "(not at dispatch limit); omit --owner-ack.", file=sys.stderr)
+            return 1
         if cur_count >= dispatch_cap and not owner_ack:
             return emit(
                 args,
@@ -373,6 +386,7 @@ def cmd_dispatch(args: argparse.Namespace) -> int:
                 repo.save_state(st)
 
     launched_ok = False
+    backend_ref = None
     try:
         if args.create_worktree_branch and not adaptor.creates_worktree:
             if workdir.is_relative_to((repo.project / ".worktree").resolve()):
@@ -402,7 +416,6 @@ def cmd_dispatch(args: argparse.Namespace) -> int:
                                             settings_file=settings_file))
         command, native_spawn = plan.command, plan.native_spawn
 
-        backend_ref = None
         if command:
             res = run_cmd(command, cwd=workdir, timeout=plan.timeout)
             if not res["ok"]:
@@ -424,20 +437,36 @@ def cmd_dispatch(args: argparse.Namespace) -> int:
                   **({"owner_ack": owner_ack} if owner_ack else {})}
         with repo.lock():
             state = repo.load_state()
-            # The launch above ran unlocked; a close decided meanwhile must still keep this worker off the stage.
+            # The launch above ran unlocked; verify stage is still open AND reservation + (attempt, round) still match.
             if stage_phase(repo, state, args.stage) != "open":
                 return refuse_closed(args, args.stage)
+            srec = state["stages"][args.stage]
+            pending_now = srec.get("pending_dispatches") or {}
+            if (res_token not in pending_now
+                    or int(srec.get("attempt", 1)) != attempt
+                    or int(srec.get("round", 1)) != rnd):
+                return emit(
+                    args,
+                    {"ok": False, "error_code": "DISPATCH_STALE", "stage": args.stage, "worker_id": wid,
+                     "expected_attempt": attempt, "actual_attempt": int(srec.get("attempt", 1)),
+                     "expected_round": rnd, "actual_round": int(srec.get("round", 1))},
+                    [f"Error [DISPATCH_STALE]: stage '{args.stage}' changed (attempt/round or reservation invalidated) "
+                     "while launching worker; aborted registration and stopped backend."],
+                    exit_code=1,
+                )
             members = repo.load_members()
             members.setdefault("workers", {})[wid] = record
             repo.save_members(members)
             state["idle_ticks"] = 0
-            srec = state["stages"][args.stage]
             srec["status"] = f"running:{args.role}"
             _clear_reservation(srec, decrement_count=False)
             repo.save_state(state)
             launched_ok = True
     finally:
         if not launched_ok:
+            if backend_ref:
+                with contextlib.suppress(Exception):
+                    adaptor.stop(backend_ref)
             release_reservation()
     # The worker already has its instructions; this post is the board's record of the hand-off, so no push.
     brief_post = post_message(repo, ROUTER, [wid], "brief", f"{args.role} 交辦：{brief}（報告：{report}）",

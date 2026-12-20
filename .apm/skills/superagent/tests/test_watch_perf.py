@@ -411,6 +411,73 @@ class LocklessParallelProbingTests(WatchPerfBase):
         self.assertEqual(w1.get("alert_count", 0), 0)
         self.assertNotIn("WORKER_EXITED_NO_POST", [e["event"] for e in res["events"]])
 
+    def test_fast_and_slow_loop_marker_post_rejects_same_name_redispatch_toctou(self) -> None:
+        """#8 P1: Re-dispatching same-name worker between watch identity check and post_message must NOT mark new worker ready."""
+        for mode in ("fast", "slow"):
+            with self.subTest(mode=mode):
+                wid = f"w-{mode}"
+                report = self.add_worker(wid, marker="IMPL DONE", dispatch_seq=1)
+                report.write_text("old report\nIMPL DONE\n", encoding="utf-8")
+                old_ts = time.time() - 60.0
+                os.utime(report, (old_ts, old_ts))
+
+                orig_post = sa_watch.post_message
+
+                def racing_post(repo, sender, to, kind, text, **kwargs):
+                    if sender == wid and kind == "done":
+                        # Simulate same-name re-dispatch (dispatch_seq=99, no report yet) right before post_message locks.
+                        with repo.lock():
+                            m = repo.load_members()
+                            m["workers"][wid]["dispatch_seq"] = 99
+                            m["workers"][wid]["status"] = "active"
+                            m["workers"][wid].pop("done_seq", None)
+                            repo.save_members(m)
+                    return orig_post(repo, sender, to, kind, text, **kwargs)
+
+                with mock.patch("sa.watch.post_message", side_effect=racing_post), \
+                        mock.patch("sa.watch.probe_worker",
+                                   return_value=probe_result("ok", backend_state="running", agent_status="working")):
+                    if mode == "fast":
+                        res = sa_watch.watch_fast_tick(self.repo, self.watch_args(), fast_state=sa_watch.FastLoopState(), now_mono=10.0)
+                        self.assertEqual(res["marker_posts"], 0)
+                    else:
+                        sa_watch.watch_tick(self.repo, self.watch_args())
+
+                w = self.repo.load_members()["workers"][wid]
+                self.assertEqual(w["dispatch_seq"], 99)
+                self.assertEqual(w["status"], "active")
+                self.assertIsNone(w.get("done_seq"))
+                self.assertFalse(any(p["from"] == wid and p["kind"] == "done" for p in self.repo.read_board()))
+
+    def test_fast_loop_skips_read_board_when_unchanged_and_no_backlog(self) -> None:
+        """#8 P2-1: Without backlog and with unchanged board.jsonl stat, fast tick skips full board read."""
+        state = sa_watch.FastLoopState()
+        with mock.patch.object(self.repo, "read_board", wraps=self.repo.read_board) as m_read:
+            sa_watch.watch_fast_tick(self.repo, self.watch_args(), fast_state=state, now_mono=10.0)
+            sa_watch.watch_fast_tick(self.repo, self.watch_args(), fast_state=state, now_mono=12.0)
+            sa_watch.watch_fast_tick(self.repo, self.watch_args(), fast_state=state, now_mono=14.0)
+        self.assertEqual(m_read.call_count, 1)
+
+    def test_reactivated_worker_with_done_seq_is_still_probed(self) -> None:
+        """#8 P2-2: A worker reactivated for ruling ack (status=active, existing done_seq) must still be probed."""
+        report = self.add_worker("w-react", marker="IMPL DONE", dispatch_seq=1)
+        report.write_text("old\nIMPL DONE\n", encoding="utf-8")
+        with self.repo.lock():
+            m = self.repo.load_members()
+            m["workers"]["w-react"]["done_seq"] = 5
+            m["workers"]["w-react"]["status"] = "active"
+            repo_m = m
+            self.repo.save_members(repo_m)
+
+        with mock.patch("sa.watch.probe_worker",
+                        return_value=probe_result("awaiting ack", backend_state="running", agent_status="working")) as m_probe:
+            sa_watch.watch_tick(self.repo, self.watch_args())
+
+        m_probe.assert_called_once()
+        w = self.repo.load_members()["workers"]["w-react"]
+        self.assertIsNotNone(w.get("last_probe"))
+        self.assertEqual(w["done_seq"], 5)
+
 
 if __name__ == "__main__":
     unittest.main()
