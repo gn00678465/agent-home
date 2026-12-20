@@ -12,8 +12,8 @@ from pathlib import Path
 from typing import Any
 
 from .board import evaluate_objections, evaluate_ruling_acks, post_message
-from .constants import (DEFAULT_MAX_REVIEW_ROUNDS, DEFAULT_MAX_STAGE_RESETS, PLACEHOLDER_RE, ROUND_LIMIT_STATUS,
-                        ROUND_LOG_RE, ROUTER)
+from .constants import (DEFAULT_KINDS, DEFAULT_MAX_REVIEW_ROUNDS, DEFAULT_MAX_STAGE_RESETS, PLACEHOLDER_RE,
+                        ROUND_LIMIT_STATUS, ROUND_LOG_RE, ROUTER)
 from .store import Repo, atomic_write_json, emit, iso_str, refuse_closed, run_cmd, stage_phase, utc_now
 from .watch import check_report_marker
 
@@ -29,9 +29,28 @@ ACCEPTANCE_FORMAT = ('{"served_commit": "<serve 跑的 commit>", "screenshots": 
                      '"deploy_steps": [{"step": "install", "done": true}]}')
 
 
+DEFAULT_STAGE_ROLES: tuple[tuple[str, str], ...] = (("impl", "write"), ("review", "review"))
+
+
+def _default_roles_snapshot(cfg: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    """Build the normalized default (impl/review) role map from config.json `kinds`."""
+    kinds_cfg = cfg.get("kinds") or {}
+    roles: dict[str, dict[str, Any]] = {}
+    for role_name, kind in DEFAULT_STAGE_ROLES:
+        base = {**DEFAULT_KINDS.get(kind, {}), **(kinds_cfg.get(kind) or {})}
+        roles[role_name] = {
+            "kind": kind,
+            "ade": base.get("ade"),
+            "cli": base.get("cli"),
+            "model": base.get("model"),
+            "effort": base.get("effort"),
+        }
+    return roles
+
+
 def cmd_stage_new(args: argparse.Namespace) -> int:
     repo = Repo(args.project)
-    repo.load_config()
+    cfg = repo.load_config()
     stage = args.stage.strip()
     if not re.fullmatch(r"[A-Za-z0-9._-]+", stage):
         print(f"Error: invalid stage name '{stage}'", file=sys.stderr)
@@ -47,6 +66,39 @@ def cmd_stage_new(args: argparse.Namespace) -> int:
     # Checked before creating files so a refusal leaves no stray stage dir, and again under the lock below.
     if archived():
         return 1
+
+    with_default_roles = bool(getattr(args, "with_default_roles", False))
+    confirm_roles = bool(getattr(args, "confirm", False))
+    proposed_roles: dict[str, dict[str, Any]] | None = None
+    if with_default_roles:
+        proposed_roles = _default_roles_snapshot(cfg)
+        for rname, rcfg in proposed_roles.items():
+            if rcfg.get("kind") == "review" and rcfg.get("ade") == "native":
+                return emit(
+                    args,
+                    {"ok": False, "error_code": "NATIVE_REVIEW_FORBIDDEN", "role": rname, "kind": "review", "ade": "native"},
+                    [f"Error [NATIVE_REVIEW_FORBIDDEN]: default role '{rname}' (kind=review) cannot use ade='native' "
+                     "(update config.json kinds.review.ade to hc or orca)."],
+                    exit_code=1,
+                )
+        approved_preview = repo.load_state().get("approved_default_roles")
+        if proposed_roles != approved_preview and not confirm_roles:
+            changed = bool(approved_preview)
+            lines = [
+                f"Default roles for stage '{stage}' require Owner confirmation"
+                + (" (config.json kinds changed since last approval):" if changed else ":"),
+                *(f"  {n} ({v['kind']}): ade={v['ade']} cli={v['cli']} model={v['model']} effort={v['effort']}"
+                  for n, v in proposed_roles.items()),
+                "Ask the Owner to accept these values, then rerun `stage-new --with-default-roles --confirm`.",
+            ]
+            return emit(
+                args,
+                {"ok": False, "error_code": "ROLE_CONFIRM_REQUIRED", "stage": stage,
+                 "proposal": proposed_roles, "approved_snapshot_changed": changed},
+                lines,
+                exit_code=3,
+            )
+
     sdir = repo.stage_dir(stage)
     logs = sdir / "logs"
     for d in (sdir, logs, sdir / "watchdog"):
@@ -67,9 +119,11 @@ def cmd_stage_new(args: argparse.Namespace) -> int:
             "## 報告\n- 報告路徑和回報指令寫在各 worker 的 prompt 檔（dispatch 依角色各產生一份）。"
             "報告最後一行單獨寫完成標記，例如 `IMPL DONE`。\n",
             encoding="utf-8")
+    roles_registered: list[str] = []
     with repo.lock():
         if archived():
             return 1
+        cfg = repo.load_config()
         state = repo.load_state()
         prior = (state.get("stages") or {}).get(stage) or {}
         if str(prior.get("status", "")).startswith("halted"):
@@ -78,6 +132,39 @@ def cmd_stage_new(args: argparse.Namespace) -> int:
         if prior.get("status") == ROUND_LIMIT_STATUS:
             print(f"Error: stage '{stage}' used all its review rounds; redo it via `reset-stage --reason`.", file=sys.stderr)
             return 1
+        stage_roles: dict[str, Any] | None = dict(prior["roles"]) if "roles" in prior else None
+        if with_default_roles:
+            proposed_roles = _default_roles_snapshot(cfg)
+            for rname, rcfg in proposed_roles.items():
+                if rcfg.get("kind") == "review" and rcfg.get("ade") == "native":
+                    return emit(
+                        args,
+                        {"ok": False, "error_code": "NATIVE_REVIEW_FORBIDDEN", "role": rname, "kind": "review", "ade": "native"},
+                        [f"Error [NATIVE_REVIEW_FORBIDDEN]: default role '{rname}' (kind=review) cannot use ade='native' "
+                         "(update config.json kinds.review.ade to hc or orca)."],
+                        exit_code=1,
+                    )
+            approved = state.get("approved_default_roles")
+            if proposed_roles != approved and not confirm_roles:
+                changed = bool(approved)
+                lines = [
+                    f"Default roles for stage '{stage}' require Owner confirmation"
+                    + (" (config.json kinds changed since last approval):" if changed else ":"),
+                    *(f"  {n} ({v['kind']}): ade={v['ade']} cli={v['cli']} model={v['model']} effort={v['effort']}"
+                      for n, v in proposed_roles.items()),
+                    "Ask the Owner to accept these values, then rerun `stage-new --with-default-roles --confirm`.",
+                ]
+                return emit(
+                    args,
+                    {"ok": False, "error_code": "ROLE_CONFIRM_REQUIRED", "stage": stage,
+                     "proposal": proposed_roles, "approved_snapshot_changed": changed},
+                    lines,
+                    exit_code=3,
+                )
+            if confirm_roles:
+                state["approved_default_roles"] = proposed_roles
+            stage_roles = {**(stage_roles or {}), **proposed_roles}
+            roles_registered = sorted(proposed_roles)
         state["active_stage"] = stage
         state.setdefault("stages", {})[stage] = {
             # Recreating a stage must not clear its reset count, round or attempt, or the stop-losses can be bypassed.
@@ -86,13 +173,20 @@ def cmd_stage_new(args: argparse.Namespace) -> int:
             **{k: prior[k] for k in ("reset_count", "reset_history", "round", "round_history", "attempt", "roles",
                                      "user_visible", "dispatch_seq", "dispatch_counts", "pending_dispatches")
                if k in prior},
+            **({"roles": stage_roles} if stage_roles is not None else {}),
             **({"user_visible": True} if args.user_visible else {}),
             "stage": stage, "goal": args.goal, "base": base_ref, "status": "briefing",
             "stage_dir": str(sdir), "logs_dir": str(logs), "brief_path": str(brief),
             "created_at": iso_str(utc_now()),
         }
         repo.save_state(state)
-    return emit(args, {"stage": state["stages"][stage]}, [f"Stage '{stage}' ready (base={base_ref}).", f"Brief: {brief}"])
+    summary = [f"Stage '{stage}' ready (base={base_ref}).", f"Brief: {brief}"]
+    if roles_registered:
+        summary.append(f"Default roles registered: {', '.join(roles_registered)}")
+    payload: dict[str, Any] = {"stage": state["stages"][stage]}
+    if roles_registered:
+        payload["roles_registered"] = roles_registered
+    return emit(args, payload, summary)
 
 
 def cmd_mark_user_visible(args: argparse.Namespace) -> int:

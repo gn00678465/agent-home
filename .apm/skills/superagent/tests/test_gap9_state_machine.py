@@ -39,7 +39,7 @@ class Gap9Base(Base):
         self.report.write_text("ok\nIMPL DONE\n", encoding="utf-8")
         (self.repo.stage_dir("s1") / "logs" / "test.log").write_text("ok\nexit=0\n", encoding="utf-8")
         self.run_cli("set-role", "--stage", "s1", "--role", "impl", "--kind", "write", "--ade", "native", "--confirm")
-        self.run_cli("set-role", "--stage", "s1", "--role", "rev", "--kind", "review", "--ade", "native", "--confirm")
+        self.run_cli("set-role", "--stage", "s1", "--role", "rev", "--kind", "review", "--ade", "hc", "--confirm")
 
     def pass_gate(self, stage: str = "s1", report: Path | None = None) -> tuple[int, dict]:
         out = Path(self.tmp.name) / f"gate_{stage}.json"
@@ -102,7 +102,7 @@ class S3GateAndDispatchRaceTests(Gap9Base):
             if not dispatched_mid_gate["ran"]:
                 dispatched_mid_gate["ran"] = True
                 # Dispatch a worker while verify-gate is mid-flight
-                rc = self.run_cli("dispatch", "--stage", "s1", "--role", "rev", "--name", "rev-mid", "--marker", "VERDICT: PASS|VERDICT: FAIL")
+                rc = self.run_cli("dispatch", "--stage", "s1", "--role", "impl", "--name", "impl-mid", "--marker", "IMPL DONE")
                 self.assertEqual(rc, 0)
             return result
 
@@ -116,7 +116,7 @@ class S3GateAndDispatchRaceTests(Gap9Base):
         # last_gate MUST NOT have been written with PASS
         self.assertIsNone(self.repo.load_state()["stages"]["s1"].get("last_gate"))
         # Worker record carries monotonic dispatch_seq
-        self.assertEqual(self.repo.load_members()["workers"]["rev-mid"]["dispatch_seq"], 1)
+        self.assertEqual(self.repo.load_members()["workers"]["impl-mid"]["dispatch_seq"], 1)
 
     def test_in_flight_dispatch_blocks_verify_gate_and_stage_close(self) -> None:
         code, _ = self.pass_gate()

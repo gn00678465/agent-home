@@ -87,7 +87,8 @@ def cmd_init(args: argparse.Namespace) -> int:
                       if v.get("ade") in ADAPTORS and ADAPTORS[v["ade"]].needs_pinned_model
                       and not (v.get("model") and v.get("effort")))
     tools = {k: v for k, v in {**{n: a.bin() for n, a in ADAPTORS.items() if a.bin()}, "claude": shutil.which("claude"),
-                               "codex": shutil.which("codex"), "agy": shutil.which("agy"), "uv": shutil.which("uv")}.items()}
+                               "codex": shutil.which("codex"), "agy": shutil.which("agy"),
+                               "python3": shutil.which("python3"), "uv": shutil.which("uv")}.items()}
     payload = {"initialized": True, "config_status": config_status, "repo_key": repo.key, "dir": str(repo.dir),
                "router": router, "gitignore": ignore, "unpinned_roles": unpinned, "legacy_roles_moved": legacy_moved,
                "detected_tools": tools, "config": cfg}
@@ -102,6 +103,27 @@ def cmd_init(args: argparse.Namespace) -> int:
         summary.append(f"Unpinned roles (stage/role; need model+effort via set-role): {', '.join(unpinned)}")
     return emit(args, payload, summary)
 
+
+
+def default_review_brief_text(stage: str, stage_rec: dict[str, Any], project: Path) -> str:
+    """Standard read-only review brief generated when dispatching a review role without --brief."""
+    impl_brief = stage_rec.get("brief_path") or ""
+    goal = stage_rec.get("goal") or ""
+    base = stage_rec.get("base") or "HEAD"
+    return (
+        f"# 階段 {stage}：跨模型獨立審查 Brief\n\n"
+        f"## 審查目標與參考\n"
+        f"- **目標**：{goal}\n"
+        f"- **起點（base）**：`{base}`\n"
+        f"- **專案目錄**：`{project}`\n"
+        f"- **實作合約參考**：`{impl_brief}`（僅供核對 Mandate、不變量與 `scope` 區塊）\n\n"
+        f"## 唯讀規則\n"
+        f"- 本角色為**唯讀審查**：不可修改程式碼、不可執行 `git commit` / `git push`，僅能執行唯讀檢查與測試指令。\n"
+        f"- 所有 P1／P2 問題須附觸發路徑、重現指令或契約依據，並說明影響；未驗證的臆測直接移除。\n\n"
+        f"## 報告與完成標記\n"
+        f"- 報告路徑與回報指令見你的 prompt 檔。\n"
+        f"- 報告最後一行必須單獨寫 `VERDICT: PASS` 或 `VERDICT: FAIL`（不可加其他字元）。\n"
+    )
 
 
 def cmd_dispatch(args: argparse.Namespace) -> int:
@@ -130,6 +152,14 @@ def cmd_dispatch(args: argparse.Namespace) -> int:
     cli = args.cli or role_cfg.get("cli")
     model = args.model if args.model is not None else role_cfg.get("model")
     effort = args.effort if args.effort is not None else role_cfg.get("effort")
+    if role_cfg.get("kind") == "review" and ade == "native":
+        return emit(
+            args,
+            {"ok": False, "error_code": "NATIVE_REVIEW_FORBIDDEN", "role": args.role, "kind": "review", "ade": "native"},
+            [f"Error [NATIVE_REVIEW_FORBIDDEN]: role '{args.role}' (kind=review) cannot dispatch on ade='native' "
+             "(native cannot receive ruling-ack pushes and shares the Router's vendor; use hc or orca)."],
+            exit_code=1,
+        )
     if str(stage_rec.get("status", "")).startswith("halted"):
         return emit(args, {"ok": False, "error_code": "STAGE_HALTED", "stage": args.stage, "halt": stage_rec.get("halt")},
                     [f"Error: stage '{args.stage}' is halted; Owner must rule via `reset-stage --owner-ack`."], exit_code=1)
@@ -151,10 +181,20 @@ def cmd_dispatch(args: argparse.Namespace) -> int:
         return emit(args, {"ok": False, "error_code": invalid, "ade": ade}, [f"Error: {invalid} ({ade})"], exit_code=1)
 
     sdir = repo.stage_dir(args.stage)
-    brief = Path(args.brief).resolve() if args.brief else Path(stage_rec["brief_path"])
+    role_kind = role_cfg.get("kind", "write")
+    if args.brief:
+        brief = Path(args.brief).resolve()
+    elif role_kind == "review":
+        brief = sdir / "brief-review.md"
+        if not brief.exists() and not args.dry_run:
+            brief.parent.mkdir(parents=True, exist_ok=True)
+            brief.write_text(default_review_brief_text(args.stage, stage_rec, repo.project), encoding="utf-8")
+    else:
+        brief = Path(stage_rec["brief_path"])
     if not brief.exists() and not args.dry_run:
         print(f"Error: brief file does not exist: {brief}", file=sys.stderr)
         return 1
+    expected_marker = args.marker or ("VERDICT: PASS|VERDICT: FAIL" if role_kind == "review" else None)
     wid = hc_name(args.name or f"{args.role}-{args.stage}")
 
     # An ADE that makes its own worktree is launched from the project; the path it picks is read back from its output.
@@ -203,9 +243,10 @@ def cmd_dispatch(args: argparse.Namespace) -> int:
                                             extra_dirs=[repo.dir], herdr_space=space, branch=args.create_worktree_branch,
                                             settings_file=settings_file))
         return emit(args, {"ok": True, "dry_run": True, "worker_id": wid, "ade": ade, "cli": cli, "model": model,
-                           "effort": effort, "workdir": str(workdir), "report_path": str(report), "command": plan.command,
+                           "effort": effort, "workdir": str(workdir), "brief_path": str(brief),
+                           "report_path": str(report), "expected_marker": expected_marker, "command": plan.command,
                            "native_spawn": plan.native_spawn, "prior_rulings": prior_rulings, "instructions": instructions},
-                    [f"[dry-run] Would dispatch {wid} via {ade} ({cli}).", f"Report: {report}"])
+                    [f"[dry-run] Would dispatch {wid} via {ade} ({cli}).", f"Brief: {brief}", f"Report: {report}"])
 
     # Pre-launch atomic reservation: enforce per-round dispatch cap, invalidate last_gate, bump monotonic dispatch_seq,
     # and mark an in-flight reservation before launching any external process so verify-gate / stage-close cannot race.
@@ -344,7 +385,7 @@ def cmd_dispatch(args: argparse.Namespace) -> int:
                   "role": args.role, "kind": role_cfg.get("kind"), "stop_hook": stop_hook, "ade": ade, "cli": cli,
                   "model": model, "effort": effort, "backend_ref": backend_ref, "workdir": str(workdir),
                   "brief_path": str(brief), "report_path": str(report), "prompt_path": str(prompt_file),
-                  "expected_marker": args.marker, "watch_logs": [str(Path(p).resolve()) for p in (args.watch_log or [])],
+                  "expected_marker": expected_marker, "watch_logs": [str(Path(p).resolve()) for p in (args.watch_log or [])],
                   "status": "active", "started_at": now_iso, "last_progress_at": now_iso, "last_read_seq": 0,
                   "last_notified_seq": 0, "prompt_seen_since": None, "nudged_at": None, "last_probe": None,
                   "alert_count": 0, "last_alert_sig": None, "last_alert_at": None, "last_incident_path": None}
@@ -577,6 +618,14 @@ def cmd_set_role(args: argparse.Namespace) -> int:
         entry = {"kind": kind, **{k: (v if v is not None else base.get(k)) for k, v in given.items()}}
         if args.clear_model:
             entry["model"] = None
+        if kind == "review" and entry.get("ade") == "native":
+            return emit(
+                args,
+                {"ok": False, "error_code": "NATIVE_REVIEW_FORBIDDEN", "role": args.role, "kind": kind, "ade": "native"},
+                [f"Error [NATIVE_REVIEW_FORBIDDEN]: role '{args.role}' (kind=review) cannot use ade='native' "
+                 "(native cannot receive ruling-ack pushes and shares the Router's vendor; use hc or orca)."],
+                exit_code=1,
+            )
         if args.purpose is not None or (cur or {}).get("purpose"):
             entry["purpose"] = args.purpose if args.purpose is not None else cur["purpose"]
         inherited = sorted(k for k, v in given.items() if v is None and cur is None)

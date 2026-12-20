@@ -73,11 +73,10 @@ test/**
 ````
 
 - **角色設定與派工**：
-  - 每個 stage 以 `set-role --stage <s> --role <r> --kind write|review ...` 建立角色（`model`/`effort` 不可留空）：
-    - `write` 類預設：`hc + claude opus high`
-    - `review` 類預設：`hc + codex gpt-6.1-terra high`
-  - 首次建立或變更模型／effort 時須列清單請使用者確認 `--confirm`；**若 Owner 已明說沿用角色設定，後續 stage 不再逐次確認**。
-  - 以 `dispatch --stage <s> --role <r> --marker DONE_<STAGE_ID> --create-worktree-branch feat/<stage>` 啟動（同時併發預設 2–4 個、上限 6 個）；預設自動建立在 `<目標專案>/.worktree/<stage>` 並寫入目標專案 `.git/info/exclude`，不需再建於 `agent-home` 平行路徑。
+  - 一般階段直接以 `stage-new --stage <s> --goal <g> --with-default-roles` 一次註冊 `impl`（`write`：`hc + claude opus high`）與 `review`（`review`：`hc + codex gpt-6.1-terra high`）。首次或 `config.json` `kinds` 的 `ade`/`cli`/`model`/`effort` 變更時回 exit 3（`ROLE_CONFIRM_REQUIRED`），經 Owner 確認一次補 `--confirm` 後，後續階段設定未變動即直接沿用免重問。自訂角色仍用 `set-role --confirm`。
+  - **`native` 僅限非審查角色**：`kind=review` 禁止使用 `ade=native`（`NATIVE_REVIEW_FORBIDDEN`，因無推送通道且違反跨模型審查）；`native` 僅可用於輕量 `write`/偵察角色。
+  - **靜態 `effort` 分級（派工前決定，不做自動降級）**：例行文件、規則微調或低風險小改可在派工前由 Router／Owner 明示指定 `effort=medium`；核心狀態機、併發、安全與高風險重構維持 `effort=high`（不更動預設值，不做自動 fallback）。
+  - 以 `dispatch --stage <s> --role <r> --marker DONE_<STAGE_ID> --create-worktree-branch feat/<stage>` 啟動（同時併發預設 2–4 個、上限 6 個）；預設自動建立在 `<目標專案>/.worktree/<stage>` 並寫入目標專案 `.git/info/exclude`。worker 指令優先使用 `python3`（`>= 3.10`），不符才退回 `uv run --no-cache`。
   - 所有交接一律透過 `board.jsonl`，由 Router 透過 `read --as router` 彙整拍板。
 
 ## 3. 執行監控、時間盒與修正迴圈
@@ -94,7 +93,7 @@ test/**
 - `write` worker 發出 `post --kind done` 後，Router 派跨模型 `review` worker（單一或 **Gauntlet** 平行 role）讀取 `interrogate/SKILL.md` 與 `blast-radius/SKILL.md`（無 `pstack` 時走「對抗找漏洞＋實跑受波及測試」準則）：
   - 只保留實測可復現並附日誌的問題，未驗證的臆測直接移除；
   - 輸出含 `VERDICT: PASS` 或 `VERDICT: FAIL` 的 `report-<角色>.md`。
-- `review` 角色不共用實作的 `brief.md`（它的末行標記是 `DONE_<STAGE_ID>`）。Router 另寫 `stages/<stage>/brief-review.md`：唯讀、不 commit、末行單獨寫 `VERDICT: PASS` 或 `VERDICT: FAIL`。派工時進實作的同一個 worktree，不加 `--create-worktree-branch`：`dispatch --stage <s> --role <r> --worktree <目標專案>/.worktree/<stage> --brief <brief-review.md 絕對路徑> --marker "VERDICT: PASS|VERDICT: FAIL"`。
+- `review` 角色不共用實作的 `brief.md`（它的末行標記是 `DONE_<STAGE_ID>`）。`dispatch --stage <s> --role <r> --worktree <目標專案>/.worktree/<stage>` 未傳 `--brief` 時會自動產生唯讀 `stages/<stage>/brief-review.md` 並套用預設標記 `VERDICT: PASS|VERDICT: FAIL`（有特殊審查重點時再先寫 `brief-review.md` 或另傳 `--brief`）；派工進實作的同一個 worktree，不加 `--create-worktree-branch`。
 - 宣告完成前必過 `verify-gate --stage <s> --report <f> --marker <m> --commit <SHA>`，確認完成標記、無佔位符、本輪日誌皆 `exit=0`、已正確 commit、無未解 `objection` 或 `VERDICT: FAIL`、改動都在 brief 的 `scope` 區塊內，且使用者看得到的階段有對上這個 commit 的 `acceptance.json`。
 
 ## 5. 錯誤沉澱與高風險形式化驗證
