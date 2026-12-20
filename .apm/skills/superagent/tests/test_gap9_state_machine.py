@@ -362,6 +362,34 @@ class Spec01And05bTests(Gap9Base):
         pstack_md = (TESTS_DIR.parent.parent / "superagent-pstack" / "SKILL.md").read_text(encoding="utf-8")
         self.assertIn("--force-with-lease", pstack_md)
 
+    def test_expired_orphan_reservation_reaped_on_stage_close(self) -> None:
+        self.assertEqual(self.pass_gate()[0], 0)
+        st = self.repo.load_state()
+        st["stages"]["s1"]["dispatch_seq"] = 4
+        st["stages"]["s1"]["dispatch_counts"] = {"1:1:impl": 1}
+        st["stages"]["s1"]["pending_dispatches"] = {
+            "impl-s1:4": {
+                "worker_id": "impl-s1", "role": "impl", "attempt": 1, "round": 1,
+                "dispatch_seq": 4, "report_path": "r.md",
+                "at": "2020-01-01T00:00:00Z", "deadline": "2020-01-01T00:03:00Z", "pid": 99999999,
+            }
+        }
+        self.repo.save_state(st)
+        rc, res = self.close_stage()
+        self.assertEqual((rc, res["ok"]), (0, True))
+        self.assertTrue(any("reaped stale dispatch reservation" in n for n in res.get("notes", [])))
+
+    def test_dispatch_limit_owner_ack_recorded_in_dispatch_history(self) -> None:
+        self.set_config(max_dispatches_per_round=1)
+        self.assertEqual(self.run_cli("dispatch", "--stage", "s1", "--role", "impl"), 0)
+        wid = next(iter(self.repo.load_members()["workers"]))
+        self.assertEqual(self.run_cli("close-worker", "--worker", wid), 0)
+        self.assertEqual(self.run_cli("dispatch", "--stage", "s1", "--role", "impl", "--owner-ack", "retry stalled"), 0)
+        hist = self.repo.load_state()["stages"]["s1"].get("dispatch_history") or []
+        self.assertEqual(len(hist), 1)
+        self.assertEqual(hist[0]["owner_ack"], "retry stalled")
+        self.assertEqual(hist[0]["event"], "owner_ack_dispatch_limit")
+
 
 if __name__ == "__main__":
     unittest.main()

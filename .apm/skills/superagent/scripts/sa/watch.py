@@ -236,9 +236,7 @@ def watch_tick(repo: Repo, args: argparse.Namespace, *, fast_state: FastLoopStat
             elif idle and stalled >= int(wd["state_stall_sec"]):
                 if not w.get("nudged_at") and args.auto_nudge:
                     w["nudged_at"] = now_iso
-                    nudges.append((dict(w), (f"[superagent watch] 你停下了，但還沒在 board 回報。完成了就執行：\n"
-                                             f"{cli_cmd('post', repo, '--as', wid, '--to', ROUTER, '--kind', 'done', '--file', w['report_path'])}\n"
-                                             f"卡住就用 --kind ask 說明；有新訊息先執行 {cli_cmd('read', repo, '--as', wid)}")))
+                    nudges.append((dict(w), wid, w["report_path"]))
                     event, tier = "AUTO_NUDGED", 1
                 else:
                     event, tier, extra = "STOPPED_NO_POST", 1, {"already_nudged": bool(w.get("nudged_at"))}
@@ -277,7 +275,12 @@ def watch_tick(repo: Repo, args: argparse.Namespace, *, fast_state: FastLoopStat
         repo.save_members(members)
 
     nudge_results = {}
-    for w, msg in nudges:
+    for w, wid, rpath in nudges:
+        msg = (
+            f"[superagent watch] 你停下了，但還沒在 board 回報。完成了就執行：\n"
+            f"{cli_cmd('post', repo, '--as', wid, '--to', ROUTER, '--kind', 'done', '--file', rpath)}\n"
+            f"卡住就用 --kind ask 說明；有新訊息先執行 {cli_cmd('read', repo, '--as', wid)}"
+        )
         res = nudge_results[w["id"]] = notify(w.get("ade"), w.get("backend_ref"), msg, dry_run=bool(mock),
                                              repo=repo, to=w["id"])
         for e in events:
@@ -363,10 +366,18 @@ def watch_fast_tick(repo: Repo, args: argparse.Namespace, *,
             if w.get("status") == "active" and not w.get("done_seq")
         ]
 
+    marker_grace = max(0.0, float(wd.get("marker_grace_sec", DEFAULT_WATCHDOG["marker_grace_sec"])))
+    now_ts = now.timestamp()
     for snap in active_snaps:
-        found, line = check_report_marker(Path(snap["report_path"]), snap.get("expected_marker"))
+        rpath = Path(snap["report_path"])
+        found, line = check_report_marker(rpath, snap.get("expected_marker"))
         if found and line is not None:
-            marker_candidates.append((snap["id"], snap, line))
+            try:
+                age = now_ts - rpath.stat().st_mtime
+            except OSError:
+                continue
+            if age >= marker_grace:
+                marker_candidates.append((snap["id"], snap, line))
 
     marker_posts: list[tuple[str, str]] = []
     if marker_candidates:
@@ -459,7 +470,10 @@ def cmd_watch(args: argparse.Namespace) -> int:
             time.sleep(min(fast_poll, remaining))
             if time.monotonic() >= next_heavy_at:
                 break
-            watch_fast_tick(repo, args, fast_state=fast_state)
+            try:
+                watch_fast_tick(repo, args, fast_state=fast_state)
+            except Exception as exc:
+                print(f"[superagent watch] fast tick error (continuing): {exc}", file=sys.stderr, flush=True)
 
 
 

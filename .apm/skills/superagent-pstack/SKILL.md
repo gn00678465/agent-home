@@ -75,14 +75,14 @@ test/**
 - **角色設定與派工**：
   - 一般階段直接以 `stage-new --stage <s> --goal <g> --with-default-roles` 一次註冊 `impl`（`write`：`hc + claude opus high`）與 `review`（`review`：`hc + codex gpt-6.1-terra high`）。首次或 `config.json` `kinds` 的 `ade`/`cli`/`model`/`effort` 變更時回 exit 3（`ROLE_CONFIRM_REQUIRED`），經 Owner 確認一次補 `--confirm` 後，後續階段設定未變動即直接沿用免重問。自訂角色仍用 `set-role --confirm`。
   - **`native` 僅限非審查角色**：`kind=review` 禁止使用 `ade=native`（`NATIVE_REVIEW_FORBIDDEN`，因無推送通道且違反跨模型審查）；`native` 僅可用於輕量 `write`/偵察角色。
-  - **靜態 `effort` 分級（派工前決定，不做自動降級）**：例行文件、規則微調或低風險小改可在派工前由 Router／Owner 明示指定 `effort=medium`；核心狀態機、併發、安全與高風險重構維持 `effort=high`（不更動預設值，不做自動 fallback）。
+  - **`effort` 鎖定**：`effort` 由 Owner 於派工前指定（Router 僅可依風險提案，如文件小修 `medium`、核心狀態機 `high`）；工作途中不調整 `effort`，避免快取失效。
   - 以 `dispatch --stage <s> --role <r> --marker DONE_<STAGE_ID> --create-worktree-branch feat/<stage>` 啟動（同時併發預設 2–4 個、上限 6 個）；預設自動建立在 `<目標專案>/.worktree/<stage>` 並寫入目標專案 `.git/info/exclude`。worker 指令優先使用 `python3`（`>= 3.10`），不符才退回 `uv run --no-cache`。
   - 所有交接一律透過 `board.jsonl`，由 Router 透過 `read --as router` 彙整拍板。
 
 ## 3. 執行監控、時間盒與修正迴圈
 
 - **監控與推送（對齊實測行為）**：
-  - 本機有裝 `hc` 時，`dispatch` 會自動啟動 `watch`；Router 在 Orca 時，`watch` 跑在 Orca terminal 補推（worker 當下推送若失敗由 watcher 補送，最遲約 180 秒送達）。
+  - 本機有裝 `hc` 時，`dispatch` 會自動啟動 `watch`；Router 在 Orca 時，`watch` 跑在 Orca terminal 補推（快速輪詢每 `fast_poll_sec` 2 秒檢查、同批未讀冷卻 `retry_cooldown_sec` 10 秒，完整巡檢維持 `poll_interval_sec` 180 秒）。
   - `hc + codex` 沒有 Stop hook，需依賴 `watch` 巡檢；疑似卡死先以 `diagnose --worker <id>` 檢查終端畫面與子行程樹。
   - **禁止阻塞推送**：仍有 active worker 時，Router 不可開著互動式提問框（如 `AskUserQuestion`），一律用純文字詢問。
 - **最多 3 輪（`max_review_rounds=3`）**：實作 → 審查 → Router 撰寫 `ruling_r<n>.md` → `next-round` 續派修正。修正輪的 `brief_r<n>.md` 不能放寬或改變 `scope`，gate 只認 `brief.md` 的區塊；範圍外的檔案只能由 Owner 逐檔 `--owner-ack`。偶發失敗最多重跑一次；再失敗或達 `ROUND_LIMIT`（exit 2）時原則停止該 stage（不硬推、不無限 `reset-stage`），記錄失敗指令、日誌路徑與一句擱置原因並以 `close-worker` 清理。僅在 Owner 明確核准時（如 PR review 修正），才以 `next-round --owner-ack "<理由>"` 開啟單輪 **Rule Exception**（綁定 Stage／Attempt／Round、記入 `round_history`、不影響 Attempt）。

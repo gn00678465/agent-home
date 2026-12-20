@@ -5,8 +5,11 @@ from __future__ import annotations
 import argparse
 import contextlib
 import json
+import os
+import re
 import shutil
 import sys
+from datetime import timedelta
 from pathlib import Path
 from typing import Any
 
@@ -17,7 +20,7 @@ from .board import (EscalationRequiredError, evaluate_objections, evaluate_rulin
 from .constants import (DEFAULT_KINDS, DEFAULT_MAX_DISPATCHES_PER_ROUND, DEFAULT_MAX_REVIEW_ROUNDS,
                         DEFAULT_MAX_STAGE_RESETS, DEFAULT_WATCHDOG, ROLE_NAME_RE, ROUND_LIMIT_STATUS, ROUTER)
 from .hooks import write_claude_settings
-from .stage import display_status, local_done_check
+from .stage import display_status, local_done_check, reap_stale_reservations
 from .store import (Repo, atomic_write_json, default_worktree_path, emit, ensure_home_ignored,
                     ensure_project_worktree_excluded, hc_name, iso_str, read_json, refuse_closed, run_cmd,
                     stage_phase, utc_now)
@@ -105,12 +108,17 @@ def cmd_init(args: argparse.Namespace) -> int:
 
 
 
+AUTO_REVIEW_TAG_RE = re.compile(r"^<!-- superagent-auto-review attempt=(\d+) base=([^\s>]+) -->")
+
+
 def default_review_brief_text(stage: str, stage_rec: dict[str, Any], project: Path) -> str:
     """Standard read-only review brief generated when dispatching a review role without --brief."""
     impl_brief = stage_rec.get("brief_path") or ""
     goal = stage_rec.get("goal") or ""
     base = stage_rec.get("base") or "HEAD"
+    attempt = int(stage_rec.get("attempt", 1))
     return (
+        f"<!-- superagent-auto-review attempt={attempt} base={base} -->\n"
         f"# 階段 {stage}：跨模型獨立審查 Brief\n\n"
         f"## 審查目標與參考\n"
         f"- **目標**：{goal}\n"
@@ -124,6 +132,19 @@ def default_review_brief_text(stage: str, stage_rec: dict[str, Any], project: Pa
         f"- 報告路徑與回報指令見你的 prompt 檔。\n"
         f"- 報告最後一行必須單獨寫 `VERDICT: PASS` 或 `VERDICT: FAIL`（不可加其他字元）。\n"
     )
+
+
+def _needs_review_brief_refresh(brief: Path, stage_rec: dict[str, Any]) -> bool:
+    """Refresh auto-generated brief-review.md if attempt/base changed; preserve hand-written files."""
+    if not brief.exists():
+        return True
+    first_line = brief.read_text(encoding="utf-8", errors="replace").splitlines()[:1]
+    m = AUTO_REVIEW_TAG_RE.match(first_line[0]) if first_line else None
+    if not m:
+        return False
+    cur_attempt = str(int(stage_rec.get("attempt", 1)))
+    cur_base = str(stage_rec.get("base") or "HEAD")
+    return m.group(1) != cur_attempt or m.group(2) != cur_base
 
 
 def cmd_dispatch(args: argparse.Namespace) -> int:
@@ -186,7 +207,7 @@ def cmd_dispatch(args: argparse.Namespace) -> int:
         brief = Path(args.brief).resolve()
     elif role_kind == "review":
         brief = sdir / "brief-review.md"
-        if not brief.exists() and not args.dry_run:
+        if not args.dry_run and _needs_review_brief_refresh(brief, stage_rec):
             brief.parent.mkdir(parents=True, exist_ok=True)
             brief.write_text(default_review_brief_text(args.stage, stage_rec, repo.project), encoding="utf-8")
     else:
@@ -260,6 +281,8 @@ def cmd_dispatch(args: argparse.Namespace) -> int:
             print(f"Error: stage '{args.stage}' not found; run stage-new first", file=sys.stderr)
             return 1
         stage_rec = state["stages"][args.stage]
+        if reap_stale_reservations(stage_rec):
+            repo.save_state(state)
         if str(stage_rec.get("status", "")).startswith("halted"):
             return emit(args, {"ok": False, "error_code": "STAGE_HALTED", "stage": args.stage, "halt": stage_rec.get("halt")},
                         [f"Error: stage '{args.stage}' is halted; Owner must rule via `reset-stage --owner-ack`."], exit_code=1)
@@ -307,10 +330,20 @@ def cmd_dispatch(args: argparse.Namespace) -> int:
         dispatch_seq = int(stage_rec.get("dispatch_seq", 0)) + 1
         stage_rec["dispatch_seq"] = dispatch_seq
         res_token = f"{wid}:{dispatch_seq}"
+        now_dt = utc_now()
         stage_rec.setdefault("pending_dispatches", {})[res_token] = {
             "worker_id": wid, "role": args.role, "attempt": attempt, "round": rnd,
-            "dispatch_seq": dispatch_seq, "report_path": str(report), "at": iso_str(utc_now()),
+            "dispatch_seq": dispatch_seq, "report_path": str(report),
+            "at": iso_str(now_dt), "pid": os.getpid(),
+            "deadline": iso_str(now_dt + timedelta(seconds=180)),
+            **({"owner_ack": owner_ack} if owner_ack else {}),
         }
+        if owner_ack and cur_count >= dispatch_cap:
+            stage_rec.setdefault("dispatch_history", []).append({
+                "at": iso_str(now_dt), "event": "owner_ack_dispatch_limit",
+                "worker_id": wid, "role": args.role, "attempt": attempt, "round": rnd,
+                "dispatch_seq": dispatch_seq, "owner_ack": owner_ack,
+            })
         repo.save_state(state)
         router_herdr_space = (members.get("router") or {}).get("herdr_space")
         stage_snapshot_for_rulings = dict(stage_rec)
@@ -339,6 +372,7 @@ def cmd_dispatch(args: argparse.Namespace) -> int:
                 _clear_reservation(srec, decrement_count=True)
                 repo.save_state(st)
 
+    launched_ok = False
     try:
         if args.create_worktree_branch and not adaptor.creates_worktree:
             if workdir.is_relative_to((repo.project / ".worktree").resolve()):
@@ -347,7 +381,6 @@ def cmd_dispatch(args: argparse.Namespace) -> int:
             wt = run_cmd(["git", "-C", str(repo.project), "worktree", "add", "-b", args.create_worktree_branch,
                           str(workdir), args.base or "HEAD"], timeout=30.0)
             if not wt["ok"]:
-                release_reservation()
                 return emit(args, {"ok": False, "error_code": "WORKTREE_ERROR", "stderr": wt["stderr"]},
                             [f"Failed to create worktree: {wt['stderr'].strip()}"], exit_code=1)
 
@@ -373,7 +406,6 @@ def cmd_dispatch(args: argparse.Namespace) -> int:
         if command:
             res = run_cmd(command, cwd=workdir, timeout=plan.timeout)
             if not res["ok"]:
-                release_reservation()
                 return emit(args, {"ok": False, "error_code": "BACKEND_ERROR", "command": command, "stderr": res["stderr"],
                                    "stdout": res["stdout"]}, [f"Dispatch failed: {res['stderr'].strip() or res['stdout'].strip()}"],
                             exit_code=1)
@@ -388,15 +420,12 @@ def cmd_dispatch(args: argparse.Namespace) -> int:
                   "expected_marker": expected_marker, "watch_logs": [str(Path(p).resolve()) for p in (args.watch_log or [])],
                   "status": "active", "started_at": now_iso, "last_progress_at": now_iso, "last_read_seq": 0,
                   "last_notified_seq": 0, "prompt_seen_since": None, "nudged_at": None, "last_probe": None,
-                  "alert_count": 0, "last_alert_sig": None, "last_alert_at": None, "last_incident_path": None}
+                  "alert_count": 0, "last_alert_sig": None, "last_alert_at": None, "last_incident_path": None,
+                  **({"owner_ack": owner_ack} if owner_ack else {})}
         with repo.lock():
             state = repo.load_state()
             # The launch above ran unlocked; a close decided meanwhile must still keep this worker off the stage.
             if stage_phase(repo, state, args.stage) != "open":
-                srec = (state.get("stages") or {}).get(args.stage)
-                if srec is not None:
-                    _clear_reservation(srec, decrement_count=True)
-                    repo.save_state(state)
                 return refuse_closed(args, args.stage)
             members = repo.load_members()
             members.setdefault("workers", {})[wid] = record
@@ -406,9 +435,10 @@ def cmd_dispatch(args: argparse.Namespace) -> int:
             srec["status"] = f"running:{args.role}"
             _clear_reservation(srec, decrement_count=False)
             repo.save_state(state)
-    except Exception:
-        release_reservation()
-        raise
+            launched_ok = True
+    finally:
+        if not launched_ok:
+            release_reservation()
     # The worker already has its instructions; this post is the board's record of the hand-off, so no push.
     brief_post = post_message(repo, ROUTER, [wid], "brief", f"{args.role} 交辦：{brief}（報告：{report}）",
                               stage=args.stage, push=False)

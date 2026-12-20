@@ -51,7 +51,7 @@ Router 守則：
 
 ## 指令
 
-共 18 個子命令。除了 `overview`，一律以 `python3 <skill>/scripts/superagent.py <子命令> --project <目標專案>`（需 Python >= 3.10；不符時改用 `uv run --no-cache`）執行。加 `--output <檔案>` 會另外寫出完整 JSON；stdout 只印摘要。這個路徑不能在 superagent store（`<home>/.superagent/`）之內，否則子命令不會執行，什麼都不寫，結束碼為 1。給 worker 與 watcher 的指令優先產生 `python3`（版本 >= 3.10 時，免 uv 啟動與快取開銷，且不寫死 Router 的 `sys.executable` 絕對路徑）；缺 `python3` 或版本低於 3.10 時退回 `uv run --no-cache`，腳本只用標準函式庫。
+共 18 個子命令。除了 `overview`，一律以 `python3 <skill>/scripts/superagent.py <子命令> --project <目標專案>`（需 Python >= 3.10；不符時改用 `uv run --no-cache`）執行。加 `--output <檔案>` 會另外寫出完整 JSON；stdout 只印摘要。這個路徑不能在 superagent store（`<home>/.superagent/`）之內，否則子命令不會執行，什麼都不寫，結束碼為 1。給 worker 與 watcher 的指令優先產生 `python3`（>= 3.10），否則退回 `uv run --no-cache`；腳本只用標準函式庫。
 
 | 子命令 | 用途 |
 |---|---|
@@ -59,7 +59,7 @@ Router 守則：
 | `set-role --stage <s> --role <名稱> [--kind write\|review] [--purpose] [--ade hc\|orca\|native] [--cli claude\|codex\|agy] [--model] [--effort] [--confirm]` | 建立或修改角色。新角色要給 `--kind`；沒加 `--confirm` 時只回傳建議值（exit 3），問過 Owner 才加 `--confirm` 寫入該階段；`kind=review` 禁止 `ade=native`（`NATIVE_REVIEW_FORBIDDEN`） |
 | `stage-new --stage <s> --goal <g> [--base] [--user-visible] [--with-default-roles [--confirm]]` | 建立階段與 brief 骨架（含空的 `scope` 區塊）；`--user-visible` 標記使用者看得到結果；`--with-default-roles` 依 `config.json` `kinds` 註冊預設 `impl`/`review`（首次或 `kinds` 變更須 `--confirm`，未變動時後續階段免重問） |
 | `mark-user-visible --stage <s>` | 把既有階段補標成使用者看得到，並作廢上一次 gate 結果。沒有取消標記的指令 |
-| `dispatch --stage <s> --role <r> [--brief <f>] [--marker] [--worktree <目錄>] [--create-worktree-branch <分支>] [--dry-run]` | 依角色設定啟動 worker 並登記；`review` 角色未給 `--brief` 時自動產生唯讀 `stages/<s>/brief-review.md`（預設標記 `VERDICT: PASS\|VERDICT: FAIL`）且禁止 `ade=native`；帶 `--create-worktree-branch` 且未傳 `--worktree` 時預設建於 `<專案>/.worktree/<stage>` 並寫入 `.git/info/exclude` |
+| `dispatch --stage <s> --role <r> [--brief <f>] [--marker] [--worktree <目錄>] [--create-worktree-branch <分支>] [--owner-ack <裁定>] [--dry-run]` | 依角色設定啟動 worker 並登記；`review` 角色未給 `--brief` 時自動產生唯讀 `stages/<s>/brief-review.md`（預設標記 `VERDICT: PASS\|VERDICT: FAIL`）且禁止 `ade=native`；帶 `--create-worktree-branch` 且未傳 `--worktree` 時預設建於 `<專案>/.worktree/<stage>` 並寫入 `.git/info/exclude` |
 | `post --as <me> --to router\|<worker>\|all --kind brief\|done\|ask\|answer\|note\|alert\|ruling\|objection [--stage <s>] [--reply-to <seq>] [--owner-ack <裁定>] [--skip-check] --text\|--file` | 發 post 並推送通知；worker 發 `done` 前先跑本地自檢（標記、佔位符、本輪既有日誌 `exit=`） |
 | `read --as <me> [--peek] [--since N]` | 讀未讀的 post，並把游標推到最新 |
 | `watch [--auto-nudge] [--loop]` / `watch-start` | 巡檢與背景啟動；詳見 [watchdog_protocol.md](references/watchdog_protocol.md) |
@@ -107,7 +107,7 @@ superagent.py set-role --project $P --stage 01-x --role perf-review --kind revie
 - 問 Owner 時，一次列出這次階段要建立的所有角色，每個角色寫清楚用途和建議的 ade、cli、model、effort，並說明建議的理由。例如：審查類預設用和寫作類不同廠商的模型，審查才是跨模型的。Owner 可以整批同意，也可以逐項改。
 - **預設角色批次建立（`stage-new --with-default-roles`）**：一般階段只需 `impl`（`write`）與 `review`（`review`）時，可直接執行 `stage-new --with-default-roles`。首次或 `config.json` `kinds` 任一欄位（`ade`/`cli`/`model`/`effort`）異動時回 exit 3（`ROLE_CONFIRM_REQUIRED`），經 Owner 確認一次加上 `--confirm` 寫入核准快照後，後續階段在設定未變動時直接帶入免重問。自訂角色仍走 `set-role --confirm`。
 - 新角色一定要給 `--kind`。`kind` 決定建議值要取 `kinds.write` 還是 `kinds.review`，也讓 Router 知道該用哪一份 brief 範本。`kind=review` 禁止使用 `ade=native`（`NATIVE_REVIEW_FORBIDDEN`，因 `native` 無法收 ruling ack 推送且與 Router 同廠商）；`kind=write`（例如唯讀偵察）仍可使用 `native`。
-- **靜態 `effort` 挑選**：派工前由 Router／Owner 依任務風險決定 `effort`（例如文件／小修選 `medium`，核心狀態機／高風險維持 `high`）；預設值不變，且不做自動降級。
+- **`effort` 鎖定**：`effort` 由 Owner 於派工前指定（Router 僅可提案）；工作途中不調整 `effort`，避免快取失效。
 - 同一階段內調整已有的角色，就再跑一次 `set-role`。不需要 `--confirm`，`kind` 也不用重給。
 - `dispatch --role` 只接受該階段有的角色，不向別的階段借。沒有就回 `ROLE_UNDEFINED`。啟動參數一律從 `state.json` 來，不靠 Router 記。
 - 舊版的角色存在 `config.json` 的 `roles`。`init` 會先把它寫進 `archive/_legacy-roles.json`，再從設定檔移除，並在輸出列出搬了哪些角色。歸檔檔已有的角色不會被覆寫。
@@ -167,7 +167,7 @@ worker 執行 `post --kind done` 時，會先在本地檢查完成標記與佔�
 派完工就結束這一回合。worker 發 post 時，通知會推到 Router：
 
 - hc：通知直接出現在對話中。
-- Orca：worker 的 post 當下推不到 Router。hc worker 沒有 Orca 身分；Orca worker 寄的信被 Orca 記成任務備註，不會送出。兩種都由 Orca terminal 裡的 `watch` 在下一輪（最多 `poll_interval_sec`，預設 180 秒）補推。Router 在 Orca chat 時，通知直接出現在對話中；在 Orca terminal 時，先出現一行 `You have 1 orchestration message…`，跑 `orca orchestration check` 後才看得到通知。
+- Orca：worker 的 post 當下推不到 Router。hc worker 沒有 Orca 身分；Orca worker 寄的信被 Orca 記成任務備註，不會送出。兩種都由 Orca terminal 裡的 `watch` 補推：快速輪詢每 `fast_poll_sec`（預設 2 秒）檢查一次，同一批未讀至少間隔 `retry_cooldown_sec`（預設 10 秒）才重推；完整巡檢每 `poll_interval_sec`（預設 180 秒）。Router 在 Orca chat 時，通知直接出現在對話中；在 Orca terminal 時，先出現一行 `You have 1 orchestration message…`，跑 `orca orchestration check` 後才看得到通知。
 - native：subagent 結束時由 harness 通知。
 
 不管哪一種，都照通知裡的指令跑 `read --as router` 讀全文。通知寫著「另有 N 則未讀」時，代表還有其他沒讀的 post，可能包含推送被拒的那幾則。`read` 會一起列出。

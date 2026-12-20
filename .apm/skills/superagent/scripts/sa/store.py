@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import functools
 import json
 import os
 import re
@@ -126,6 +127,7 @@ def superagent_home() -> Path:
 _PYTHON_VER_RE = re.compile(r"Python\s+(\d+)\.(\d+)")
 
 
+@functools.lru_cache(maxsize=1)
 def _python3_meets_min(min_version: tuple[int, int] = (3, 10)) -> bool:
     """Return True when `python3` is on PATH and reports version >= min_version."""
     if not shutil.which("python3"):

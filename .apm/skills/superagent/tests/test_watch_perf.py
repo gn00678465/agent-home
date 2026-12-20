@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 import threading
 import time
@@ -101,15 +102,25 @@ class FastLoopAndDormantTests(WatchPerfBase):
         with mock.patch("sa.watch.probe_worker") as m_probe, \
                 mock.patch("sa.board.notify", return_value={"sent": True}) as m_board_notify, \
                 mock.patch("sa.watch.notify") as m_watch_notify:
+            # Freshly written report (< marker_grace_sec) must NOT race worker's own post --kind done.
+            res_early = sa_watch.watch_fast_tick(self.repo, self.watch_args(), fast_state=state, now_mono=8.0)
+            self.assertEqual(res_early["marker_posts"], 0)
+            m_board_notify.assert_not_called()
+
+            # Once report mtime is idle past marker_grace_sec (default 30s), fast loop synthesizes done.
+            old_ts = time.time() - 35.0
+            os.utime(report, (old_ts, old_ts))
             res = sa_watch.watch_fast_tick(self.repo, self.watch_args(), fast_state=state, now_mono=10.0)
-            # Second fast tick must NOT post a duplicate done.
+            # Second fast tick and direct duplicate watcher post must NOT post a duplicate done.
             res2 = sa_watch.watch_fast_tick(self.repo, self.watch_args(), fast_state=state, now_mono=12.0)
+            dup = post_message(self.repo, "w1", ["router"], "done", "(watch) dup", extra={"by": "watch"}, dry_run=True)
 
         m_probe.assert_not_called()
         m_board_notify.assert_called_once()
         m_watch_notify.assert_not_called()
         self.assertEqual(res["marker_posts"], 1)
         self.assertEqual(res2["marker_posts"], 0)
+        self.assertTrue(dup.get("skipped_duplicate"))
         posts = self.repo.read_board()
         self.assertEqual(len(posts), 1)
         self.assertEqual((posts[0]["from"], posts[0]["kind"]), ("w1", "done"))

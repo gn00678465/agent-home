@@ -42,6 +42,10 @@ WATCHER = "watch"
 
 DEFAULT_WATCHDOG = {
     "poll_interval_sec": 180,
+    "fast_poll_sec": 2.0,
+    "retry_cooldown_sec": 10.0,
+    "marker_grace_sec": 30.0,
+    "max_probe_workers": 8,
     "state_stall_sec": 180,
     "prompt_stall_sec": 120,
     "silent_hang_sec": 600,

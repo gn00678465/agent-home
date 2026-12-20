@@ -33,7 +33,7 @@ hook 出錯時一律放行，不會把 worker 卡住。
 | 環境 | 跑法 |
 |---|---|
 | Router 在 Orca | `dispatch` 開一個 Orca terminal（標題 `sa-watch-<repo>`）跑 `watch --auto-nudge --loop`，handle 記在 `members.json` 的 `watcher`。Orca 只收來自 Orca terminal 的信（hc 裡寄會回 `no_active_sender_terminal`），所以 hc worker 送不到的通知由它在下一輪補推。迴圈結束時 terminal 一起關閉 |
-| Router 不在 Orca，且有裝 hc | `dispatch` 自動啟動 hc 背景 terminal `sa-watch-<repo>`，執行 `watch --auto-nudge --loop`，每 `poll_interval_sec`（預設 180 秒）跑一次。警報以 board post 經 Router 的端點推送（hc 用 `hc send`，Orca 用 `orchestration send`），不需要 LLM 排程 |
+| Router 不在 Orca，且有裝 hc | `dispatch` 自動啟動 hc 背景 terminal `sa-watch-<repo>`，執行 `watch --auto-nudge --loop`：重度巡檢每 `poll_interval_sec`（預設 180 秒，平行探測上限 `max_probe_workers=8`），快速輪詢每 `fast_poll_sec`（預設 2 秒）補推未送達通知（同批冷卻 `retry_cooldown_sec=10` 秒、完成標記靜置 `marker_grace_sec=30` 秒才代發，且不累加 `dormant_idle_ticks`）。警報以 board post 經 Router 端點推送，不需要 LLM 排程 |
 | 其他情況且沒裝 hc | Router 用自己 harness 的排程工具，每 3 分鐘跑一次 `watch --auto-nudge` |
 
 迴圈在 `should_sleep: true` 時自行結束。條件如下，在本輪所有推送之後的同一次加鎖讀取中確認：

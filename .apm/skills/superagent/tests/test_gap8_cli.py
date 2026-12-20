@@ -114,15 +114,27 @@ class StageNewWithDefaultRolesTests(Base):
 
 
 class PythonRunnerSelectionTests(Base):
+    def setUp(self) -> None:
+        super().setUp()
+        import sa.store as sa_store
+        sa_store._python3_meets_min.cache_clear()
+
+    def tearDown(self) -> None:
+        import sa.store as sa_store
+        sa_store._python3_meets_min.cache_clear()
+        super().tearDown()
+
     def test_prefers_python3_ge_310_over_uv_and_never_embeds_sys_executable(self) -> None:
         def fake_which(name: str) -> str | None:
             return {"python3": "/usr/bin/python3", "uv": "/usr/bin/uv"}.get(name)
 
         with mock.patch("sa.store.shutil.which", side_effect=fake_which), \
-                mock.patch("sa.store.run_cmd", return_value=_ok("Python 3.12.4\n")):
+                mock.patch("sa.store.run_cmd", return_value=_ok("Python 3.12.4\n")) as m_run:
             self.assertEqual(runner_argv(), ["python3"])
             cmd = cli_cmd("post", self.repo, "--as", "w1")
             watch_cmd = ensure_watcher(self.repo, dry_run=True)["command"]
+            # lru_cache ensures python3 --version is probed only once across multiple calls.
+            self.assertEqual(m_run.call_count, 1)
 
         self.assertIn(" python3 ", cmd)
         self.assertNotIn("uv run", cmd)
@@ -228,6 +240,17 @@ class ReviewBriefAndNativeGuardTests(Base):
         self.assertEqual(Path(real["worker"]["brief_path"]).resolve(), brief_review.resolve())
         self.assertEqual(real["worker"]["expected_marker"], "VERDICT: PASS|VERDICT: FAIL")
 
+        # Auto-generated brief-review.md refreshes when attempt changes (e.g. after reset-stage),
+        # whereas hand-written custom brief-review.md without the auto tag is preserved.
+        self.assertEqual(self.run_cli("close-worker", "--worker", real["worker"]["id"]), 0)
+        self.assertEqual(self.run_cli("reset-stage", "--stage", "s1", "--reason", "revise base"), 0)
+        out_r2 = self._out("rev_attempt2.json")
+        with mock.patch("sa.commands.run_cmd", return_value=_ok("started\n")), \
+                mock.patch("sa.commands.ensure_watcher", return_value={"started": False, "reason": "mocked"}):
+            rc = self.run_cli("dispatch", "--stage", "s1", "--role", "review", "--output", str(out_r2))
+        self.assertEqual(rc, 0)
+        self.assertIn("attempt=2", brief_review.read_text(encoding="utf-8"))
+
         # Existing custom brief-review.md is preserved and NOT overwritten on subsequent review dispatch.
         custom = "# Custom review focus\nVERDICT: PASS|VERDICT: FAIL\n"
         brief_review.write_text(custom, encoding="utf-8")
@@ -238,6 +261,10 @@ class ReviewBriefAndNativeGuardTests(Base):
                               "--output", str(out2))
         self.assertEqual(rc, 0)
         self.assertEqual(brief_review.read_text(encoding="utf-8"), custom)
+
+    def test_stage_new_confirm_without_with_default_roles_exits_1(self) -> None:
+        rc = self.run_cli("stage-new", "--stage", "s-confirm-only", "--goal", "g", "--confirm")
+        self.assertEqual(rc, 1)
 
 
 if __name__ == "__main__":

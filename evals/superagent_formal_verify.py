@@ -147,7 +147,11 @@ class StageState:
     reset_count: int            # 0..MAX_RESETS
     dispatch_count: int         # 0..MAX_DISPATCHES_PER_ROUND (per round, reset on next-round / reset-stage)
     used_acks: frozenset[str]   # ack tokens used in current attempt
-    workers_live: bool          # active/ready worker or in-flight dispatch reservation exists
+    live_workers: bool          # active/ready worker exists
+    reservation: bool           # in-flight dispatch reservation (pending_dispatches)
+    reservation_orphaned: bool  # dispatch crashed (SIGKILL/KeyboardInterrupt) leaving orphan reservation
+    gate_inflight: bool         # verify-gate --commit started (snapshot taken, awaiting lock commit)
+    gate_snap_stale: bool       # dispatch_seq/state changed after gate-begin
     unresolved_obj: bool        # unresolved objection exists
     pending_ruling_ack: bool    # ruling awaiting reviewer ack
     unaddressed_fail: bool      # VERDICT: FAIL without addressed ruling
@@ -163,6 +167,14 @@ class StageState:
     pr_exists: bool             # PR opened on GitHub
     pr_redline_ack: bool        # Owner Red-Line Approval granted for PR
     pr_merged: bool             # Owner confirmed PR merged
+
+
+def _has_reservation_reaping() -> bool:
+    stage_py = (REPO_ROOT / ".apm/skills/superagent/scripts/sa/stage.py").read_text(encoding="utf-8")
+    return "def reap_stale_reservations" in stage_py
+
+
+HAS_RESERVATION_REAPING = _has_reservation_reaping()
 
 
 def gate_closable(s: StageState) -> bool:
@@ -188,6 +200,11 @@ def stage_next(s: StageState) -> Iterable[Transition]:
                     reset_count=0,
                     dispatch_count=0,
                     used_acks=frozenset(),
+                    live_workers=False,
+                    reservation=False,
+                    reservation_orphaned=False,
+                    gate_inflight=False,
+                    gate_snap_stale=False,
                     user_visible=uv,
                     worktree_exists=True,
                     worktree_dirty=False,
@@ -199,7 +216,6 @@ def stage_next(s: StageState) -> Iterable[Transition]:
     # --- Phase: closed (crash-mid-tidy or WORKTREE_REMOVE_FAILED retry) ---
     if s.phase == "closed":
         if s.wt_remove_blocked:
-            # S5: stage stays closed (tidied=False) until lock is cleared or Owner chooses --keep-worktree.
             yield Transition(
                 "owner-clear-worktree-lock",
                 dataclasses.replace(s, wt_remove_blocked=False),
@@ -211,13 +227,11 @@ def stage_next(s: StageState) -> Iterable[Transition]:
                 requires_owner=True,
             )
         else:
-            # Idempotent stage-close rerun verifies ownership and finishes tidy -> archived
             yield Transition(
-                "stage-close(resume-tidy-ok)",
+                "stage-close(wt-remove-ok->archived)",
                 dataclasses.replace(s, phase="archived", worktree_exists=False, worktree_dirty=False),
             )
             if s.worktree_exists:
-                # S5 fix: worktree remove failure keeps phase="closed" (never archives with orphaned worktree)
                 yield Transition(
                     "stage-close(wt-remove-fail->stay-closed)",
                     dataclasses.replace(s, phase="closed", wt_remove_blocked=True),
@@ -229,62 +243,103 @@ def stage_next(s: StageState) -> Iterable[Transition]:
         return
 
     # --- Phase: open ---
+    # 0. In-flight reservation completion, rollback, crash, or TTL reaping
+    if s.reservation_orphaned:
+        if HAS_RESERVATION_REAPING:
+            yield Transition(
+                "reap-stale-reservation(ttl/dead-pid)",
+                dataclasses.replace(
+                    s,
+                    reservation=False,
+                    reservation_orphaned=False,
+                    dispatch_count=max(0, s.dispatch_count - 1),
+                ),
+                requires_owner=True,
+            )
+        # Without reaping, orphan reservation blocks stage-close and verify-gate forever -> DEADLOCK!
+        return
+    if s.reservation:
+        yield Transition(
+            "dispatch-launch-ok",
+            dataclasses.replace(s, reservation=False, live_workers=True, status="round"),
+        )
+        yield Transition(
+            "dispatch-launch-fail-rollback",
+            dataclasses.replace(
+                s,
+                reservation=False,
+                dispatch_count=max(0, s.dispatch_count - 1),
+            ),
+            requires_owner=True,  # external backend/worktree launch error requires fix before retry
+        )
+        yield Transition(
+            "dispatch-crash(sigkill/interrupt)",
+            dataclasses.replace(s, reservation_orphaned=True),
+        )
+        return
+
     # 1. mark-user-visible (monotonic, clears last_gate per stage.py:112)
     if not s.user_visible:
         yield Transition(
             "mark-user-visible",
-            dataclasses.replace(s, user_visible=True, gate_pass=False, gate_round=0, gate_attempt=0),
+            dataclasses.replace(
+                s,
+                user_visible=True,
+                gate_pass=False,
+                gate_round=0,
+                gate_attempt=0,
+                gate_snap_stale=s.gate_inflight or s.gate_snap_stale,
+            ),
         )
 
-    # 2. dispatch (refused if halted or round_limit; clears last_gate & bumps dispatch_seq; L2 bounded per round)
-    if not stopped_status(s) and not s.workers_live:
+    # 2. dispatch-reserve (can interleave while gate_inflight is True; invalidates gate snapshot!)
+    if not stopped_status(s) and not s.live_workers and not s.reservation:
         if s.dispatch_count < MAX_DISPATCHES_PER_ROUND:
             yield Transition(
-                f"dispatch({s.dispatch_count + 1}/{MAX_DISPATCHES_PER_ROUND})",
+                f"dispatch-reserve({s.dispatch_count + 1}/{MAX_DISPATCHES_PER_ROUND})",
                 dataclasses.replace(
                     s,
-                    workers_live=True,
-                    status="round",
+                    reservation=True,
                     dispatch_count=s.dispatch_count + 1,
                     gate_pass=False,
                     gate_round=0,
                     gate_attempt=0,
+                    gate_snap_stale=s.gate_inflight or s.gate_snap_stale,
                 ),
             )
         else:
-            # L2 escape hatch: Owner --owner-ack overrides DISPATCH_LIMIT (exit 2 without ack)
             yield Transition(
-                "dispatch(--owner-ack)",
+                "dispatch-reserve(--owner-ack)",
                 dataclasses.replace(
                     s,
-                    workers_live=True,
-                    status="round",
+                    reservation=True,
                     gate_pass=False,
                     gate_round=0,
                     gate_attempt=0,
+                    gate_snap_stale=s.gate_inflight or s.gate_snap_stale,
                 ),
                 requires_owner=True,
             )
 
     # 3. Worker finishes & closes (clean, dirty, FAIL review verdict, or objection)
-    if s.workers_live:
+    if s.live_workers:
         yield Transition(
             "close-worker(clean)",
-            dataclasses.replace(s, workers_live=False, worktree_dirty=False),
+            dataclasses.replace(s, live_workers=False, worktree_dirty=False),
         )
         yield Transition(
             "close-worker(dirty)",
-            dataclasses.replace(s, workers_live=False, worktree_dirty=True),
+            dataclasses.replace(s, live_workers=False, worktree_dirty=True),
         )
         if not s.unaddressed_fail:
             yield Transition(
                 "close-worker(review-verdict-fail)",
-                dataclasses.replace(s, workers_live=False, unaddressed_fail=True),
+                dataclasses.replace(s, live_workers=False, unaddressed_fail=True),
             )
         if not s.unresolved_obj:
             yield Transition(
                 "close-worker(objection)",
-                dataclasses.replace(s, workers_live=False, unresolved_obj=True),
+                dataclasses.replace(s, live_workers=False, unresolved_obj=True),
             )
 
     # 4. Router addresses FAIL review via ruling (requires reviewer ack)
@@ -318,28 +373,45 @@ def stage_next(s: StageState) -> Iterable[Transition]:
         )
 
     # 6. User-Visible Acceptance recorded by Router after real deployment
-    if s.user_visible and not s.acceptance_valid and not s.workers_live:
+    if s.user_visible and not s.acceptance_valid and not s.live_workers and not s.reservation:
         yield Transition(
             "record-acceptance(served_commit==HEAD)",
             dataclasses.replace(s, acceptance_valid=True),
         )
 
-    # 7. verify-gate --commit (checks snapshot including dispatch_seq & no pending dispatch)
-    if not s.workers_live:
-        gate_ok = (
-            not s.unresolved_obj
-            and not s.pending_ruling_ack
-            and not s.unaddressed_fail
-            and (not s.user_visible or s.acceptance_valid)
+    # 7. Two-phase verify-gate --commit (gate-begin takes snapshot -> dispatch may interleave -> gate-commit checks snapshot)
+    gate_ok = (
+        not s.unresolved_obj
+        and not s.pending_ruling_ack
+        and not s.unaddressed_fail
+        and (not s.user_visible or s.acceptance_valid)
+    )
+    if not s.gate_inflight and gate_ok and not gate_closable(s) and not s.live_workers:
+        yield Transition(
+            "verify-gate:begin(snapshot)",
+            dataclasses.replace(s, gate_inflight=True, gate_snap_stale=s.reservation),
         )
-        if gate_ok and not gate_closable(s):
+    if s.gate_inflight:
+        if not s.gate_snap_stale and not s.reservation and not s.live_workers:
             yield Transition(
-                "verify-gate(--commit,PASS)",
-                dataclasses.replace(s, gate_pass=True, gate_round=s.round, gate_attempt=s.attempt),
+                "verify-gate:commit(PASS)",
+                dataclasses.replace(
+                    s,
+                    gate_inflight=False,
+                    gate_snap_stale=False,
+                    gate_pass=True,
+                    gate_round=s.round,
+                    gate_attempt=s.attempt,
+                ),
+            )
+        else:
+            yield Transition(
+                "verify-gate:commit(reject-stage_unchanged)",
+                dataclasses.replace(s, gate_inflight=False, gate_snap_stale=False),
             )
 
     # 8. next-round (resets dispatch_count; refuses past MAX_ROUNDS without fresh --owner-ack)
-    if s.status != "halted" and not s.workers_live:
+    if s.status != "halted" and not s.live_workers and not s.reservation and not s.gate_inflight:
         if s.round < MAX_ROUNDS:
             yield Transition(
                 f"next-round({s.round}->{s.round + 1})",
@@ -381,7 +453,7 @@ def stage_next(s: StageState) -> Iterable[Transition]:
                 )
 
     # 9. reset-stage (resets dispatch_count; halts at MAX_RESETS)
-    if not s.workers_live:
+    if not s.live_workers and not s.reservation and not s.gate_inflight:
         if s.status == "halted":
             if s.attempt < MAX_ATTEMPTS:
                 yield Transition(
@@ -432,7 +504,7 @@ def stage_next(s: StageState) -> Iterable[Transition]:
                 )
 
     # 10. Red-Line Approval + PR Creation + Merge
-    if gate_closable(s) and not s.workers_live and not s.worktree_dirty:
+    if gate_closable(s) and not s.live_workers and not s.reservation and not s.worktree_dirty:
         if not s.pr_redline_ack:
             yield Transition(
                 "owner-redline-approve-pr",
@@ -452,9 +524,10 @@ def stage_next(s: StageState) -> Iterable[Transition]:
             )
 
     # 11. stage-close (SPEC-01: stopped_status checked FIRST -> always requires --owner-ack;
-    #     S3: normal close also requires not unaddressed_fail; S5: wt failure stays phase="closed")
+    #     S3: normal close also requires not unaddressed_fail; S5: dirty/wt-fail guarded on BOTH normal and --owner-ack)
     can_close_precond = (
-        not s.workers_live
+        not s.live_workers
+        and not s.reservation
         and not s.unresolved_obj
         and not s.pending_ruling_ack
     )
@@ -462,7 +535,7 @@ def stage_next(s: StageState) -> Iterable[Transition]:
         if not stopped_status(s) and gate_closable(s) and not s.unaddressed_fail:
             if not s.worktree_dirty:
                 yield Transition(
-                    "stage-close(normal)",
+                    "stage-close(wt-remove-ok->archived)",
                     dataclasses.replace(s, phase="archived", worktree_exists=False, worktree_dirty=False),
                     requires_owner=True,
                 )
@@ -479,16 +552,29 @@ def stage_next(s: StageState) -> Iterable[Transition]:
                     )
             else:
                 yield Transition(
-                    "stage-close(--force-remove-worktree)",
+                    "stage-close(wt-remove-ok,--force-remove-worktree)",
                     dataclasses.replace(s, phase="archived", worktree_exists=False, worktree_dirty=False),
                     requires_owner=True,
                 )
-        # Abandon / stopped close ALWAYS requires non-empty --owner-ack
-        yield Transition(
-            "stage-close(--owner-ack)",
-            dataclasses.replace(s, phase="archived", worktree_exists=False, worktree_dirty=False),
-            requires_owner=True,
-        )
+        # Abandon / stopped close ALWAYS requires non-empty --owner-ack AND respects dirty/remove-fail guards
+        if not s.worktree_dirty:
+            yield Transition(
+                "stage-close(wt-remove-ok,--owner-ack)",
+                dataclasses.replace(s, phase="archived", worktree_exists=False, worktree_dirty=False),
+                requires_owner=True,
+            )
+            if s.worktree_exists:
+                yield Transition(
+                    "stage-close(--owner-ack,wt-remove-fail->closed)",
+                    dataclasses.replace(s, phase="closed", wt_remove_blocked=True),
+                    requires_owner=True,
+                )
+        else:
+            yield Transition(
+                "stage-close(wt-remove-ok,--owner-ack,--force-remove-worktree)",
+                dataclasses.replace(s, phase="archived", worktree_exists=False, worktree_dirty=False),
+                requires_owner=True,
+            )
 
 
 # ============================================================================
@@ -668,21 +754,23 @@ def audit_code_vs_spec() -> list[dict[str, str]]:
             "detail": "cmd_stage_close does not preserve closed phase with WORKTREE_REMOVE_FAILED on worktree removal failure.",
         })
 
-    # 3. SPEC-03: Gap 6 non-leakage
-    phase2_patterns = [r"fallback\s*chain", r"多模型備援", r"自動降級模型"]
+    # 3. SPEC-03: Gap 6 non-leakage (expanded vocabulary, allows explicit prohibition context)
+    phase2_patterns = [r"fallback\s*chain", r"多模型備援", r"自動降級", r"自動備援", r"自動\s*fallback"]
+    prohibit_re = re.compile(r"(?:不做|禁止|絕不|不允許|不引入|no\s+auto|never)", re.I)
     for name, content in [
         ("superagent/SKILL.md", sa_md),
         ("superagent-pstack/SKILL.md", pstack_md),
         ("review-forge/SKILL.md", rf_md),
     ]:
-        for pat in phase2_patterns:
-            if re.search(pat, content, re.I):
-                findings.append({
-                    "id": "SPEC-03",
-                    "severity": "P0 (Gap 6 Leakage)",
-                    "location": name,
-                    "detail": f"Matched forbidden Gap 6 pattern `{pat}`.",
-                })
+        for ln_no, line in enumerate(content.splitlines(), 1):
+            for pat in phase2_patterns:
+                if re.search(pat, line, re.I) and not prohibit_re.search(line):
+                    findings.append({
+                        "id": "SPEC-03",
+                        "severity": "P0 (Gap 6 Leakage)",
+                        "location": f"{name}:{ln_no}",
+                        "detail": f"Matched forbidden Gap 6 pattern `{pat}` outside prohibition context.",
+                    })
 
     # 4. SPEC-04: disable-model-invocation: true on gated skills
     for name, content in [
@@ -732,13 +820,20 @@ def audit_code_vs_spec() -> list[dict[str, str]]:
             "detail": "Missing DEFAULT_MAX_DISPATCHES_PER_ROUND or DISPATCH_LIMIT enforcement.",
         })
 
-    # 8. SPEC-08 / S3: dispatch_seq + pending_dispatches race protection
+    # 8. SPEC-08 / S3: dispatch_seq + pending_dispatches + TTL reaping
     if "dispatch_seq" not in commands_py or "dispatch_seq" not in stage_py or "pending_dispatches" not in stage_py:
         findings.append({
             "id": "SPEC-08",
             "severity": "P1 (S3 Race Protection Missing)",
             "location": "sa/commands.py / sa/stage.py",
             "detail": "Missing dispatch_seq or pending_dispatches guard in cmd_dispatch / gate_snapshot / cmd_stage_close.",
+        })
+    if "def reap_stale_reservations" not in stage_py:
+        findings.append({
+            "id": "SPEC-09",
+            "severity": "P1 (Orphan Reservation Deadlock)",
+            "location": "sa/stage.py / sa/commands.py",
+            "detail": "Missing reap_stale_reservations() TTL/dead-pid recovery for crashed dispatches.",
         })
 
     return findings
@@ -756,7 +851,8 @@ def main() -> int:
     # ---- MODEL A: superagent Stage Lifecycle ----
     init_a = StageState(
         phase="none", status="none", round=0, attempt=0, reset_count=0,
-        dispatch_count=0, used_acks=frozenset(), workers_live=False,
+        dispatch_count=0, used_acks=frozenset(), live_workers=False, reservation=False,
+        reservation_orphaned=False, gate_inflight=False, gate_snap_stale=False,
         unresolved_obj=False, pending_ruling_ack=False, unaddressed_fail=False,
         user_visible=False, acceptance_valid=False, gate_pass=False,
         gate_round=0, gate_attempt=0, worktree_exists=False,
@@ -768,16 +864,29 @@ def main() -> int:
     print("\n[Model A] superagent Stage Lifecycle (sa/commands.py + sa/stage.py)")
     print(f"  Reachable states     : {len(states_a):,}")
     print(f"  Total transitions    : {total_trans_a:,}")
+    print(f"  Reservation reaping  : {HAS_RESERVATION_REAPING}")
+
+    # S5 path check: any transition dropping worktree_exists into archived must be an explicit wt-remove-ok event
+    s5_bad_edge = None
+    for u, ts in adj_a.items():
+        for t in ts:
+            v = t.target
+            if u.phase != "archived" and v.phase == "archived":
+                if u.worktree_exists and not v.worktree_exists and "wt-remove-ok" not in t.action:
+                    s5_bad_edge = (u, t.action)
+                    break
+        if s5_bad_edge:
+            break
 
     invariants_a: dict[str, Callable[[StageState], bool]] = {
         "S1_NoUnapprovedPR": lambda s: (not s.pr_exists) or s.pr_redline_ack,
         "S2_SingleRoundException": lambda s: (s.round <= MAX_ROUNDS) or (len(s.used_acks) >= s.round - MAX_ROUNDS),
         "S3_NoPrematureGatePass": lambda s: (not gate_closable(s)) or (
-            not s.workers_live and not s.unresolved_obj and not s.pending_ruling_ack
+            not s.live_workers and not s.reservation and not s.unresolved_obj and not s.pending_ruling_ack
             and not s.unaddressed_fail and (not s.user_visible or s.acceptance_valid)
         ),
         "S4_ClosedNoLiveWorkers": lambda s: (s.phase not in ("closed", "archived")) or (
-            not s.workers_live and not s.unresolved_obj and not s.pending_ruling_ack
+            not s.live_workers and not s.reservation and not s.unresolved_obj and not s.pending_ruling_ack
         ),
         "S5_NoOrphanedWorktreeOnArchive": lambda s: (
             (s.phase != "archived") or (not s.worktree_exists) or s.kept_worktree
@@ -788,10 +897,13 @@ def main() -> int:
     a_failures = 0
     for name, pred in invariants_a.items():
         violating = next((s for s in states_a if not pred(s)), None)
-        if violating is None:
+        if violating is None and not (name == "S5_NoOrphanedWorktreeOnArchive" and s5_bad_edge):
             print(f"    [PASS] {name}")
         else:
-            tr = trace_to(violating, parent_a)
+            if name == "S5_NoOrphanedWorktreeOnArchive" and s5_bad_edge:
+                tr = trace_to(s5_bad_edge[0], parent_a) + [s5_bad_edge[1]]
+            else:
+                tr = trace_to(violating, parent_a)
             print(f"    [FAIL] {name} — counterexample ({len(tr)} steps): {' -> '.join(tr)}")
             a_failures += 1
 
@@ -822,12 +934,29 @@ def main() -> int:
               f"sample size={len(sample)}, actions={cycle_actions[:8]})")
         a_failures += 1
 
+    # M4: True reachability from a phase=="closed" state to an archived state with worktree removed
+    closed_states = [s for s in states_a if s.phase == "closed"]
+    m4_recovered = False
+    if closed_states:
+        q = collections.deque(closed_states)
+        seen_closed = set(closed_states)
+        while q:
+            cur = q.popleft()
+            if cur.phase == "archived" and not cur.worktree_exists:
+                m4_recovered = True
+                break
+            for t in adj_a.get(cur, []):
+                if t.target not in seen_closed:
+                    seen_closed.add(t.target)
+                    q.append(t.target)
+
     milestones_a = {
         "M1_PRCreatedAndMerged": any(s.pr_exists and s.pr_merged and s.phase == "archived" for s in states_a),
         "M2_SingleRoundExceptionUsed": any(s.round == MAX_ROUNDS + 1 and len(s.used_acks) == 1 for s in states_a),
         "M3_HaltedAndOwnerResumed": any(s.attempt == 2 and s.status == "briefing" for s in states_a),
-        "M4_CrashMidTidyRecovered": any(s.phase == "closed" for s in states_a) and any(
-            s.phase == "archived" and not s.worktree_exists for s in states_a
+        "M4_CrashMidTidyRecovered": m4_recovered,
+        "M5_TwoPhaseGateRaceRejected": any(
+            t.action == "verify-gate:commit(reject-stage_unchanged)" for ts in adj_a.values() for t in ts
         ),
     }
     for mname, ok in milestones_a.items():

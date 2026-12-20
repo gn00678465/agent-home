@@ -292,6 +292,10 @@ def post_message(repo: Repo, sender: str, to: list[str], kind: str, text: str, *
         if extra:
             entry.update(extra)
 
+        # Skip duplicate watcher-synthesized `done` if the worker already posted `done`.
+        if kind == "done" and (extra or {}).get("by") == WATCHER and sender in workers and workers[sender].get("done_seq"):
+            return {"post": None, "skipped_duplicate": True, "notified": {}}
+
         post = repo.append_board(entry)
         if sender in workers:
             w = workers[sender]

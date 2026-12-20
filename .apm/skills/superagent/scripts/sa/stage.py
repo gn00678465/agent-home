@@ -4,17 +4,20 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import ctypes
 import hashlib
 import json
+import os
 import re
 import sys
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
 from .board import evaluate_objections, evaluate_ruling_acks, post_message
 from .constants import (DEFAULT_KINDS, DEFAULT_MAX_REVIEW_ROUNDS, DEFAULT_MAX_STAGE_RESETS, PLACEHOLDER_RE,
                         ROUND_LIMIT_STATUS, ROUND_LOG_RE, ROUTER)
-from .store import Repo, atomic_write_json, emit, iso_str, refuse_closed, run_cmd, stage_phase, utc_now
+from .store import Repo, atomic_write_json, emit, iso_str, parse_iso, refuse_closed, run_cmd, stage_phase, utc_now
 from .watch import check_report_marker
 
 
@@ -48,83 +51,130 @@ def _default_roles_snapshot(cfg: dict[str, Any]) -> dict[str, dict[str, Any]]:
     return roles
 
 
+def _pid_alive(pid: int) -> bool:
+    if pid <= 0:
+        return False
+    if sys.platform == "win32":
+        kernel32 = ctypes.windll.kernel32
+        handle = kernel32.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
+        if not handle:
+            return False
+        try:
+            code = ctypes.c_ulong()
+            if not kernel32.GetExitCodeProcess(handle, ctypes.byref(code)):
+                return False
+            return code.value == 259  # STILL_ACTIVE
+        finally:
+            kernel32.CloseHandle(handle)
+    try:
+        os.kill(pid, 0)
+        return True
+    except PermissionError:
+        return True
+    except OSError:
+        return False
+
+
+def reap_stale_reservations(stage_rec: dict[str, Any], now: datetime | None = None) -> list[str]:
+    """Reap expired or dead-pid entries in pending_dispatches (decrements dispatch_counts, never dispatch_seq)."""
+    pending = stage_rec.get("pending_dispatches")
+    if not isinstance(pending, dict) or not pending:
+        return []
+    now_dt = now or utc_now()
+    stale_tokens: list[tuple[str, dict[str, Any], str]] = []
+    for token, info in list(pending.items()):
+        if not isinstance(info, dict):
+            stale_tokens.append((token, {}, "malformed"))
+            continue
+        reason = None
+        deadline = parse_iso(info.get("deadline"))
+        if deadline is not None and now_dt >= deadline:
+            reason = "deadline expired"
+        else:
+            pid = info.get("pid")
+            if isinstance(pid, int) and not _pid_alive(pid):
+                reason = f"pid {pid} not running"
+        if reason:
+            stale_tokens.append((token, info, reason))
+    if not stale_tokens:
+        return []
+    dc = stage_rec.get("dispatch_counts")
+    notes: list[str] = []
+    for token, info, reason in stale_tokens:
+        pending.pop(token, None)
+        if isinstance(dc, dict) and info.get("role"):
+            ck = f"{int(info.get('attempt', 1))}:{int(info.get('round', 1))}:{info['role']}"
+            if ck in dc:
+                new_val = max(0, int(dc[ck]) - 1)
+                if new_val == 0:
+                    dc.pop(ck, None)
+                else:
+                    dc[ck] = new_val
+        notes.append(f"reaped stale dispatch reservation '{token}' ({reason})")
+    if not pending:
+        stage_rec.pop("pending_dispatches", None)
+    return notes
+
+
+def _check_default_roles(
+    stage: str, cfg: dict[str, Any], approved: Any, confirm_roles: bool,
+) -> tuple[dict[str, dict[str, Any]], tuple[dict[str, Any], list[str], int] | None]:
+    """Validate default roles against native-review guard and Owner approval snapshot."""
+    proposed_roles = _default_roles_snapshot(cfg)
+    for rname, rcfg in proposed_roles.items():
+        if rcfg.get("kind") == "review" and rcfg.get("ade") == "native":
+            return proposed_roles, (
+                {"ok": False, "error_code": "NATIVE_REVIEW_FORBIDDEN", "role": rname, "kind": "review", "ade": "native"},
+                [f"Error [NATIVE_REVIEW_FORBIDDEN]: default role '{rname}' (kind=review) cannot use ade='native' "
+                 "(update config.json kinds.review.ade to hc or orca)."],
+                1,
+            )
+    if proposed_roles != approved and not confirm_roles:
+        changed = bool(approved)
+        lines = [
+            f"Default roles for stage '{stage}' require Owner confirmation"
+            + (" (config.json kinds changed since last approval):" if changed else ":"),
+            *(f"  {n} ({v['kind']}): ade={v['ade']} cli={v['cli']} model={v['model']} effort={v['effort']}"
+              for n, v in proposed_roles.items()),
+            "Ask the Owner to accept these values, then rerun `stage-new --with-default-roles --confirm`.",
+        ]
+        return proposed_roles, (
+            {"ok": False, "error_code": "ROLE_CONFIRM_REQUIRED", "stage": stage,
+             "proposal": proposed_roles, "approved_snapshot_changed": changed},
+            lines,
+            3,
+        )
+    return proposed_roles, None
+
+
 def cmd_stage_new(args: argparse.Namespace) -> int:
     repo = Repo(args.project)
-    cfg = repo.load_config()
+    repo.load_config()
     stage = args.stage.strip()
     if not re.fullmatch(r"[A-Za-z0-9._-]+", stage):
         print(f"Error: invalid stage name '{stage}'", file=sys.stderr)
         return 1
-    def archived() -> bool:
-        # Recreating a closed or archived stage would start it over with no reset count or round.
-        phase = stage_phase(repo, repo.load_state(), stage)
-        if phase in ("closed", "archived"):
-            print(f"Error: stage '{stage}' is {phase} ({repo.archive_dir(stage)}); use a new stage name.", file=sys.stderr)
-            return True
-        return False
-
-    # Checked before creating files so a refusal leaves no stray stage dir, and again under the lock below.
-    if archived():
-        return 1
-
     with_default_roles = bool(getattr(args, "with_default_roles", False))
     confirm_roles = bool(getattr(args, "confirm", False))
-    proposed_roles: dict[str, dict[str, Any]] | None = None
-    if with_default_roles:
-        proposed_roles = _default_roles_snapshot(cfg)
-        for rname, rcfg in proposed_roles.items():
-            if rcfg.get("kind") == "review" and rcfg.get("ade") == "native":
-                return emit(
-                    args,
-                    {"ok": False, "error_code": "NATIVE_REVIEW_FORBIDDEN", "role": rname, "kind": "review", "ade": "native"},
-                    [f"Error [NATIVE_REVIEW_FORBIDDEN]: default role '{rname}' (kind=review) cannot use ade='native' "
-                     "(update config.json kinds.review.ade to hc or orca)."],
-                    exit_code=1,
-                )
-        approved_preview = repo.load_state().get("approved_default_roles")
-        if proposed_roles != approved_preview and not confirm_roles:
-            changed = bool(approved_preview)
-            lines = [
-                f"Default roles for stage '{stage}' require Owner confirmation"
-                + (" (config.json kinds changed since last approval):" if changed else ":"),
-                *(f"  {n} ({v['kind']}): ade={v['ade']} cli={v['cli']} model={v['model']} effort={v['effort']}"
-                  for n, v in proposed_roles.items()),
-                "Ask the Owner to accept these values, then rerun `stage-new --with-default-roles --confirm`.",
-            ]
-            return emit(
-                args,
-                {"ok": False, "error_code": "ROLE_CONFIRM_REQUIRED", "stage": stage,
-                 "proposal": proposed_roles, "approved_snapshot_changed": changed},
-                lines,
-                exit_code=3,
-            )
+    if confirm_roles and not with_default_roles:
+        print("Error: --confirm requires --with-default-roles", file=sys.stderr)
+        return 1
 
-    sdir = repo.stage_dir(stage)
-    logs = sdir / "logs"
-    for d in (sdir, logs, sdir / "watchdog"):
-        d.mkdir(parents=True, exist_ok=True)
     base_ref = args.base
     if not base_ref:
         git_res = run_cmd(["git", "-C", str(repo.project), "rev-parse", "--short", "HEAD"], timeout=5.0)
         base_ref = git_res["stdout"].strip() if git_res["ok"] else "HEAD"
+    sdir = repo.stage_dir(stage)
+    logs = sdir / "logs"
     brief = sdir / "brief.md"
-    if not brief.exists() or args.force:
-        brief.write_text(
-            f"# 階段 {stage}：實作 Brief\n\n"
-            f"## Mandate（目標與邊界）\n- **目標**：{args.goal}\n- **起點（base）**：`{base_ref}`\n"
-            f"- **專案目錄**：`{repo.project}`\n- **日誌目錄**：`{logs}`（每份 `.log` 最後一行必須寫 `exit=<結束碼>`；第 n 輪修正的日誌檔名加 `r<n>_` 前綴）\n\n"
-            f"## 允許改動範圍\n{SCOPE_RULE}\n\n```scope\n```\n\n"
-            f"## 不變量與邊界條件\n- （由 Router / Brief Worker 補齊不變量與禁止碰觸範圍）\n\n"
-            # One brief serves several roles, so the report path lives in each worker's prompt, not here.
-            "## 報告\n- 報告路徑和回報指令寫在各 worker 的 prompt 檔（dispatch 依角色各產生一份）。"
-            "報告最後一行單獨寫完成標記，例如 `IMPL DONE`。\n",
-            encoding="utf-8")
     roles_registered: list[str] = []
     with repo.lock():
-        if archived():
-            return 1
         cfg = repo.load_config()
         state = repo.load_state()
+        phase = stage_phase(repo, state, stage)
+        if phase in ("closed", "archived"):
+            print(f"Error: stage '{stage}' is {phase} ({repo.archive_dir(stage)}); use a new stage name.", file=sys.stderr)
+            return 1
         prior = (state.get("stages") or {}).get(stage) or {}
         if str(prior.get("status", "")).startswith("halted"):
             print(f"Error: stage '{stage}' is halted; Owner must rule via `reset-stage --owner-ack`.", file=sys.stderr)
@@ -134,37 +184,29 @@ def cmd_stage_new(args: argparse.Namespace) -> int:
             return 1
         stage_roles: dict[str, Any] | None = dict(prior["roles"]) if "roles" in prior else None
         if with_default_roles:
-            proposed_roles = _default_roles_snapshot(cfg)
-            for rname, rcfg in proposed_roles.items():
-                if rcfg.get("kind") == "review" and rcfg.get("ade") == "native":
-                    return emit(
-                        args,
-                        {"ok": False, "error_code": "NATIVE_REVIEW_FORBIDDEN", "role": rname, "kind": "review", "ade": "native"},
-                        [f"Error [NATIVE_REVIEW_FORBIDDEN]: default role '{rname}' (kind=review) cannot use ade='native' "
-                         "(update config.json kinds.review.ade to hc or orca)."],
-                        exit_code=1,
-                    )
-            approved = state.get("approved_default_roles")
-            if proposed_roles != approved and not confirm_roles:
-                changed = bool(approved)
-                lines = [
-                    f"Default roles for stage '{stage}' require Owner confirmation"
-                    + (" (config.json kinds changed since last approval):" if changed else ":"),
-                    *(f"  {n} ({v['kind']}): ade={v['ade']} cli={v['cli']} model={v['model']} effort={v['effort']}"
-                      for n, v in proposed_roles.items()),
-                    "Ask the Owner to accept these values, then rerun `stage-new --with-default-roles --confirm`.",
-                ]
-                return emit(
-                    args,
-                    {"ok": False, "error_code": "ROLE_CONFIRM_REQUIRED", "stage": stage,
-                     "proposal": proposed_roles, "approved_snapshot_changed": changed},
-                    lines,
-                    exit_code=3,
-                )
+            proposed_roles, err = _check_default_roles(stage, cfg, state.get("approved_default_roles"), confirm_roles)
+            if err is not None:
+                return emit(args, err[0], err[1], exit_code=err[2])
             if confirm_roles:
                 state["approved_default_roles"] = proposed_roles
-            stage_roles = {**(stage_roles or {}), **proposed_roles}
+            # Preserve any existing Owner-customized roles on `stage-new --force --with-default-roles`.
+            stage_roles = {**proposed_roles, **(stage_roles or {})}
             roles_registered = sorted(proposed_roles)
+        for d in (sdir, logs, sdir / "watchdog"):
+            d.mkdir(parents=True, exist_ok=True)
+        if not brief.exists() or args.force:
+            brief.write_text(
+                f"# 階段 {stage}：實作 Brief\n\n"
+                f"## Mandate（目標與邊界）\n- **目標**：{args.goal}\n- **起點（base）**：`{base_ref}`\n"
+                f"- **專案目錄**：`{repo.project}`\n- **日誌目錄**：`{logs}`（每份 `.log` 最後一行必須寫 `exit=<結束碼>`；第 n 輪修正的日誌檔名加 `r<n>_` 前綴）\n\n"
+                f"## 允許改動範圍\n{SCOPE_RULE}\n\n```scope\n```\n\n"
+                f"## 不變量與邊界條件\n- （由 Router / Brief Worker 補齊不變量與禁止碰觸範圍）\n\n"
+                # One brief serves several roles, so the report path lives in each worker's prompt, not here.
+                "## 報告\n- 報告路徑和回報指令寫在各 worker 的 prompt 檔（dispatch 依角色各產生一份）。"
+                "報告最後一行單獨寫完成標記，例如 `IMPL DONE`。\n",
+                encoding="utf-8")
+        if prior:
+            reap_stale_reservations(prior)
         state["active_stage"] = stage
         state.setdefault("stages", {})[stage] = {
             # Recreating a stage must not clear its reset count, round or attempt, or the stop-losses can be bypassed.
@@ -500,6 +542,8 @@ def cmd_verify_gate(args: argparse.Namespace) -> int:
             if phase == "closed":
                 return refuse_closed(args, args.stage)
             now_rec = state["stages"][args.stage]
+            if reap_stale_reservations(now_rec):
+                repo.save_state(state)
             # A mark-user-visible, reset-stage, stage-new --force or dispatch while the checks ran makes this result stale.
             if gate_snapshot(now_rec) != snapshot or bool(now_rec.get("pending_dispatches")):
                 all_pass = False
@@ -757,6 +801,10 @@ def cmd_stage_close(args: argparse.Namespace) -> int:
         workers = members.setdefault("workers", {})
         other_workers = {wid: w for wid, w in workers.items() if w.get("stage") != stage}
         if phase == "open":
+            reaped_notes = reap_stale_reservations(rec)
+            if reaped_notes:
+                notes.extend(reaped_notes)
+                repo.save_state(state)
             mine = {wid: w for wid, w in workers.items() if w.get("stage") == stage}
             live = sorted(wid for wid, w in mine.items() if w.get("status") in ("active", "ready"))
             pending_dispatches = sorted((rec.get("pending_dispatches") or {}).keys())
@@ -855,8 +903,10 @@ def cmd_stage_close(args: argparse.Namespace) -> int:
                     with contextlib.suppress(OSError):
                         wt_root.rmdir()
             if removed_worktrees:
-                prior_removed = rec["closed"].get("worktrees_removed") or []
-                rec["closed"]["worktrees_removed"] = [*prior_removed, *removed_worktrees]
+                merged_by_path: dict[str, dict[str, Any]] = {}
+                for entry in [*(rec["closed"].get("worktrees_removed") or []), *removed_worktrees]:
+                    merged_by_path[entry["path"]] = entry
+                rec["closed"]["worktrees_removed"] = list(merged_by_path.values())
             if failed_worktrees:
                 rec["closed"]["worktrees_pending"] = failed_worktrees
                 repo.save_state(state)
