@@ -51,15 +51,15 @@ Router 守則：
 
 ## 指令
 
-共 18 個子命令。除了 `overview`，一律以 `uv run <skill>/scripts/superagent.py <子命令> --project <目標專案>` 執行。加 `--output <檔案>` 會另外寫出完整 JSON；stdout 只印摘要。這個路徑不能在 superagent store（`<home>/.superagent/`）之內，否則子命令不會執行，什麼都不寫，結束碼為 1。給 worker 的回報指令是 `uv run --no-cache`，因為 codex 的 sandbox 不能寫 uv 的快取；機器上沒有 uv 時改用 `python3`，腳本只用標準函式庫。
+共 18 個子命令。除了 `overview`，一律以 `python3 <skill>/scripts/superagent.py <子命令> --project <目標專案>`（需 Python >= 3.10；不符時改用 `uv run --no-cache`）執行。加 `--output <檔案>` 會另外寫出完整 JSON；stdout 只印摘要。這個路徑不能在 superagent store（`<home>/.superagent/`）之內，否則子命令不會執行，什麼都不寫，結束碼為 1。給 worker 與 watcher 的指令優先產生 `python3`（版本 >= 3.10 時，免 uv 啟動與快取開銷，且不寫死 Router 的 `sys.executable` 絕對路徑）；缺 `python3` 或版本低於 3.10 時退回 `uv run --no-cache`，腳本只用標準函式庫。
 
 | 子命令 | 用途 |
 |---|---|
 | `init [--use-defaults] [--takeover]` | 載入或建立 config，並登記 Router 端點。已有活著的 Router 且尚有未結 stage 時會擋下（`ROUTER_CONFLICT`），加 `--takeover` 才接管；原端點已離線則自動續跑 |
-| `set-role --stage <s> --role <名稱> [--kind write\|review] [--purpose] [--ade hc\|orca\|native] [--cli claude\|codex\|agy] [--model] [--effort] [--confirm]` | 建立或修改角色。新角色要給 `--kind`；沒加 `--confirm` 時只回傳建議值（exit 3），問過 Owner 才加 `--confirm` 寫入該階段 |
-| `stage-new --stage <s> --goal <g> [--base] [--user-visible]` | 建立階段與 brief 骨架（含空的 `scope` 區塊）；`--user-visible` 標記使用者看得到這個階段的結果 |
+| `set-role --stage <s> --role <名稱> [--kind write\|review] [--purpose] [--ade hc\|orca\|native] [--cli claude\|codex\|agy] [--model] [--effort] [--confirm]` | 建立或修改角色。新角色要給 `--kind`；沒加 `--confirm` 時只回傳建議值（exit 3），問過 Owner 才加 `--confirm` 寫入該階段；`kind=review` 禁止 `ade=native`（`NATIVE_REVIEW_FORBIDDEN`） |
+| `stage-new --stage <s> --goal <g> [--base] [--user-visible] [--with-default-roles [--confirm]]` | 建立階段與 brief 骨架（含空的 `scope` 區塊）；`--user-visible` 標記使用者看得到結果；`--with-default-roles` 依 `config.json` `kinds` 註冊預設 `impl`/`review`（首次或 `kinds` 變更須 `--confirm`，未變動時後續階段免重問） |
 | `mark-user-visible --stage <s>` | 把既有階段補標成使用者看得到，並作廢上一次 gate 結果。沒有取消標記的指令 |
-| `dispatch --stage <s> --role <r> [--marker] [--worktree <目錄>] [--create-worktree-branch <分支>] [--dry-run]` | 依角色設定啟動 worker 並登記；帶 `--create-worktree-branch` 且未傳 `--worktree` 時預設建於 `<專案>/.worktree/<stage>`，並自動把 `.worktree/` 寫入目標專案 `.git/info/exclude` |
+| `dispatch --stage <s> --role <r> [--brief <f>] [--marker] [--worktree <目錄>] [--create-worktree-branch <分支>] [--dry-run]` | 依角色設定啟動 worker 並登記；`review` 角色未給 `--brief` 時自動產生唯讀 `stages/<s>/brief-review.md`（預設標記 `VERDICT: PASS\|VERDICT: FAIL`）且禁止 `ade=native`；帶 `--create-worktree-branch` 且未傳 `--worktree` 時預設建於 `<專案>/.worktree/<stage>` 並寫入 `.git/info/exclude` |
 | `post --as <me> --to router\|<worker>\|all --kind brief\|done\|ask\|answer\|note\|alert\|ruling\|objection [--stage <s>] [--reply-to <seq>] [--owner-ack <裁定>] [--skip-check] --text\|--file` | 發 post 並推送通知；worker 發 `done` 前先跑本地自檢（標記、佔位符、本輪既有日誌 `exit=`） |
 | `read --as <me> [--peek] [--since N]` | 讀未讀的 post，並把游標推到最新 |
 | `watch [--auto-nudge] [--loop]` / `watch-start` | 巡檢與背景啟動；詳見 [watchdog_protocol.md](references/watchdog_protocol.md) |
@@ -105,8 +105,9 @@ superagent.py set-role --project $P --stage 01-x --role perf-review --kind revie
 ```
 
 - 問 Owner 時，一次列出這次階段要建立的所有角色，每個角色寫清楚用途和建議的 ade、cli、model、effort，並說明建議的理由。例如：審查類預設用和寫作類不同廠商的模型，審查才是跨模型的。Owner 可以整批同意，也可以逐項改。
-- 新角色一定要給 `--kind`。`kind` 決定建議值要取 `kinds.write` 還是 `kinds.review`，也讓 Router 知道該用哪一份 brief 範本。
-- 角色跟著階段存放，`stage-close` 時一起歸檔。新階段要用同名角色，就再提案、再問 Owner 一次。
+- **預設角色批次建立（`stage-new --with-default-roles`）**：一般階段只需 `impl`（`write`）與 `review`（`review`）時，可直接執行 `stage-new --with-default-roles`。首次或 `config.json` `kinds` 任一欄位（`ade`/`cli`/`model`/`effort`）異動時回 exit 3（`ROLE_CONFIRM_REQUIRED`），經 Owner 確認一次加上 `--confirm` 寫入核准快照後，後續階段在設定未變動時直接帶入免重問。自訂角色仍走 `set-role --confirm`。
+- 新角色一定要給 `--kind`。`kind` 決定建議值要取 `kinds.write` 還是 `kinds.review`，也讓 Router 知道該用哪一份 brief 範本。`kind=review` 禁止使用 `ade=native`（`NATIVE_REVIEW_FORBIDDEN`，因 `native` 無法收 ruling ack 推送且與 Router 同廠商）；`kind=write`（例如唯讀偵察）仍可使用 `native`。
+- **靜態 `effort` 挑選**：派工前由 Router／Owner 依任務風險決定 `effort`（例如文件／小修選 `medium`，核心狀態機／高風險維持 `high`）；預設值不變，且不做自動降級。
 - 同一階段內調整已有的角色，就再跑一次 `set-role`。不需要 `--confirm`，`kind` 也不用重給。
 - `dispatch --role` 只接受該階段有的角色，不向別的階段借。沒有就回 `ROLE_UNDEFINED`。啟動參數一律從 `state.json` 來，不靠 Router 記。
 - 舊版的角色存在 `config.json` 的 `roles`。`init` 會先把它寫進 `archive/_legacy-roles.json`，再從設定檔移除，並在輸出列出搬了哪些角色。歸檔檔已有的角色不會被覆寫。
@@ -185,7 +186,7 @@ Router 停在對話框時，hc 會拒收推送。提問框（hc 回報 `blocked`
 一輪（**Round**）是一次寫作（第 1 輪是實作，之後是修正）加上它的審查。階段的 `round` 記在 `state.json`，從 1 開始，只有 `next-round` 會加一。Router 逐條核對證據與影響，寫入 `ruling_r<n>.md`。駁回只靠假想需求的修正。沒有足以推翻原裁定的新證據時，維持原裁定。
 
 - 審查全部原本即 `VERDICT: PASS` 且無成立的 P1／P2：通過，進入步驟 5。
-- 審查報告為 `VERDICT: FAIL`，但 Router 核對後駁回所有意見、打算直接 PASS：不允許靜默略過。先執行 `post --as router --to <rev_worker> --kind ruling --file ruling_r<n>.md` 喚醒原審查者（工具會自動將該 `ready` worker 切回 `active` 並追蹤確認）。原審查者讀完後回 `--kind note --reply-to <seq>`（同意）或 `--kind objection --reply-to <seq>`（反駁）；確認前 `verify-gate` 不通過，直接跑 `verify-gate --commit` 也會被 `unaddressed_fail_reviews` 擋下。若原審查者是不可推送的 `native` worker，則重派確認或交由 Owner 以 `--owner-ack` 裁定。
+- 審查報告為 `VERDICT: FAIL`，但 Router 核對後駁回所有意見、打算直接 PASS：不允許靜默略過。先執行 `post --as router --to <rev_worker> --kind ruling --file ruling_r<n>.md` 喚醒原審查者（工具會自動將該 `ready` worker 切回 `active` 並追蹤確認）。原審查者讀完後回 `--kind note --reply-to <seq>`（同意）或 `--kind objection --reply-to <seq>`（反駁）；確認前 `verify-gate` 不通過，直接跑 `verify-gate --commit` 也會被 `unaddressed_fail_reviews` 擋下。若原審查者已離線不可推送，則重派確認或交由 Owner 以 `--owner-ack` 裁定。
 - 有成立的 P1／P2：跑 `next-round --stage <s> --ruling ruling_r<n>.md`。`next-round` 會自動發出一則 `ruling` post（只推送給同階段 `active` worker，不吵醒已 `ready` 的舊 worker），且之後 `dispatch` 會自動把本階段既有 `ruling` 注入新 worker prompt。exit 0 時 round 變成 `n+1`：寫 `brief_r<n+1>.md`（不能改 `scope`，範圍仍以 `brief.md` 為準，見「2. Brief 與 Pre-Work Review」），派 `fix` 修正並做變異驗證，日誌寫成 `logs/r<n+1>_*.log`，再送審。
 - 第 3 輪仍不過：`next-round` 回 exit 2 和 `ROUND_LIMIT`，之後 `dispatch` 也會拒絕。預設不開第 4 輪：若屬 brief 漏掉不變量的結構性問題，整合 3 份審查報告跑 `reset-stage --reason "<brief 的結構性空白>"`，修訂 `brief.md` 並從 base 重開（`round` 歸 1、遞增 `attempt`、舊日誌移到 `logs-attempt<n>/`）。若 Owner 明確批准追加單輪修正（例如 PR review 修正），則以 `next-round --stage <s> --ruling ruling_r<n>.md --owner-ack "<理由>"` 開啟單輪 **Rule Exception**（綁定當下 Stage／Attempt／Round、記入 `round_history`，不影響 `Attempt`）。
 - `verify-gate` 只檢查目前這一輪的日誌：第 1 輪是沒有 `r<n>_` 前綴的 `.log`，第 n 輪是 `r<n>_*.log`。前一輪失敗的日誌不會讓之後的輪次過不了。要檢查別輪就加 `--round`。

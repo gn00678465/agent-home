@@ -123,13 +123,32 @@ def superagent_home() -> Path:
 
 
 
+_PYTHON_VER_RE = re.compile(r"Python\s+(\d+)\.(\d+)")
+
+
+def _python3_meets_min(min_version: tuple[int, int] = (3, 10)) -> bool:
+    """Return True when `python3` is on PATH and reports version >= min_version."""
+    if not shutil.which("python3"):
+        return False
+    res = run_cmd(["python3", "--version"], timeout=5.0)
+    if not res["ok"]:
+        return False
+    m = _PYTHON_VER_RE.search(f"{res['stdout']} {res['stderr']}")
+    return bool(m and (int(m.group(1)), int(m.group(2))) >= min_version)
+
+
 def runner_argv() -> list[str]:
     """How workers, hooks and the watcher run this script.
 
-    --no-cache: a sandboxed worker (codex workspace-write) cannot write ~/.cache/uv. Without uv, fall back to
-    python3; the script is stdlib-only.
+    Prefer bare `python3` (>= 3.10) on PATH over `uv run --no-cache` for faster startup and zero uv cache overhead.
+    Never embed the Router's `sys.executable` absolute path (breaks codex sandbox workers). Fall back to
+    `uv run --no-cache` when `python3` is absent or < 3.10.
     """
-    return ["uv", "run", "--no-cache"] if shutil.which("uv") else ["python3"]
+    if _python3_meets_min((3, 10)):
+        return ["python3"]
+    if shutil.which("uv"):
+        return ["uv", "run", "--no-cache"]
+    return ["python3"]
 
 
 def home_env_argv() -> list[str]:
