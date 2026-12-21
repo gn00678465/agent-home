@@ -74,7 +74,7 @@ test/**
 ````
 
 - **角色設定與派工**：
-  - 一般階段直接以 `stage-new --stage <s> --goal <g> --with-default-roles` 一次註冊 `impl`（`write`：`hc + claude opus high`）與 `review`（`review`：`hc + codex gpt-6.3-astra medium`）。這兩組是固定角色；superagent 內建的 review 預設不同，`config.json` 的 `kinds` 要是這兩組（`init` 回 `CONFIG_MISSING` 時選指定；已有設定檔不一致就改回）。首次或 `config.json` `kinds` 的 `ade`/`cli`/`model`/`effort` 變更時回 exit 3（`ROLE_CONFIRM_REQUIRED`），經 Owner 確認一次補 `--confirm` 後，後續階段設定未變動即直接沿用免重問。自訂角色仍用 `set-role --confirm`。
+  - 一般階段直接以 `stage-new --stage <s> --goal <g> --with-default-roles` 一次註冊 `impl`（`write`：`hc + claude opus high`）與 `review`（`review`：`hc + codex gpt-6.3-astra medium`）。這兩組是固定角色；superagent 內建的 review 預設不同，`config.json` 的 `kinds` 要是這兩組（`init` 回 `CONFIG_MISSING` 時選指定；已有設定檔不一致就改回；既有 stage 的角色不跟著 `kinds` 更新，續派前用 `set-role` 改回）。首次或 `config.json` `kinds` 的 `ade`/`cli`/`model`/`effort` 變更時回 exit 3（`ROLE_CONFIRM_REQUIRED`），經 Owner 確認一次補 `--confirm` 後，後續階段設定未變動即直接沿用免重問。自訂角色仍用 `set-role --confirm`。
   - **`effort` 鎖定**：工作途中不調整 `effort`，避免快取失效。
   - 以 `dispatch --stage <s> --role <r> --marker DONE_<STAGE_ID> --create-worktree-branch feat/<stage>` 啟動（是否帶 `--create-worktree-branch` 依 agent-home `AGENTS.md`「工作規則」第 1 條；同時併發預設 2–4 個、上限 6 個）；預設自動建立在 `<目標專案>/.worktree/<stage>` 並寫入目標專案 `.git/info/exclude`。worker 指令優先使用 `python3`（`>= 3.10`），不符才退回 `uv run --no-cache`。
   - 所有交接一律透過 `board.jsonl`，由 Router 透過 `read --as router` 彙整拍板。

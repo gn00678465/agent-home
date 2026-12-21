@@ -194,7 +194,7 @@ Router 停在對話框時，hc 會拒收推送。提問框（hc 回報 `blocked`
 
 ### Loop Review 與 Standalone Review（`review-forge`）分界
 
-`review-forge`（**Standalone Review**）與 `superagent` **Loop Review** 互不干擾，`review-forge` 絕不直接寫入仍保留的 Stage Workspace（`<專案>/.worktree/<stage>`）。當 `review-forge` 產出且經 Owner 勾選的修正項目標落在保留中的 Stage Workspace 時，交回 Router 走正規修正迴圈：
+`review-forge`（**Standalone Review**）與 `superagent` **Loop Review** 互不干擾，`review-forge` 絕不直接寫入仍保留的 Stage Workspace。當 `review-forge` 產出且經 Owner 勾選的修正項目標落在保留中的 Stage Workspace 時，交回 Router 走正規修正迴圈：
 
 1. Router 撰寫 `ruling_r<n>.md`（明列並引用對應的 `RF` ID）。
 2. 執行 `next-round --stage <s> --ruling ruling_r<n>.md`（消耗一輪 Round；已達 `max_review_rounds` 時須附 Owner Rule Exception `--owner-ack "<理由>"`）。
@@ -250,8 +250,8 @@ Router 停在對話框時，hc 會拒收推送。提問框（hc 回報 `blocked`
 |---|---|---|
 | worker 回報完成、逾時，或同機暫停（Handoff） | 只跑 `close-worker`（不跑 `stage-close`） | 只停進程、保留 Workspace 供審閱、合併或續跑 |
 | `verify-gate` 剛過，或已開 PR 但尚未 `MERGED` | 只跑 `close-worker`（不跑 `stage-close`） | 保留 Workspace 承接 PR review 修正，並維持 `overview` 提醒 |
-| **正常結案**：PR 已 `MERGED`（見 agent-home `AGENTS.md`「工作規則」第 2 條），或沒開 PR 而 Owner 確認不再於該 Workspace 修改 | `stage-close --stage <s>`（免 `--owner-ack`） | 須先關閉所有 worker、無未解異議且 `verify-gate --commit` 已過；歸檔並自動清 Workspace |
-| **棄置／取消結案**：Arena 落選、達 `ROUND_LIMIT` 放棄、或 Owner 裁定取消 | `stage-close --stage <s> --owner-ack "<原因>"` | 須先關閉所有 worker；歸檔並自動清掉廢棄 Workspace（若有未提交髒檔加 `--force-remove-worktree`） |
+| **正常結案**：PR 已 `MERGED`（見 agent-home `AGENTS.md`「工作規則」第 2 條），或沒開 PR 而 Owner 確認不再於該 Workspace 修改 | `stage-close --stage <s>`（免 `--owner-ack`） | 須先關閉所有 worker、無未解異議且 `verify-gate --commit` 已過；歸檔並自動清 linked worktree |
+| **棄置／取消結案**：Arena 落選、達 `ROUND_LIMIT` 放棄、或 Owner 裁定取消 | `stage-close --stage <s> --owner-ack "<原因>"` | 須先關閉所有 worker；歸檔並自動清掉廢棄的 linked worktree（若有未提交髒檔加 `--force-remove-worktree`） |
 
 `stage-close` 分兩步：先決定收尾，再整理檔案與 worktree。
 
