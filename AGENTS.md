@@ -6,12 +6,12 @@
 
 ## Other Repos
 
-repo 清單、本機路徑與 remote 都在 `repos.local.md`（不進版控，範本是 `repos.local.example.md`）。各機器的系統與路徑不同，所以本檔不列 repo。這台機器的環境差異（例如指令名稱不同）寫在同一個檔案的「本機環境」段。
+repo 清單、本機路徑與 remote 都在 `repos.local.md`（不進版控，範本是 `repos.local.example.md`）。各機器的系統與路徑不同，所以本檔不列 repo。
 
 每條格式：`<name> (<一句話職責>) [關鍵字: ...] [remote: <url>]: <本機路徑>`。用職責和關鍵字判斷任務屬於哪個 repo。
 
 新增 repo 的步驟見 README.md「新增 repo」。先讀它再動手。
-條目超過 20 個時，改成每個領域一個檔案（如 `repos.local/billing.md`），`repos.local.md` 只用 `@` 引入這些檔案，「本機環境」段仍留在 `repos.local.md`。
+條目超過 20 個時，改成每個領域一個檔案（如 `repos.local/billing.md`），`repos.local.md` 只用 `@` 引入這些檔案。
 
 @repos.local.md
 
@@ -29,15 +29,11 @@ repo 清單、本機路徑與 remote 都在 `repos.local.md`（不進版控，�
 
 ## 工作規則
 
-這些規則適用於 `repos.local.md` 列出的每個 repo，也適用於在這裡工作的每個 agent（Router、worker、bot）。
-
 1. 專案修改一律在該 repo 的主目錄（`repos.local.md` 列的路徑）開分支進行。只有多個分支要同時修改時才用 worktree。
 2. PR 合併（狀態是 `MERGED`）後直接清理，不用問我。依序：
-   1. superagent 的 stage 執行 `stage-close`，它只移除該 stage 獨占的 linked worktree，主目錄不動。其他 linked worktree 用 `git -C <主目錄> worktree remove <路徑>` 移除。
+   1. superagent 的 stage 執行 `stage-close`；其他 linked worktree 用 `git -C <主目錄> worktree remove <路徑>` 移除。
    2. 主目錄切回 main 並快轉：`git -C <path> switch main`，再 `git -C <path> pull --ff-only`。
    3. 刪除本機已合併的分支：`git -C <path> branch -d <branch>`。squash 或 rebase 合併讓 `-d` 拒絕時，確認 PR 狀態是 `MERGED` 再用 `-D`。
    4. 刪除測試留下的暫存目錄和 worker scratchpad，關掉用完的終端機。
-
-   遠端分支不主動刪。repo 設定成合併時自動刪除的不在此限。
-3. commit 一律實際呼叫 `commit` skill，開 PR 一律實際呼叫 `pull-request` skill（Claude Code 用 Skill 工具），不照規範手寫訊息或內文。回報時說明有呼叫哪個 skill。
+3. commit 一律實際呼叫 `commit` skill，開 PR 一律實際呼叫 `pull-request` skill。回報時說明有呼叫哪個 skill。
 4. UI 修改要用 ego-lite（`ego-browser` skill）或 agent-desktop 實際跑過畫面和流程，再回報完成。

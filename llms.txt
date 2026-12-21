@@ -2,7 +2,7 @@
 
 > 個人的 agent 工作入口：共用 skills、agents、AGENTS.md，以及其他 repo 的指標。從這個 repo 啟動 agent。
 
-先讀 AGENTS.md。各 repo 的本機路徑與這台機器的「本機環境」差異記在 repos.local.md（不進版控，範本是 repos.local.example.md）。
+先讀 AGENTS.md。各 repo 的本機路徑記在 repos.local.md（不進版控，範本是 repos.local.example.md）。
 
 ## 入口
 

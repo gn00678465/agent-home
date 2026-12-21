@@ -12,7 +12,7 @@
 | `.apm/agents/` | 共用 agents，檔名為 `<name>.agent.md` |
 | `evals/` | subtractive 系列 skill 與 agent 的評測案例 |
 | `repos.local.example.md` | 本機路徑範本 |
-| `repos.local.md` | 這台機器的 repo 路徑與「本機環境」差異（例如指令名稱），不進版控 |
+| `repos.local.md` | 這台機器的 repo 路徑，不進版控 |
 | `apm.yml`、`apm.lock.yaml` | apm-go 設定與鎖定檔 |
 
 `.claude/`、`.agents/`、`.codex/` 是 `apm-go install` 產生的結果，不進版控。
@@ -66,7 +66,7 @@
    ```
 2. 想讓其他機器共用這個 repo，在 `repos.local.example.md` 加同一行，路徑改成 `~/Desktop/projects/<name>`，再 commit 並推送。
 
-條目超過約 20 個時，改成每個領域一個檔案（例如 `repos.local/billing.md`），`repos.local.md` 只用 `@` 引入這些檔案，「本機環境」段仍留在 `repos.local.md`。`repos.local/` 含本機路徑，不進版控。
+條目超過約 20 個時，改成每個領域一個檔案（例如 `repos.local/billing.md`），`repos.local.md` 只用 `@` 引入這些檔案。`repos.local/` 含本機路徑，不進版控。
 
 ## 新增或修改 skill、agent
 

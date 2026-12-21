@@ -69,7 +69,7 @@ uv run <superagent-skill>/scripts/superagent.py board --project <path> --all --o
 ### 工件寫入與保護規則
 
 - **輸出位置（目標專案主目錄）**：
-  - 寫在目標專案**主目錄**的 `.reports/history/{YYYY-MM-DD-HHmm}-{task-id}.md` 與 `.reports/latest-done.md`，不寫在 linked worktree（`<project>/.worktree/<stage>`）內，避免 **Stage Closure** 清理 worktree 時遺失實證。
+  - 寫在目標專案**主目錄**的 `.reports/history/{YYYY-MM-DD-HHmm}-{task-id}.md` 與 `.reports/latest-done.md`，不寫在 **Stage Workspace**（`<project>/.worktree/<stage>`）內，避免 **Stage Closure** 清理 worktree 時遺失實證。
   - **定位主目錄**：不依賴 `cwd`。透過 `git rev-parse --path-format=absolute --git-common-dir` 取得共用 `.git` 目錄，其上層目錄即為目標專案主目錄（舊版 git 以 `git rev-parse --git-common-dir` 轉絕對路徑後取父層）。
   - 對話端超連結使用 `file:///{歷史報告絕對路徑}`（Windows 使用三斜線與正斜線路徑）。
 - **`.git/info/exclude` 保護**：
@@ -250,7 +250,7 @@ sequenceDiagram
 
 - [ ] **分流與讓位**：查詢專案進度時是否已跑 5-State 讓位閘門？`exit 0` 且 `stages` 非空時是否讓位給 `superagent`？非零結束碼是否未讀舊檔？
 - [ ] **模式正確**：**Progress Check** 只輸出模板 A-Lite 不寫磁碟；**Delivery Verdict** 才寫入工件（不與 **Handoff** 混淆）。
-- [ ] **寫入路徑與排除**：工件是否寫在目標專案**主目錄** `.reports/`（非 linked worktree）、已確認 `.git/info/exclude`（未改 `.gitignore`、未對已追蹤檔執行 `git rm --cached`）？
+- [ ] **寫入路徑與排除**：工件是否寫在目標專案**主目錄** `.reports/`（非 Stage Workspace）、已確認 `.git/info/exclude`（未改 `.gitignore`、未對已追蹤檔執行 `git rm --cached`）？
 - [ ] **版本不覆寫**：`.reports/history/` 是否保留同分鐘既有版本，且 `.reports/latest-done.md` 已更新為最新通過版本？
 - [ ] **內容紀律**：首句白話說明影響、保留核心技術術語、無誇大部署宣稱、影響半徑涵蓋跨邊界與盲區、含因果鏈／技術債／回滾策略。
 - [ ] **格式細節**：待確認事項採 `1a`/`2b` 分層且首項標 `（推薦）`；佔位符用 `{佔位符}`、箭頭用 `→`、巢狀代碼塊用四反引號（````）。
