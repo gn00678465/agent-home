@@ -117,5 +117,5 @@
 *Avoid*：收尾、總結、Handoff
 
 **Stage Closure（階段結案）**：
-在 **Owner** 完成最終確認或決定棄置後，封存該 **Stage** 紀錄並清理 **Workspace** 的終止動作；結案裁定生效後，即使 **Workspace** 清理中斷，**Stage** 仍維持已結案狀態。
+在 PR 合併（見 agent-home `AGENTS.md`「工作規則」第 2 條）、**Owner** 完成最終確認或決定棄置後，封存該 **Stage** 紀錄並清理 **Workspace** 的終止動作；結案裁定生效後，即使 **Workspace** 清理中斷，**Stage** 仍維持已結案狀態。
 *Avoid*：收尾、暫停、關閉 Worker

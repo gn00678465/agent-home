@@ -24,5 +24,16 @@ repo 清單、本機路徑與 remote 都在 `repos.local.md`（不進版控，�
 5. 進入 repo 後，若它有 `AGENTS.md`，先讀；若指令檔或記憶與 repo 實際程式碼或測試衝突，以程式碼為準並回報差異。
 6. Git 指令一律用 `git -C <path>`，不依賴 `cd`。
 7. 修改前，執行 `git -C <path> status`。不在預期分支或工作區不乾淨時，先回報。
-8. 讀 repo 內容前，執行 `git -C <path> fetch`。落後遠端時告訴我，由我決定是否 pull。
+8. 讀 repo 內容前，執行 `git -C <path> fetch`。落後遠端時告訴我，由我決定是否 pull。PR 合併後快轉 main 不用問，見「工作規則」第 2 條。
 9. 除非我明確要求更新 agent-home 本身，不在 agent-home 目錄執行 `git commit`。
+
+## 工作規則
+
+1. 專案修改一律在該 repo 的主目錄（`repos.local.md` 列的路徑）開分支進行。只有多個分支要同時修改時才用 worktree。
+2. PR 合併（狀態是 `MERGED`）後直接清理，不用問我。依序：
+   1. superagent 的 stage 執行 `stage-close`；其他 linked worktree 用 `git -C <主目錄> worktree remove <路徑>` 移除。
+   2. 主目錄切回 main 並快轉：`git -C <path> switch main`，再 `git -C <path> pull --ff-only`。
+   3. 刪除本機已合併的分支：`git -C <path> branch -d <branch>`。squash 或 rebase 合併讓 `-d` 拒絕時，確認 PR 狀態是 `MERGED` 再用 `-D`。
+   4. 刪除測試留下的暫存目錄和 worker scratchpad，關掉用完的終端機。
+3. commit 一律實際呼叫 `commit` skill，開 PR 一律實際呼叫 `pull-request` skill。回報時說明有呼叫哪個 skill。
+4. UI 修改要用 ego-lite（`ego-browser` skill）或 agent-desktop 實際跑過畫面和流程，再回報完成。

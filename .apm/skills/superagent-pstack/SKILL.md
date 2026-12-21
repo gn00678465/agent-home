@@ -40,10 +40,10 @@ disable-model-invocation: true
 | 任務性質 | `superagent` Swarm 拓樸 | 指派給 worker 讀取的 `pstack` 檔案（相對 `pstack/skills/`） |
 | :--- | :--- | :--- |
 | 不熟的系統／先摸邊界 | **Exploration**：先派唯讀偵察 stage，再寫實作 brief | `how/SKILL.md`、`why/SKILL.md` |
-| 明確功能開發 | **Parallel Coverage**：每個獨立切片各開一個 stage（獨立 worktree） | `poteto-mode/SKILL.md`、`poteto-mode/worker.md`、`poteto-mode/playbooks/feature.md`（複雜加 `architect/SKILL.md`、`statechart/SKILL.md`） |
-| 修 Bug／回歸問題 | 單或多獨立 worktree stage | `poteto-mode/SKILL.md`、`poteto-mode/worker.md`、`poteto-mode/playbooks/bug-fix.md`、`tdd/SKILL.md`（深層追查加 `poteto-mode/playbooks/runtime-forensics.md` 或 `poteto-mode/playbooks/trace-forensics.md`） |
+| 明確功能開發 | **Parallel Coverage**：每個獨立切片各開一個 stage | `poteto-mode/SKILL.md`、`poteto-mode/worker.md`、`poteto-mode/playbooks/feature.md`（複雜加 `architect/SKILL.md`、`statechart/SKILL.md`） |
+| 修 Bug／回歸問題 | 單或多個 stage | `poteto-mode/SKILL.md`、`poteto-mode/worker.md`、`poteto-mode/playbooks/bug-fix.md`、`tdd/SKILL.md`（深層追查加 `poteto-mode/playbooks/runtime-forensics.md` 或 `poteto-mode/playbooks/trace-forensics.md`） |
 | 重構／大型遷移 | **Parallel Coverage** + 分階段驗證 | `poteto-mode/SKILL.md`、`poteto-mode/worker.md`、`poteto-mode/playbooks/refactoring.md`（跨階段加 `poteto-mode/playbooks/multi-phase-plan.md` 或 `figure-it-out/SKILL.md`） |
-| 效能調校 | 獨立 worktree stage | `poteto-mode/SKILL.md`、`poteto-mode/worker.md`、`poteto-mode/playbooks/perf-issue.md`、`benchmark-checklist/SKILL.md` |
+| 效能調校 | 單一 stage | `poteto-mode/SKILL.md`、`poteto-mode/worker.md`、`poteto-mode/playbooks/perf-issue.md`、`benchmark-checklist/SKILL.md` |
 | 高不確定性／架構選型 | **Arena**：每個候選各開一個獨立 stage（避免失敗日誌互擋 `verify-gate`），Router 評比後擇優融合 | 各候選讀 `poteto-mode/playbooks/prototype.md`（或 `feature.md`） |
 | 跨模型獨立審查 | **Gauntlet**：實作完成後，同 stage 平行派 1–2 個 `review` role | `interrogate/SKILL.md`、`blast-radius/SKILL.md`（效能加 `benchmark-checklist/SKILL.md`；純文件／規則加 `no-prose/SKILL.md`） |
 
@@ -70,13 +70,13 @@ test/**
   1. 禁用 `pstack` 內的 `swarm`、`autonomous-run`（`/loop`）、`opening-a-pr`、`shipping` 與 `pull-request`；禁止透過 `hc`／Orca 派工或另建 worktree。
   2. 僅在指定 skill 明確要求時（如 `no-comments`、`interrogate`）可使用 harness 內建 subagent，但不得修改 worktree 以外檔案，且 `post --kind done` 前須全部結束。
   3. 實作收尾前套用 `no-comments/SKILL.md`、`unslop/SKILL.md` 與 `show-me-your-work/SKILL.md` 實測紀錄，結尾寫出報告（末行 `DONE_<STAGE_ID>`）並 `post --kind done`。`show-me-your-work` 要求的跨廠商交叉審查跳過，由 Router 派的 `review` 角色負責。
+  4. 遵守 `<agent-home 絕對路徑>/AGENTS.md`「工作規則」第 3、4 條。
 ````
 
 - **角色設定與派工**：
-  - 一般階段直接以 `stage-new --stage <s> --goal <g> --with-default-roles` 一次註冊 `impl`（`write`：`hc + claude opus high`）與 `review`（`review`：`hc + codex gpt-6.1-terra high`）。首次或 `config.json` `kinds` 的 `ade`/`cli`/`model`/`effort` 變更時回 exit 3（`ROLE_CONFIRM_REQUIRED`），經 Owner 確認一次補 `--confirm` 後，後續階段設定未變動即直接沿用免重問。自訂角色仍用 `set-role --confirm`。
-  - **`native` 僅限非審查角色**：`kind=review` 禁止使用 `ade=native`（`NATIVE_REVIEW_FORBIDDEN`，因無推送通道且違反跨模型審查）；`native` 僅可用於輕量 `write`/偵察角色。
-  - **`effort` 鎖定**：`effort` 由 Owner 於派工前指定（Router 僅可依風險提案，如文件小修 `medium`、核心狀態機 `high`）；工作途中不調整 `effort`，避免快取失效。
-  - 以 `dispatch --stage <s> --role <r> --marker DONE_<STAGE_ID> --create-worktree-branch feat/<stage>` 啟動（同時併發預設 2–4 個、上限 6 個）；預設自動建立在 `<目標專案>/.worktree/<stage>` 並寫入目標專案 `.git/info/exclude`。worker 指令優先使用 `python3`（`>= 3.10`），不符才退回 `uv run --no-cache`。
+  - 一般階段直接以 `stage-new --stage <s> --goal <g> --with-default-roles` 一次註冊 `impl`（`write`：`hc + claude opus high`）與 `review`（`review`：`hc + codex gpt-6.3-astra medium`）。這兩組是固定角色；superagent 內建的 review 預設不同，`config.json` 的 `kinds` 要是這兩組（`init` 回 `CONFIG_MISSING` 時選指定；已有設定檔不一致就改回；既有 stage 的角色不跟著 `kinds` 更新，續派前用 `set-role` 改回）。首次或 `config.json` `kinds` 的 `ade`/`cli`/`model`/`effort` 變更時回 exit 3（`ROLE_CONFIRM_REQUIRED`），經 Owner 確認一次補 `--confirm` 後，後續階段設定未變動即直接沿用免重問。自訂角色仍用 `set-role --confirm`。
+  - **`effort` 鎖定**：工作途中不調整 `effort`，避免快取失效。
+  - 以 `dispatch --stage <s> --role <r> --marker DONE_<STAGE_ID> --create-worktree-branch feat/<stage>` 啟動（是否帶 `--create-worktree-branch` 依 agent-home `AGENTS.md`「工作規則」第 1 條；同時併發預設 2–4 個、上限 6 個）；預設自動建立在 `<目標專案>/.worktree/<stage>` 並寫入目標專案 `.git/info/exclude`。worker 指令優先使用 `python3`（`>= 3.10`），不符才退回 `uv run --no-cache`。
   - 所有交接一律透過 `board.jsonl`，由 Router 透過 `read --as router` 彙整拍板。
 
 ## 3. 執行監控、時間盒與修正迴圈
@@ -93,7 +93,7 @@ test/**
 - `write` worker 發出 `post --kind done` 後，Router 派跨模型 `review` worker（單一或 **Gauntlet** 平行 role）讀取 `interrogate/SKILL.md` 與 `blast-radius/SKILL.md`（無 `pstack` 時走「對抗找漏洞＋實跑受波及測試」準則）：
   - 只保留實測可復現並附日誌的問題，未驗證的臆測直接移除；
   - 輸出含 `VERDICT: PASS` 或 `VERDICT: FAIL` 的 `report-<角色>.md`。
-- `review` 角色不共用實作的 `brief.md`（它的末行標記是 `DONE_<STAGE_ID>`）。`dispatch --stage <s> --role <r> --worktree <目標專案>/.worktree/<stage>` 未傳 `--brief` 時會自動產生唯讀 `stages/<stage>/brief-review.md` 並套用預設標記 `VERDICT: PASS|VERDICT: FAIL`（有特殊審查重點時再先寫 `brief-review.md` 或另傳 `--brief`）；派工進實作的同一個 worktree，不加 `--create-worktree-branch`。
+- `review` 角色不共用實作的 `brief.md`（它的末行標記是 `DONE_<STAGE_ID>`）。`dispatch --stage <s> --role <r> --worktree <目標專案>/.worktree/<stage>` 未傳 `--brief` 時會自動產生唯讀 `stages/<stage>/brief-review.md` 並套用預設標記 `VERDICT: PASS|VERDICT: FAIL`（有特殊審查重點時再先寫 `brief-review.md` 或另傳 `--brief`）；派工進實作的同一個工作目錄（實作在主目錄時不帶 `--worktree`），不加 `--create-worktree-branch`。
 - 宣告完成前必過 `verify-gate --stage <s> --report <f> --marker <m> --commit <SHA>`，確認完成標記、無佔位符、本輪日誌皆 `exit=0`、已正確 commit、無未解 `objection` 或 `VERDICT: FAIL`、改動都在 brief 的 `scope` 區塊內，且使用者看得到的階段有對上這個 commit 的 `acceptance.json`。
 
 ## 5. 錯誤沉澱與高風險形式化驗證
@@ -117,7 +117,7 @@ test/**
 
 ### A. Handoff（同機暫停／等待 Owner 拍板）
 
-時間盒到期、達成階段目標或準備休眠／關機前執行。`handoff-brief.md` **僅供同機中斷續跑（Handoff），不是 Delivery Verdict**；完工報告一律依 `superagent/SKILL.md` §5 由 Router 讀 `done-or-not` 寫入目標專案**主目錄** `.reports/`（非 Stage Workspace）。
+時間盒到期、達成階段目標或準備休眠／關機前執行。`handoff-brief.md` **僅供同機中斷續跑（Handoff），不是 Delivery Verdict**；完工報告一律依 `superagent/SKILL.md` §5 由 Router 讀 `done-or-not` 寫入目標專案**主目錄** `.reports/`（非 linked worktree）。
 
 1. **停進程並保留現場**：對所有背景 worker 執行 `close-worker --worker <id>`（**不加** `--remove-worktree`，也**不跑** `stage-close`，保留待合併分支與未完成 stage 的 `.worktree/<stage>` 供下次續跑或審閱）。
 2. **輸出 Handoff 簡報**：依 `superagent/SKILL.md` §5 的 Handoff 格式寫入 `.superagent/<owner>-<repo>/handoff-brief.md` 並在對話中回報（另於白話總結補註本輪新增的自動檢查或 `rules.md` 規則）。
@@ -126,5 +126,5 @@ test/**
 
 `stage-close` 會歸檔 stage 並**預設自動移除 `.worktree/<stage>`**（不刪 git 分支；有未提交髒檔時會以 `WORKTREE_DIRTY` 擋下）。**開 PR 時絕不觸發 `stage-close`**，僅於以下條件與所有前置條件全過後執行：
 
-- **正常結案（免 `--owner-ack`）**：Owner 已確認合併（或確認不再於該 Workspace 修改），且該 stage 已過 `verify-gate --commit`（不帶 `--commit` 的 gate 不算）、無活著的 worker、無未解 Objection／待確認 Ruling → 執行 `stage-close --stage <s>`。
+- **正常結案（免 `--owner-ack`）**：PR 已 `MERGED`（見 agent-home `AGENTS.md`「工作規則」第 2 條），或沒開 PR 而 Owner 確認不再於該 Workspace 修改，且該 stage 已過 `verify-gate --commit`（不帶 `--commit` 的 gate 不算）、無活著的 worker、無未解 Objection／待確認 Ruling → 執行 `stage-close --stage <s>`。
 - **棄置結案（必帶 `--owner-ack "<原因>"`）**：Arena 落選候選、達 `ROUND_LIMIT` 決定放棄、或 Owner 裁定取消 → 先 `close-worker` 再執行 `stage-close --stage <s> --owner-ack "<原因>"`（若有未提交髒檔加 `--force-remove-worktree`）。

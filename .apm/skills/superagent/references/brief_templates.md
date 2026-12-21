@@ -47,6 +47,7 @@ test/**
 ## 報告格式與完成標記
 - 報告寫至：`<report 絕對路徑>`
 - 必須包含：修改摘要（含 `檔案:行號`）、驗證結果與每份 log 路徑及 `exit=`、提交的 `commit SHA`、任何未處理的邊界或已知限制。
+- 遵守 `<agent-home 絕對路徑>/AGENTS.md`「工作規則」第 3、4 條。
 - **所有檢查通過並完成 commit 後**，才在報告最後一行單獨寫上完成標記：
 
 IMPL DONE
@@ -75,6 +76,7 @@ IMPL DONE
 ## 驗證與回報
 - 跑完完整驗證寫入 `<logs 絕對路徑>/r<n>_*.log`（結尾 `exit=<code>`）。
 - 修正報告寫至：`<report 絕對路徑（dispatch 輸出的 Report:）>`
+- 遵守 `<agent-home 絕對路徑>/AGENTS.md`「工作規則」第 3、4 條。
 - 完成後於最後一行單獨寫上：
 
 FIX R<n> DONE
