@@ -20,7 +20,7 @@
 ## Mandate（目標與邊界）
 - **目標**：<一句話說明本批要達成的行為或修正>
 - **起點（base）**：`<commit SHA 或 branch>`
-- **工作目錄（worktree）**：`<worktree 絕對路徑>`（分支 `<branch-name>`）
+- **工作目錄**：`<專案主目錄絕對路徑；多個 stage 同時修改時才是 worktree 絕對路徑>`（分支 `<branch-name>`）
 - **禁止碰觸範圍**：<不可修改的目錄、設定檔、外部真實服務、機密>
 - **成功條件**：<核心情境、可觀察的結果與驗收方式>
 
@@ -43,10 +43,12 @@ test/**
 1. 格式／靜態檢查：`<指令>` → `<logs>/lint.log`
 2. 單元與整合測試：`<指令>` → `<logs>/test.log`
 3. 變異驗證（適用修正或關鍵邊界）：暫時還原修法確認新測試失敗 → `<logs>/mutation.log`，再還原回修法重跑通過。
+4. 改到 UI 時：用 ego-lite（`ego-browser` skill）或 agent-desktop 實際跑過畫面和流程 → `<logs>/ui.log`。截圖不能取代實際操作。
 
 ## 報告格式與完成標記
 - 報告寫至：`<report 絕對路徑>`
 - 必須包含：修改摘要（含 `檔案:行號`）、驗證結果與每份 log 路徑及 `exit=`、提交的 `commit SHA`、任何未處理的邊界或已知限制。
+- commit 一律實際呼叫 `commit` skill（Claude Code 用 Skill 工具），不手寫訊息；報告寫明有呼叫。
 - **所有檢查通過並完成 commit 後**，才在報告最後一行單獨寫上完成標記：
 
 IMPL DONE
@@ -63,7 +65,7 @@ IMPL DONE
 ```markdown
 # 階段 <NN>-<slug>：第 <n> 輪修正 Brief
 
-- **工作目錄（worktree）**：`<worktree 絕對路徑>`（接續既有分支 `<branch-name>`）
+- **工作目錄**：`<與實作相同的專案主目錄或 worktree 絕對路徑>`（接續既有分支 `<branch-name>`）
 - **裁定依據**：`<ruling_r<n-1>.md 絕對路徑>`
 
 ## 本輪採納需修正項目（僅修下列項目，勿擴張範圍）
@@ -73,8 +75,9 @@ IMPL DONE
    - 必補測試與變異驗證：<測試名稱與變異日誌路徑>
 
 ## 驗證與回報
-- 跑完完整驗證寫入 `<logs 絕對路徑>/r<n>_*.log`（結尾 `exit=<code>`）。
+- 跑完完整驗證寫入 `<logs 絕對路徑>/r<n>_*.log`（結尾 `exit=<code>`）。改到 UI 時，同樣用 ego-lite 或 agent-desktop 實際跑過畫面和流程。
 - 修正報告寫至：`<report 絕對路徑（dispatch 輸出的 Report:）>`
+- commit 一律實際呼叫 `commit` skill，報告寫明有呼叫。
 - 完成後於最後一行單獨寫上：
 
 FIX R<n> DONE

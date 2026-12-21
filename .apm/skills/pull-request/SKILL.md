@@ -20,7 +20,7 @@ description: 建立與修改 GitHub Pull Request 的唯一流程，也負責為 
 1. **執行者與時機**：僅由 **Router** 在 **Stage Workspace**（PR head = Stage 分支）執行，且須在 **Verify Gate** 通過並取得 **Owner** 的 **Red-Line Approval** 之後。
 2. **不做的事**：
    - **Worker** 不呼叫 `pull-request`（對外發佈由 Router 統一把關）。
-   - 建立 PR 時不觸發 **Stage Closure**（`stage-close`）；保留 **Workspace** 直到 **Owner** 確認已合併或不再修改。
+   - 建立 PR 時不觸發 **Stage Closure**（`stage-close`）；保留 **Workspace** 直到 PR 合併（狀態 `MERGED`）；已開 PR 但決定不合併時，走 **Owner** 裁定的棄置結案。
 3. **不需開 PR 時**：跳過 `pull-request`，直接進入 **Delivery Verdict**（`done-or-not`）。
 4. **推送／開 PR 前核對**（任一不符即停止，不推送、不開 PR）：
    - 目標 repo（`git remote get-url origin`）與目標專案一致。

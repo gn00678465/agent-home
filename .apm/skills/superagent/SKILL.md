@@ -59,7 +59,7 @@ Router 守則：
 | `set-role --stage <s> --role <名稱> [--kind write\|review] [--purpose] [--ade hc\|orca\|native] [--cli claude\|codex\|agy] [--model] [--effort] [--confirm]` | 建立或修改角色。新角色要給 `--kind`；沒加 `--confirm` 時只回傳建議值（exit 3），問過 Owner 才加 `--confirm` 寫入該階段；`kind=review` 禁止 `ade=native`（`NATIVE_REVIEW_FORBIDDEN`） |
 | `stage-new --stage <s> --goal <g> [--base] [--user-visible] [--with-default-roles [--confirm]]` | 建立階段與 brief 骨架（含空的 `scope` 區塊）；`--user-visible` 標記使用者看得到結果；`--with-default-roles` 依 `config.json` `kinds` 註冊預設 `impl`/`review`（首次或 `kinds` 變更須 `--confirm`，未變動時後續階段免重問） |
 | `mark-user-visible --stage <s>` | 把既有階段補標成使用者看得到，並作廢上一次 gate 結果。沒有取消標記的指令 |
-| `dispatch --stage <s> --role <r> [--brief <f>] [--marker] [--worktree <目錄>] [--create-worktree-branch <分支>] [--owner-ack <裁定>] [--dry-run]` | 依角色設定啟動 worker 並登記；`review` 角色未給 `--brief` 時自動產生唯讀 `stages/<s>/brief-review.md`（預設標記 `VERDICT: PASS\|VERDICT: FAIL`）且禁止 `ade=native`；帶 `--create-worktree-branch` 且未傳 `--worktree` 時預設建於 `<專案>/.worktree/<stage>` 並寫入 `.git/info/exclude` |
+| `dispatch --stage <s> --role <r> [--brief <f>] [--marker] [--worktree <目錄>] [--create-worktree-branch <分支>] [--owner-ack <裁定>] [--dry-run]` | 依角色設定啟動 worker 並登記；`review` 角色未給 `--brief` 時自動產生唯讀 `stages/<s>/brief-review.md`（預設標記 `VERDICT: PASS\|VERDICT: FAIL`）且禁止 `ade=native`；帶 `--create-worktree-branch` 且未傳 `--worktree` 時，superagent 自建的預設建於 `<專案>/.worktree/<stage>`（Orca 自建時以它回傳的路徑為準） 並寫入 `.git/info/exclude` |
 | `post --as <me> --to router\|<worker>\|all --kind brief\|done\|ask\|answer\|note\|alert\|ruling\|objection [--stage <s>] [--reply-to <seq>] [--owner-ack <裁定>] [--skip-check] --text\|--file` | 發 post 並推送通知；worker 發 `done` 前先跑本地自檢（標記、佔位符、本輪既有日誌 `exit=`） |
 | `read --as <me> [--peek] [--since N]` | 讀未讀的 post，並把游標推到最新 |
 | `watch [--auto-nudge] [--loop]` / `watch-start` | 巡檢與背景啟動；詳見 [watchdog_protocol.md](references/watchdog_protocol.md) |
@@ -71,7 +71,7 @@ Router 守則：
 | `reset-stage --stage <s> --reason <r>` / `--owner-ack <裁定>` | 記一次從 base 重做（遞增 `attempt`，隔離舊異議與舊裁定）；達上限就停下交給 Owner |
 | `close-worker --worker <id> [--remove-worktree]` | 結束 worker 並清理 |
 | `overview [--detail] [--watch [秒]] [--json]` | 跨專案 **Portfolio Overview**，不帶 `--project`。加 `--detail` 展開所有未結 stage 的 `goal`、未解 `ask`/`objection` 與近期 `ruling`；預設單行亦顯示 `unread`、閒置時間與推導的下一步。每個 store 一行：專案、分支與 worktree 數、最需要注意的 stage／round、active worker 數、燈號（待 Owner 拍板／卡住或 `ROUND_LIMIT`／已過 `verify-gate` 待合併／待驗收／執行中／閒置）、最後一次工作事件時間。專案路徑取自 `repos.local.md`，沒列的用 `config.json` 的 `project_root`。`--watch` 預設每 3 秒刷新 |
-| `stage-close --stage <s> [--owner-ack <裁定>] [--keep-worktree] [--force-remove-worktree]` | **Stage Closure**：把結束的階段移到 `archive/<s>/`，並預設自動移除該階段的乾淨 Workspace（不刪分支；有未提交改動時會擋下）；觸發條件見「5. 收尾」 |
+| `stage-close --stage <s> [--owner-ack <裁定>] [--keep-worktree] [--force-remove-worktree]` | **Stage Closure**：把結束的階段移到 `archive/<s>/`，並預設自動移除該階段獨占的乾淨 linked worktree（專案主目錄不動，也不刪分支；linked worktree 有未提交改動時會擋下）；觸發條件見「5. 收尾」 |
 
 ### 進度查詢路由
 
@@ -146,11 +146,15 @@ Owner 會在真實環境看到結果的階段（介面、部署、CLI 行為）�
 
 實作中若發現局部修補仍會保留錯誤的核心流程，立即停止修補，不必等到第 3 輪。把證據和修訂後的驗收條件寫回 `brief.md`。依步驟 4 的重做規則執行 `reset-stage`。成功後回到步驟 2，從 base 重新派工。
 
+worker 預設在目標專案主目錄工作：Router 確認主目錄乾淨後先開 Stage 分支，`dispatch` 不帶 `--worktree` 和 `--create-worktree-branch`。只有多個 stage 要同時修改時，才用 `--create-worktree-branch` 替每個 stage 開獨立 worktree。
+
 ```bash
 superagent.py set-role --project $P --stage 01-x --role impl --kind write             # 提案，問 Owner；本階段已建立過就跳過
 superagent.py set-role --project $P --stage 01-x --role impl --kind write --confirm   # Owner 同意後
-superagent.py dispatch --project $P --stage 01-x --role impl --marker "IMPL DONE" \
-  --create-worktree-branch feat/01-x  # 預設建於 $P/.worktree/01-x，並自動加入 .git/info/exclude
+git -C $P switch -c feat/01-x                                                          # 在主目錄開 Stage 分支
+superagent.py dispatch --project $P --stage 01-x --role impl --marker "IMPL DONE"
+# 多個 stage 同時修改時，不開主目錄分支，改加 --create-worktree-branch feat/01-x：
+# superagent 自建時預設在 $P/.worktree/01-x 並自動加入 .git/info/exclude；Orca 自建時以它回傳的路徑為準
 ```
 
 `dispatch` 依角色設定做這些事：
@@ -194,7 +198,7 @@ Router 停在對話框時，hc 會拒收推送。提問框（hc 回報 `blocked`
 
 ### Loop Review 與 Standalone Review（`review-forge`）分界
 
-`review-forge`（**Standalone Review**）與 `superagent` **Loop Review** 互不干擾，`review-forge` 絕不直接寫入仍保留的 Stage Workspace（`<專案>/.worktree/<stage>`）。當 `review-forge` 產出且經 Owner 勾選的修正項目標落在保留中的 Stage Workspace 時，交回 Router 走正規修正迴圈：
+`review-forge`（**Standalone Review**）與 `superagent` **Loop Review** 互不干擾，`review-forge` 絕不直接寫入仍保留的 Stage Workspace（切到 Stage 分支的專案主目錄，或 `dispatch` 登記的 linked worktree）。當 `review-forge` 產出且經 Owner 勾選的修正項目標落在保留中的 Stage Workspace 時，交回 Router 走正規修正迴圈：
 
 1. Router 撰寫 `ruling_r<n>.md`（明列並引用對應的 `RF` ID）。
 2. 執行 `next-round --stage <s> --ruling ruling_r<n>.md`（消耗一輪 Round；已達 `max_review_rounds` 時須附 Owner Rule Exception `--owner-ack "<理由>"`）。
@@ -213,13 +217,14 @@ Router 停在對話框時，hc 會拒收推送。提問框（hc 回報 `blocked`
    - **PR 更新邊界**：PR 經授權建立後，同一 Stage 分支因 PR review 修正並重過 Verify Gate 的後續一般 push **免再次授權**；`git push --force` 仍屬紅線。
    - **PR review 修正**：消耗正常 Round；達 `max_review_rounds` 時以 `next-round --owner-ack "<理由>"` 開啟單輪 Rule Exception（綁定 Stage／Attempt／Round、記入 `round_history`、不影響 Attempt）。
 4. **Delivery Verdict（完工判定）**：
-   - Router 直接讀取 `.apm/skills/done-or-not/SKILL.md`（`done-or-not` 維持 `disable-model-invocation: true`）產出 Delivery Verdict：已開 PR 時附 PR 連結，不需 PR 則直接輸出。若 PR review 產生新 commit 並重過 Verify Gate，須重新產出 Delivery Verdict。
-   - 實證工件一律寫入目標專案**主目錄**的 `.reports/`（**絕不**寫進 Stage Workspace `<專案>/.worktree/<stage>`）。當 Router 在 Stage Workspace 內作業時，不可依賴 `cwd`，須依 `repos.local.md`（或 `config.json` 的 `project_root`、`git -C <workspace> worktree list` 第一筆主工作樹路徑）定位目標專案主目錄。
+   - Router 直接讀取 `.apm/skills/done-or-not/SKILL.md`（`done-or-not` 維持 `disable-model-invocation: true`）產出 Delivery Verdict：已開 PR 時附 PR 連結，不需 PR 則直接輸出。實際開了 PR 時，Delivery Verdict 寫明 Router 有呼叫 `pull-request` skill；`commit` skill 依 worker 報告據實列出，報告沒寫就註明未確認，不代為宣稱。若 PR review 產生新 commit 並重過 Verify Gate，須重新產出 Delivery Verdict。
+   - 實證工件一律寫入目標專案**主目錄**的 `.reports/`（**絕不**寫進 linked worktree `<專案>/.worktree/<stage>`；Stage 在主目錄時就寫在主目錄）。當 Router 在 linked worktree 內作業時，不可依賴 `cwd`，須依 `repos.local.md`（或 `config.json` 的 `project_root`、`git -C <workspace> worktree list` 第一筆主工作樹路徑）定位目標專案主目錄。
 5. **Handoff（同機暫停／交接）**：同機中斷、休眠或等待 Owner 拍板時，彙整 `board`、`overview`、`state.json`、`board.jsonl` 與各 stage `verify-gate` 結果寫入 `.superagent/<owner>-<repo>/handoff-brief.md` 並在對話中回報；僅供同機續跑，**不是** Delivery Verdict。格式包含：
    - **100 字以內白話總結**：已過 `verify-gate` 待合併、進行中、擱置與一句原因。
    - **待 Owner 拍板清單**：每項附推薦選項、證據路徑（`report`／`logs`）、風險與批准後可直接執行的指令。
    - **下次續跑切入點**：接續的 stage 與對應分支；不確定的一律寫 `unknown`。
-6. **Stage Closure（`stage-close`）**：僅在 Owner 確認已合併或不再於該 Workspace 修改，且下方前置條件全過後，才執行 `stage-close --stage <s>`。它把階段紀錄、該階段的 worker 紀錄和 `stages/<s>/` 移到 `archive/<s>/`，並**預設自動移除該階段的乾淨 Workspace**（不刪分支；需保留現場加 `--keep-worktree`，有未提交改動要強制刪除加 `--force-remove-worktree`）。
+6. **Stage Closure（`stage-close`）**：PR 已合併（`gh pr view <PR> --json state` 為 `MERGED`）時直接執行，不用再問 Owner；沒開 PR 的階段，等 Owner 確認不再於該 Workspace 修改。下方前置條件全過後，執行 `stage-close --stage <s>`。它把階段紀錄、該階段的 worker 紀錄和 `stages/<s>/` 移到 `archive/<s>/`，並**預設自動移除該階段的乾淨 linked worktree**（專案主目錄不動，也不刪分支；需保留現場加 `--keep-worktree`，有未提交改動要強制刪除加 `--force-remove-worktree`）。
+7. **合併後清理（只在 PR 已合併時）**：`stage-close` 之後照 agent-home `AGENTS.md`「工作規則」第 2 條依序收尾，同樣不用問 Owner：主目錄切回 main 並 `pull --ff-only`，再刪本機已合併的 Stage 分支，最後刪測試暫存目錄與 worker scratchpad、關掉用完的終端機。遠端分支不主動刪。沒開 PR 的結案不做這一步。
 
 ### `verify-gate --commit` 的範圍與驗收檢查
 
@@ -249,9 +254,10 @@ Router 停在對話框時，hc 會拒收推送。提問框（hc 回報 `blocked`
 | 情境 | 動作 | 說明 |
 |---|---|---|
 | worker 回報完成、逾時，或同機暫停（Handoff） | 只跑 `close-worker`（不跑 `stage-close`） | 只停進程、保留 Workspace 供審閱、合併或續跑 |
-| `verify-gate` 剛過、已開 PR 或 Owner 尚未確認合併 | 只跑 `close-worker`（不跑 `stage-close`） | 保留 Workspace 承接 PR review 修正，並維持 `overview` 提醒 |
-| **正常結案**：Owner 已確認合併（或確認不再於該 Workspace 修改） | `stage-close --stage <s>`（免 `--owner-ack`） | 須先關閉所有 worker、無未解異議且 `verify-gate --commit` 已過；歸檔並自動清 Workspace |
-| **棄置／取消結案**：Arena 落選、達 `ROUND_LIMIT` 放棄、或 Owner 裁定取消 | `stage-close --stage <s> --owner-ack "<原因>"` | 須先關閉所有 worker；歸檔並自動清掉廢棄 Workspace（若有未提交髒檔加 `--force-remove-worktree`） |
+| `verify-gate` 剛過，或已開 PR 但尚未合併 | 只跑 `close-worker`（不跑 `stage-close`） | 保留 Workspace 承接 PR review 修正，並維持 `overview` 提醒 |
+| **正常結案**：PR 已合併（不用再問 Owner） | `stage-close --stage <s>`（免 `--owner-ack`），接著做「合併後清理」 | 須先關閉所有 worker、無未解異議且 `verify-gate --commit` 已過；歸檔並自動清 linked worktree |
+| **正常結案**：沒開 PR，Owner 確認不再於該 Workspace 修改 | `stage-close --stage <s>`（免 `--owner-ack`） | 前置條件同上；不做「合併後清理」 |
+| **棄置／取消結案**：Arena 落選、達 `ROUND_LIMIT` 放棄、或 Owner 裁定取消 | `stage-close --stage <s> --owner-ack "<原因>"` | 須先關閉所有 worker；歸檔並自動清掉廢棄的 linked worktree，主目錄不動（linked worktree 有未提交髒檔時加 `--force-remove-worktree`） |
 
 `stage-close` 分兩步：先決定收尾，再整理檔案與 worktree。
 
