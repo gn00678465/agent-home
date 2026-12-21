@@ -40,7 +40,7 @@ disable-model-invocation: true
 | 任務性質 | `superagent` Swarm 拓樸 | 指派給 worker 讀取的 `pstack` 檔案（相對 `pstack/skills/`） |
 | :--- | :--- | :--- |
 | 不熟的系統／先摸邊界 | **Exploration**：先派唯讀偵察 stage，再寫實作 brief | `how/SKILL.md`、`why/SKILL.md` |
-| 明確功能開發 | **Parallel Coverage**：每個獨立切片各開一個 stage（獨立 worktree） | `poteto-mode/SKILL.md`、`poteto-mode/worker.md`、`poteto-mode/playbooks/feature.md`（複雜加 `architect/SKILL.md`、`statechart/SKILL.md`） |
+| 明確功能開發 | **Parallel Coverage**：每個獨立切片各開一個 stage | `poteto-mode/SKILL.md`、`poteto-mode/worker.md`、`poteto-mode/playbooks/feature.md`（複雜加 `architect/SKILL.md`、`statechart/SKILL.md`） |
 | 修 Bug／回歸問題 | 單或多個 stage | `poteto-mode/SKILL.md`、`poteto-mode/worker.md`、`poteto-mode/playbooks/bug-fix.md`、`tdd/SKILL.md`（深層追查加 `poteto-mode/playbooks/runtime-forensics.md` 或 `poteto-mode/playbooks/trace-forensics.md`） |
 | 重構／大型遷移 | **Parallel Coverage** + 分階段驗證 | `poteto-mode/SKILL.md`、`poteto-mode/worker.md`、`poteto-mode/playbooks/refactoring.md`（跨階段加 `poteto-mode/playbooks/multi-phase-plan.md` 或 `figure-it-out/SKILL.md`） |
 | 效能調校 | 單一 stage | `poteto-mode/SKILL.md`、`poteto-mode/worker.md`、`poteto-mode/playbooks/perf-issue.md`、`benchmark-checklist/SKILL.md` |
@@ -74,9 +74,8 @@ test/**
 ````
 
 - **角色設定與派工**：
-  - 一般階段直接以 `stage-new --stage <s> --goal <g> --with-default-roles` 一次註冊 `impl`（`write`：`hc + claude opus high`）與 `review`（`review`：`hc + codex gpt-6.3-astra medium`）。這兩組是固定角色；superagent 內建的 review 預設不同，`init` 回 `CONFIG_MISSING` 時選指定，把 `config.json` 的 `kinds` 寫成這兩組。首次或 `config.json` `kinds` 的 `ade`/`cli`/`model`/`effort` 變更時回 exit 3（`ROLE_CONFIRM_REQUIRED`），經 Owner 確認一次補 `--confirm` 後，後續階段設定未變動即直接沿用免重問。自訂角色仍用 `set-role --confirm`。
-  - **`native` 僅限非審查角色**：`kind=review` 禁止使用 `ade=native`（`NATIVE_REVIEW_FORBIDDEN`，因無推送通道且違反跨模型審查）；`native` 僅可用於輕量 `write`/偵察角色。
-  - **`effort` 鎖定**：`effort` 由 Owner 於派工前指定（Router 僅可依風險提案，如文件小修 `medium`、核心狀態機 `high`）；工作途中不調整 `effort`，避免快取失效。
+  - 一般階段直接以 `stage-new --stage <s> --goal <g> --with-default-roles` 一次註冊 `impl`（`write`：`hc + claude opus high`）與 `review`（`review`：`hc + codex gpt-6.3-astra medium`）。這兩組是固定角色；superagent 內建的 review 預設不同，`config.json` 的 `kinds` 要是這兩組（`init` 回 `CONFIG_MISSING` 時選指定；已有設定檔不一致就改回）。首次或 `config.json` `kinds` 的 `ade`/`cli`/`model`/`effort` 變更時回 exit 3（`ROLE_CONFIRM_REQUIRED`），經 Owner 確認一次補 `--confirm` 後，後續階段設定未變動即直接沿用免重問。自訂角色仍用 `set-role --confirm`。
+  - **`effort` 鎖定**：工作途中不調整 `effort`，避免快取失效。
   - 以 `dispatch --stage <s> --role <r> --marker DONE_<STAGE_ID> --create-worktree-branch feat/<stage>` 啟動（是否帶 `--create-worktree-branch` 依 agent-home `AGENTS.md`「工作規則」第 1 條；同時併發預設 2–4 個、上限 6 個）；預設自動建立在 `<目標專案>/.worktree/<stage>` 並寫入目標專案 `.git/info/exclude`。worker 指令優先使用 `python3`（`>= 3.10`），不符才退回 `uv run --no-cache`。
   - 所有交接一律透過 `board.jsonl`，由 Router 透過 `read --as router` 彙整拍板。
 
@@ -118,7 +117,7 @@ test/**
 
 ### A. Handoff（同機暫停／等待 Owner 拍板）
 
-時間盒到期、達成階段目標或準備休眠／關機前執行。`handoff-brief.md` **僅供同機中斷續跑（Handoff），不是 Delivery Verdict**；完工報告一律依 `superagent/SKILL.md` §5 由 Router 讀 `done-or-not` 寫入目標專案**主目錄** `.reports/`（非 Stage Workspace）。
+時間盒到期、達成階段目標或準備休眠／關機前執行。`handoff-brief.md` **僅供同機中斷續跑（Handoff），不是 Delivery Verdict**；完工報告一律依 `superagent/SKILL.md` §5 由 Router 讀 `done-or-not` 寫入目標專案**主目錄** `.reports/`（非 linked worktree）。
 
 1. **停進程並保留現場**：對所有背景 worker 執行 `close-worker --worker <id>`（**不加** `--remove-worktree`，也**不跑** `stage-close`，保留待合併分支與未完成 stage 的 `.worktree/<stage>` 供下次續跑或審閱）。
 2. **輸出 Handoff 簡報**：依 `superagent/SKILL.md` §5 的 Handoff 格式寫入 `.superagent/<owner>-<repo>/handoff-brief.md` 並在對話中回報（另於白話總結補註本輪新增的自動檢查或 `rules.md` 規則）。

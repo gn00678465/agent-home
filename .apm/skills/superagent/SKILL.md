@@ -214,12 +214,12 @@ Router 停在對話框時，hc 會拒收推送。提問框（hc 回報 `blocked`
    - **PR review 修正**：消耗正常 Round；達 `max_review_rounds` 時以 `next-round --owner-ack "<理由>"` 開啟單輪 Rule Exception（綁定 Stage／Attempt／Round、記入 `round_history`、不影響 Attempt）。
 4. **Delivery Verdict（完工判定）**：
    - Router 直接讀取 `.apm/skills/done-or-not/SKILL.md`（`done-or-not` 維持 `disable-model-invocation: true`）產出 Delivery Verdict：已開 PR 時附 PR 連結，不需 PR 則直接輸出。若 PR review 產生新 commit 並重過 Verify Gate，須重新產出 Delivery Verdict。
-   - 實證工件一律寫入目標專案**主目錄**的 `.reports/`（**絕不**寫進 Stage Workspace `<專案>/.worktree/<stage>`）。當 Router 在 Stage Workspace 內作業時，不可依賴 `cwd`，須依 `repos.local.md`（或 `config.json` 的 `project_root`、`git -C <workspace> worktree list` 第一筆主工作樹路徑）定位目標專案主目錄。
+   - 實證工件一律寫入目標專案**主目錄**的 `.reports/`（**絕不**寫進 linked worktree `<專案>/.worktree/<stage>`）。當 Router 在 Stage Workspace 內作業時，不可依賴 `cwd`，須依 `repos.local.md`（或 `config.json` 的 `project_root`、`git -C <workspace> worktree list` 第一筆主工作樹路徑）定位目標專案主目錄。
 5. **Handoff（同機暫停／交接）**：同機中斷、休眠或等待 Owner 拍板時，彙整 `board`、`overview`、`state.json`、`board.jsonl` 與各 stage `verify-gate` 結果寫入 `.superagent/<owner>-<repo>/handoff-brief.md` 並在對話中回報；僅供同機續跑，**不是** Delivery Verdict。格式包含：
    - **100 字以內白話總結**：已過 `verify-gate` 待合併、進行中、擱置與一句原因。
    - **待 Owner 拍板清單**：每項附推薦選項、證據路徑（`report`／`logs`）、風險與批准後可直接執行的指令。
    - **下次續跑切入點**：接續的 stage 與對應分支；不確定的一律寫 `unknown`。
-6. **Stage Closure（`stage-close`）**：僅在 PR 已 `MERGED`（見 agent-home `AGENTS.md`「工作規則」第 2 條）或 Owner 確認不再於該 Workspace 修改，且下方前置條件全過後，才執行 `stage-close --stage <s>`。它把階段紀錄、該階段的 worker 紀錄和 `stages/<s>/` 移到 `archive/<s>/`，並**預設自動移除該階段的乾淨 linked worktree**（不刪分支；需保留現場加 `--keep-worktree`，有未提交改動要強制刪除加 `--force-remove-worktree`）。
+6. **Stage Closure（`stage-close`）**：僅在 PR 已 `MERGED`（見 agent-home `AGENTS.md`「工作規則」第 2 條）或沒開 PR 而 Owner 確認不再於該 Workspace 修改，且下方前置條件全過後，才執行 `stage-close --stage <s>`。它把階段紀錄、該階段的 worker 紀錄和 `stages/<s>/` 移到 `archive/<s>/`，並**預設自動移除該階段的乾淨 linked worktree**（不刪分支；需保留現場加 `--keep-worktree`，有未提交改動要強制刪除加 `--force-remove-worktree`）。
 
 ### `verify-gate --commit` 的範圍與驗收檢查
 
@@ -250,7 +250,7 @@ Router 停在對話框時，hc 會拒收推送。提問框（hc 回報 `blocked`
 |---|---|---|
 | worker 回報完成、逾時，或同機暫停（Handoff） | 只跑 `close-worker`（不跑 `stage-close`） | 只停進程、保留 Workspace 供審閱、合併或續跑 |
 | `verify-gate` 剛過，或已開 PR 但尚未 `MERGED` | 只跑 `close-worker`（不跑 `stage-close`） | 保留 Workspace 承接 PR review 修正，並維持 `overview` 提醒 |
-| **正常結案**：PR 已 `MERGED`（見 agent-home `AGENTS.md`「工作規則」第 2 條），或 Owner 確認不再於該 Workspace 修改 | `stage-close --stage <s>`（免 `--owner-ack`） | 須先關閉所有 worker、無未解異議且 `verify-gate --commit` 已過；歸檔並自動清 Workspace |
+| **正常結案**：PR 已 `MERGED`（見 agent-home `AGENTS.md`「工作規則」第 2 條），或沒開 PR 而 Owner 確認不再於該 Workspace 修改 | `stage-close --stage <s>`（免 `--owner-ack`） | 須先關閉所有 worker、無未解異議且 `verify-gate --commit` 已過；歸檔並自動清 Workspace |
 | **棄置／取消結案**：Arena 落選、達 `ROUND_LIMIT` 放棄、或 Owner 裁定取消 | `stage-close --stage <s> --owner-ack "<原因>"` | 須先關閉所有 worker；歸檔並自動清掉廢棄 Workspace（若有未提交髒檔加 `--force-remove-worktree`） |
 
 `stage-close` 分兩步：先決定收尾，再整理檔案與 worktree。
