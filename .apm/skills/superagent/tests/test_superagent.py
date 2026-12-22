@@ -526,15 +526,14 @@ class Rounds(Base):
         self.assertEqual(res["checks"][2]["other_rounds"], ["install.log"])
         self.assertFalse(self.gate(report, "--round", "1")["pass"])
 
-    def test_round_cap_blocks_fourth_round_until_reset(self) -> None:
+    def test_round_cap_blocks_third_round_until_reset(self) -> None:
         self.assertEqual(self.run_cli("set-role", "--stage", "s1", "--role", "fix", "--kind", "write", "--confirm"), 0)
         self.assertEqual(self.run_cli("next-round", "--stage", "s1", "--ruling", "/nonexistent.md"), 1)
         self.assertEqual(self.run_cli("next-round", "--stage", "s1", "--ruling", self.ruling(1)), 0)
-        self.assertEqual(self.run_cli("next-round", "--stage", "s1", "--ruling", self.ruling(2)), 0)
-        self.assertEqual(self.repo.load_state()["stages"]["s1"]["round"], 3)
+        self.assertEqual(self.repo.load_state()["stages"]["s1"]["round"], 2)
         self.assertEqual(self.run_cli("stage-new", "--stage", "s1", "--goal", "g"), 0)
-        self.assertEqual(self.repo.load_state()["stages"]["s1"]["round"], 3)  # recreating keeps the round
-        self.assertEqual(self.run_cli("next-round", "--stage", "s1", "--ruling", self.ruling(3)), 2)
+        self.assertEqual(self.repo.load_state()["stages"]["s1"]["round"], 2)  # recreating keeps the round
+        self.assertEqual(self.run_cli("next-round", "--stage", "s1", "--ruling", self.ruling(2)), 2)
         self.assertEqual(self.repo.load_state()["stages"]["s1"]["status"], "round_limit")
         self.assertEqual(self.run_cli("dispatch", "--stage", "s1", "--role", "fix", "--dry-run"), 1)
         self.assertEqual(self.run_cli("stage-new", "--stage", "s1", "--goal", "g", "--force"), 1)  # no bypass
@@ -554,49 +553,48 @@ class Rounds(Base):
         self.assertEqual(self.run_cli("next-round", "--stage", "s1", "--ruling", self.ruling(1), "--owner-ack", "   "), 1)
 
         self.assertEqual(self.run_cli("next-round", "--stage", "s1", "--ruling", self.ruling(1)), 0)
-        self.assertEqual(self.run_cli("next-round", "--stage", "s1", "--ruling", self.ruling(2)), 0)
-        self.assertEqual(self.repo.load_state()["stages"]["s1"]["round"], 3)
+        self.assertEqual(self.repo.load_state()["stages"]["s1"]["round"], 2)
 
-        # At round 3 without --owner-ack -> exit 2 ROUND_LIMIT and dispatch blocked.
+        # At round 2 without --owner-ack -> exit 2 ROUND_LIMIT and dispatch blocked.
         out = Path(self.tmp.name) / "nr.json"
-        self.assertEqual(self.run_cli("next-round", "--stage", "s1", "--ruling", self.ruling(3), "--output", str(out)), 2)
+        self.assertEqual(self.run_cli("next-round", "--stage", "s1", "--ruling", self.ruling(2), "--output", str(out)), 2)
         res = json.loads(out.read_text(encoding="utf-8"))
-        self.assertEqual((res["ok"], res["error_code"], res["round"], res["cap"]), (False, "ROUND_LIMIT", 3, 3))
+        self.assertEqual((res["ok"], res["error_code"], res["round"], res["cap"]), (False, "ROUND_LIMIT", 2, 2))
         self.assertEqual(self.repo.load_state()["stages"]["s1"]["status"], "round_limit")
         self.assertEqual(self.run_cli("dispatch", "--stage", "s1", "--role", "fix", "--dry-run"), 1)
 
-        # At round 3 with --owner-ack -> exit 0, round 4, attempt unchanged, round_history recorded, dispatch allowed.
+        # At round 2 with --owner-ack -> exit 0, round 3, attempt unchanged, round_history recorded, dispatch allowed.
         out.unlink()
         self.assertEqual(
-            self.run_cli("next-round", "--stage", "s1", "--ruling", self.ruling(3),
-                         "--owner-ack", "Owner allows r4", "--output", str(out)),
+            self.run_cli("next-round", "--stage", "s1", "--ruling", self.ruling(2),
+                         "--owner-ack", "Owner allows r3", "--output", str(out)),
             0,
         )
         res = json.loads(out.read_text(encoding="utf-8"))
-        self.assertEqual((res["ok"], res["round"], res["attempt"], res["owner_ack"]), (True, 4, 1, "Owner allows r4"))
+        self.assertEqual((res["ok"], res["round"], res["attempt"], res["owner_ack"]), (True, 3, 1, "Owner allows r3"))
         self.assertEqual(res["rule_exception"], {
-            "stage": "s1", "attempt": 1, "from_round": 3, "target_round": 4, "owner_ack": "Owner allows r4",
+            "stage": "s1", "attempt": 1, "from_round": 2, "target_round": 3, "owner_ack": "Owner allows r3",
         })
         st = self.repo.load_state()["stages"]["s1"]
-        self.assertEqual((st["round"], st["attempt"], st["status"]), (4, 1, "round:4"))
+        self.assertEqual((st["round"], st["attempt"], st["status"]), (3, 1, "round:3"))
         entry = st["round_history"][-1]
         self.assertEqual(
             (entry["event"], entry["stage"], entry["attempt"], entry["from_round"], entry["round"],
              entry["target_round"], entry["owner_ack"]),
-            ("owner_ack_next_round", "s1", 1, 3, 4, 4, "Owner allows r4"),
+            ("owner_ack_next_round", "s1", 1, 2, 3, 3, "Owner allows r3"),
         )
-        self.assertEqual(self.repo.read_board()[-1]["owner_ack"], "Owner allows r4")
+        self.assertEqual(self.repo.read_board()[-1]["owner_ack"], "Owner allows r3")
         # Status cleared from round_limit: dispatch is allowed, board shows idle (not round_limit), stage-close requires gate.
         self.assertEqual(self.run_cli("dispatch", "--stage", "s1", "--role", "fix", "--dry-run"), 0)
         bout = Path(self.tmp.name) / "board.json"
         self.assertEqual(self.run_cli("board", "--output", str(bout)), 0)
         row = json.loads(bout.read_text(encoding="utf-8"))["stages"][0]
-        self.assertEqual((row["status"], row["round"]), ("idle", 4))
+        self.assertEqual((row["status"], row["round"]), ("idle", 3))
         self.assertEqual(self.run_cli("stage-close", "--stage", "s1"), 1)
 
-        # At round 4 without --owner-ack -> exit 2 ROUND_LIMIT (single-round exception does not permanently unlock).
+        # At round 3 without --owner-ack -> exit 2 ROUND_LIMIT (single-round exception does not permanently unlock).
         out.unlink()
-        self.assertEqual(self.run_cli("next-round", "--stage", "s1", "--ruling", self.ruling(4), "--output", str(out)), 2)
+        self.assertEqual(self.run_cli("next-round", "--stage", "s1", "--ruling", self.ruling(3), "--output", str(out)), 2)
         self.assertEqual(json.loads(out.read_text(encoding="utf-8"))["error_code"], "ROUND_LIMIT")
         self.assertEqual(self.repo.load_state()["stages"]["s1"]["status"], "round_limit")
         self.assertEqual(self.run_cli("dispatch", "--stage", "s1", "--role", "fix", "--dry-run"), 1)
@@ -604,21 +602,21 @@ class Rounds(Base):
         # Reusing the previous --owner-ack in the same attempt also fails with exit 2 ROUND_LIMIT.
         out.unlink()
         self.assertEqual(
-            self.run_cli("next-round", "--stage", "s1", "--ruling", self.ruling(4),
-                         "--owner-ack", "Owner allows r4", "--output", str(out)),
+            self.run_cli("next-round", "--stage", "s1", "--ruling", self.ruling(3),
+                         "--owner-ack", "Owner allows r3", "--output", str(out)),
             2,
         )
         self.assertEqual(json.loads(out.read_text(encoding="utf-8"))["error_code"], "ROUND_LIMIT")
 
-        # A fresh --owner-ack opens round 5 without incrementing attempt.
+        # A fresh --owner-ack opens round 4 without incrementing attempt.
         out.unlink()
         self.assertEqual(
-            self.run_cli("next-round", "--stage", "s1", "--ruling", self.ruling(4),
-                         "--owner-ack", "Owner allows r5", "--output", str(out)),
+            self.run_cli("next-round", "--stage", "s1", "--ruling", self.ruling(3),
+                         "--owner-ack", "Owner allows r4", "--output", str(out)),
             0,
         )
         res = json.loads(out.read_text(encoding="utf-8"))
-        self.assertEqual((res["ok"], res["round"], res["attempt"]), (True, 5, 1))
+        self.assertEqual((res["ok"], res["round"], res["attempt"]), (True, 4, 1))
         self.assertEqual(self.run_cli("dispatch", "--stage", "s1", "--role", "fix", "--dry-run"), 0)
 
 

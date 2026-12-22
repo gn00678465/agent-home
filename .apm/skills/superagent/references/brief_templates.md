@@ -59,7 +59,7 @@ IMPL DONE
 
 ---
 
-## 2. 修正 Brief（`brief_r<n>.md`，`n` 是 2 或 3）
+## 2. 修正 Brief（`brief_r<n>.md`，預設 `n = 2`；`n ≥ 3` 須 `--owner-ack`）
 
 `n` 是 `next-round` 開出的新 round。它依據的是上一輪的裁定 `ruling_r<n-1>.md`。
 
@@ -133,7 +133,7 @@ FIX R<n> DONE
 
 ## 下一步決議
 - [ ] 進入第 `<n+1>` 輪修正：`next-round --ruling <本檔>`（會自動發 `ruling` post），再寫 `brief_r<n+1>.md`
-- [ ] `next-round` 回 `ROUND_LIMIT`（第 3 輪仍不過）→ 停止修補，整合 3 輪報告修訂 `brief.md`，`reset-stage` 後丟棄分支從 base 重做
+- [ ] `next-round` 回 `ROUND_LIMIT`（達輪數上限仍不過）→ 停止修補，整合歷輪報告修訂 `brief.md`，`reset-stage` 後丟棄分支從 base 重做
 - [ ] 審查回報 `VERDICT: FAIL` 但全部駁回想直接通過 → 先執行 `post --as router --to <rev_worker> --kind ruling --file <本檔>` 喚醒原審查者確認（等它回 `note` 或處理其 `objection`），再進 `verify-gate --commit`
 - [ ] 全部原本即 `VERDICT: PASS` → 執行 `verify-gate --commit`、合併、驗證與收尾
 ```
