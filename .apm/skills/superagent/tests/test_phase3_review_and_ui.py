@@ -138,5 +138,240 @@ class Phase3ReviewContractTests(Base):
         self.assertEqual(brief_review.read_text(encoding="utf-8"), custom)
 
 
+class Phase3UserVisibleStatesTests(Base):
+    """#10: brief.md states block, acceptance.json states[], round-bound ui_review_report, prior_rulings isolation."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self._git("init", "-b", "main")
+        self._git("config", "user.name", "t")
+        self._git("config", "user.email", "t@t")
+        self.base = self._commit({"README.md": "base\n"})
+
+    def _git(self, *args: str) -> str:
+        res = subprocess.run(["git", "-C", str(self.proj), *args], check=True, capture_output=True, text=True)
+        return res.stdout.strip()
+
+    def _commit(self, files: dict[str, str]) -> str:
+        for rel, body in files.items():
+            (self.proj / rel).parent.mkdir(parents=True, exist_ok=True)
+            (self.proj / rel).write_text(body, encoding="utf-8")
+        self._git("add", "-A")
+        self._git("commit", "-q", "-m", "c")
+        return self._git("rev-parse", "HEAD")
+
+    def _setup_ui_stage(self, stage: str = "ui1", *, user_visible: bool = True, states: list[str] | None = None) -> tuple[Path, Path]:
+        argv = ["stage-new", "--stage", stage, "--goal", "ui", "--base", self.base]
+        if user_visible:
+            argv.append("--user-visible")
+        self.assertEqual(self.run_cli(*argv), 0)
+        sdir = self.repo.stage_dir(stage)
+        brief = sdir / "brief.md"
+        text = brief.read_text(encoding="utf-8").replace("```scope\n```", "```scope\n**\n```")
+        if states is not None:
+            block = "```states\n" + "".join(f"{s}\n" for s in states) + "```"
+            text = text.replace("```states\n```", block)
+        brief.write_text(text, encoding="utf-8")
+        report = sdir / "report-impl.md"
+        report.write_text("ok\nIMPL DONE\n", encoding="utf-8")
+        (sdir / "logs" / "test.log").write_text("ok\nexit=0\n", encoding="utf-8")
+        self.assertEqual(
+            self.run_cli("set-role", "--stage", stage, "--role", "review", "--kind", "review", "--ade", "hc", "--confirm"),
+            0,
+        )
+        return sdir, report
+
+    def _dispatch_ui_review(self, stage: str, name: str, report_rel: str, verdict: str = "VERDICT: PASS",
+                            brief_name: str = "brief-ui-review.md") -> Path:
+        sdir = self.repo.stage_dir(stage)
+        brief = sdir / brief_name
+        brief.write_text("# Black-box UI Review\nVERDICT: PASS|VERDICT: FAIL\n", encoding="utf-8")
+        rep = sdir / report_rel
+        with mock.patch("sa.commands.run_cmd", return_value=_ok("started\n")), \
+                mock.patch("sa.commands.ensure_watcher", return_value={"started": False, "reason": "mocked"}):
+            rc = self.run_cli(
+                "dispatch", "--stage", stage, "--role", "review",
+                "--name", name, "--brief", str(brief), "--report", str(rep),
+            )
+        self.assertEqual(rc, 0)
+        rep.write_text(f"checked\n{verdict}\n", encoding="utf-8")
+        self.assertEqual(self.run_cli("post", "--as", name, "--to", "router", "--kind", "done", "--file", str(rep)), 0)
+        return rep
+
+    def _gate(self, stage: str, report: Path, commit: str) -> tuple[int, dict]:
+        out = Path(self.tmp.name) / f"gate_{stage}.json"
+        out.unlink(missing_ok=True)
+        rc = self.run_cli(
+            "verify-gate", "--stage", stage, "--report", str(report),
+            "--marker", "IMPL DONE", "--commit", commit, "--output", str(out),
+        )
+        return rc, json.loads(out.read_text(encoding="utf-8"))
+
+    def _write_states_acceptance(self, sdir: Path, commit: str, ui_report_rel: str, entries: list[dict]) -> None:
+        (sdir / "shots").mkdir(exist_ok=True)
+        for e in entries:
+            if e.get("screenshot") and e.get("_create", True):
+                p = sdir / e["screenshot"]
+                p.parent.mkdir(parents=True, exist_ok=True)
+                p.write_bytes(b"png")
+        clean_entries = [{k: v for k, v in e.items() if k != "_create"} for e in entries]
+        rec = {
+            "served_commit": commit,
+            "ui_review_report": ui_report_rel,
+            "states": clean_entries,
+            "deploy_steps": [{"step": "serve", "done": True}],
+        }
+        (sdir / "acceptance.json").write_text(json.dumps(rec), encoding="utf-8")
+
+    def test_empty_or_deleted_states_block_fails_for_new_user_visible_stage(self) -> None:
+        sdir, report = self._setup_ui_stage("ui-empty", states=None)
+        sha = self._commit({"app.html": "v1\n"})
+        self._dispatch_ui_review("ui-empty", "ui-review-ui-empty-r1", "report-ui-review-r1.md")
+        self._write_states_acceptance(sdir, sha, "report-ui-review-r1.md", [])
+        rc, res = self._gate("ui-empty", report, sha)
+        self.assertEqual(rc, 1)
+        acc = next(c for c in res["checks"] if c["name"] == "user_visible_acceptance")
+        self.assertTrue(any("empty" in m for m in acc["missing"]))
+
+        # Deleting the ```states block entirely on a new --user-visible stage also FAILS.
+        brief = sdir / "brief.md"
+        brief.write_text("# Stage\n```scope\n**\n```\n", encoding="utf-8")
+        rc2, res2 = self._gate("ui-empty", report, sha)
+        self.assertEqual(rc2, 1)
+        acc2 = next(c for c in res2["checks"] if c["name"] == "user_visible_acceptance")
+        self.assertTrue(any("missing" in m for m in acc2["missing"]))
+
+    def test_states_missing_entry_or_false_pass_or_missing_screenshot_all_fail_then_pass(self) -> None:
+        sdir, report = self._setup_ui_stage("ui-states", states=["reset-confirm", "downloads-v2"])
+        sha = self._commit({"app.html": "v1\n"})
+        self._dispatch_ui_review("ui-states", "ui-review-ui-states-r1", "report-ui-review-r1.md")
+
+        # 1) Missing 'downloads-v2' -> FAIL
+        self._write_states_acceptance(sdir, sha, "report-ui-review-r1.md", [
+            {"state": "reset-confirm", "screenshot": "shots/reset.png", "expected": "modal", "actual": "modal", "pass": True},
+        ])
+        rc, res = self._gate("ui-states", report, sha)
+        self.assertEqual(rc, 1)
+        acc = next(c for c in res["checks"] if c["name"] == "user_visible_acceptance")
+        self.assertTrue(any("downloads-v2" in m for m in acc["missing"]))
+
+        # 2) pass != True -> FAIL
+        self._write_states_acceptance(sdir, sha, "report-ui-review-r1.md", [
+            {"state": "reset-confirm", "screenshot": "shots/reset.png", "expected": "modal", "actual": "modal", "pass": True},
+            {"state": "downloads-v2", "screenshot": "shots/dl.png", "expected": "3 tools", "actual": "2 tools", "pass": False},
+        ])
+        self.assertEqual(self._gate("ui-states", report, sha)[0], 1)
+
+        # 3) Missing screenshot file -> FAIL
+        self._write_states_acceptance(sdir, sha, "report-ui-review-r1.md", [
+            {"state": "reset-confirm", "screenshot": "shots/reset.png", "expected": "modal", "actual": "modal", "pass": True},
+            {"state": "downloads-v2", "screenshot": "shots/absent.png", "expected": "3 tools", "actual": "3 tools", "pass": True, "_create": False},
+        ])
+        self.assertEqual(self._gate("ui-states", report, sha)[0], 1)
+
+        # 4) All states covered, valid screenshots, pass=True, current-round ui_review_report -> PASS
+        self._write_states_acceptance(sdir, sha, "report-ui-review-r1.md", [
+            {"state": "reset-confirm", "screenshot": "shots/reset.png", "expected": "modal", "actual": "modal", "pass": True},
+            {"state": "downloads-v2", "screenshot": "shots/dl.png", "expected": "3 tools", "actual": "3 tools", "pass": True},
+        ])
+        self.assertEqual(self._gate("ui-states", report, sha)[0], 0)
+
+    def test_round2_rejects_round1_ui_review_report_and_code_review_impersonation(self) -> None:
+        sdir, report = self._setup_ui_stage("ui-r2", states=["reset-confirm"])
+        sha1 = self._commit({"app.html": "v1\n"})
+        self._dispatch_ui_review("ui-r2", "ui-review-ui-r2-r1", "report-ui-review-r1.md", verdict="VERDICT: PASS")
+
+        ruling = sdir / "ruling_r1.md"
+        ruling.write_text("# Ruling R1\n", encoding="utf-8")
+        self.assertEqual(self.run_cli("next-round", "--stage", "ui-r2", "--ruling", str(ruling)), 0)
+        (sdir / "logs" / "r2_test.log").write_text("ok\nexit=0\n", encoding="utf-8")
+        sha2 = self._commit({"app.html": "v2\n"})
+
+        # Round 2 reusing Round 1's PASS ui-review report -> FAIL
+        self._write_states_acceptance(sdir, sha2, "report-ui-review-r1.md", [
+            {"state": "reset-confirm", "screenshot": "shots/reset.png", "expected": "modal", "actual": "modal", "pass": True},
+        ])
+        rc, res = self._gate("ui-r2", report, sha2)
+        self.assertEqual(rc, 1)
+        acc = next(c for c in res["checks"] if c["name"] == "user_visible_acceptance")
+        self.assertTrue(any("round 2" in m for m in acc["missing"]))
+
+        # Round 2 impersonating ui-review with a code-review brief -> FAIL
+        self._dispatch_ui_review("ui-r2", "code-review-r2", "report-code-r2.md", brief_name="brief-code-custom.md")
+        self._write_states_acceptance(sdir, sha2, "report-code-r2.md", [
+            {"state": "reset-confirm", "screenshot": "shots/reset.png", "expected": "modal", "actual": "modal", "pass": True},
+        ])
+        self.assertEqual(self._gate("ui-r2", report, sha2)[0], 1)
+
+        # Round 2 genuine brief-ui-review.md worker -> PASS, and prompt omits prior_rulings
+        self._dispatch_ui_review("ui-r2", "ui-review-ui-r2-r2", "report-ui-review-r2.md")
+        prompt_text = (sdir / "ui-review-ui-r2-r2.prompt.md").read_text(encoding="utf-8")
+        self.assertNotIn("本階段既有裁定", prompt_text)
+        self._write_states_acceptance(sdir, sha2, "report-ui-review-r2.md", [
+            {"state": "reset-confirm", "screenshot": "shots/reset.png", "expected": "modal", "actual": "modal", "pass": True},
+        ])
+        self.assertEqual(self._gate("ui-r2", report, sha2)[0], 0)
+
+    def test_ui_review_fail_addressed_by_ruling_ack_still_passes(self) -> None:
+        sdir, report = self._setup_ui_stage("ui-ack", states=["reset-confirm"])
+        sha = self._commit({"app.html": "v1\n"})
+        self._dispatch_ui_review("ui-ack", "ui-review-ui-ack-r1", "report-ui-review-r1.md", verdict="VERDICT: FAIL")
+        self._write_states_acceptance(sdir, sha, "report-ui-review-r1.md", [
+            {"state": "reset-confirm", "screenshot": "shots/reset.png", "expected": "modal", "actual": "modal", "pass": True},
+        ])
+        # Unaddressed FAIL -> blocked by unaddressed_fail_reviews
+        self.assertEqual(self._gate("ui-ack", report, sha)[0], 1)
+
+        # Router sends targeted ruling and reviewer acknowledges -> PASS
+        out_post = Path(self.tmp.name) / "ruling_post.json"
+        self.assertEqual(
+            self.run_cli("post", "--as", "router", "--to", "ui-review-ui-ack-r1", "--kind", "ruling",
+                         "--stage", "ui-ack", "--text", "false positive confirmed", "--no-push", "--output", str(out_post)),
+            0,
+        )
+        rseq = json.loads(out_post.read_text(encoding="utf-8"))["post"]["seq"]
+        self.assertEqual(
+            self.run_cli("post", "--as", "ui-review-ui-ack-r1", "--to", "router", "--kind", "note",
+                         "--reply-to", str(rseq), "--text", "同意裁定", "--no-push"),
+            0,
+        )
+        self.assertEqual(self._gate("ui-ack", report, sha)[0], 0)
+
+    def test_none_states_and_brief_r2_states_ignored_and_non_user_visible_unchanged(self) -> None:
+        # 1) none: <reason> passes with legacy screenshots; mixing none with states fails
+        sdir, report = self._setup_ui_stage("cli-uv", states=["none: CLI output only", "extra-state"])
+        sha = self._commit({"cli.py": "print(1)\n"})
+        (sdir / "shots").mkdir(exist_ok=True)
+        (sdir / "shots" / "cli.png").write_bytes(b"png")
+        (sdir / "acceptance.json").write_text(json.dumps({
+            "served_commit": sha, "screenshots": ["shots/cli.png"],
+            "deploy_steps": [{"step": "install", "done": True}],
+        }), encoding="utf-8")
+        self.assertEqual(self._gate("cli-uv", report, sha)[0], 1)
+
+        brief = sdir / "brief.md"
+        brief.write_text(brief.read_text(encoding="utf-8").replace("extra-state\n", ""), encoding="utf-8")
+        self.assertEqual(self._gate("cli-uv", report, sha)[0], 0)
+
+        # 2) brief_r2.md states block is ignored
+        sdir2, report2 = self._setup_ui_stage("ui-fixign", states=["s-a", "s-b"])
+        self._dispatch_ui_review("ui-fixign", "ui-review-ui-fixign-r1", "report-ui-review-r1.md")
+        (sdir2 / "brief_r2.md").write_text("# Fix\n```states\ns-a\n```\n", encoding="utf-8")
+        self._write_states_acceptance(sdir2, sha, "report-ui-review-r1.md", [
+            {"state": "s-a", "screenshot": "shots/a.png", "expected": "ok", "actual": "ok", "pass": True},
+        ])
+        rc, res = self._gate("ui-fixign", report2, sha)
+        self.assertEqual(rc, 1)
+        acc = next(c for c in res["checks"] if c["name"] == "user_visible_acceptance")
+        self.assertTrue(acc["ignored_states_blocks"])
+        self.assertTrue(any("s-b" in m for m in acc["missing"]))
+
+        # 3) Non-user-visible stage does not run user_visible_acceptance
+        _, report3 = self._setup_ui_stage("backend-only", user_visible=False)
+        rc3, res3 = self._gate("backend-only", report3, sha)
+        self.assertEqual(rc3, 0)
+        self.assertIsNone(next((c for c in res3["checks"] if c["name"] == "user_visible_acceptance"), None))
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -300,6 +300,7 @@ def cmd_dispatch(args: argparse.Namespace) -> int:
     if not brief.exists() and not args.dry_run:
         print(f"Error: brief file does not exist: {brief}", file=sys.stderr)
         return 1
+    ui_review_blackbox = (role_kind == "review" and brief.resolve() == (sdir / "brief-ui-review.md").resolve())
     expected_marker = args.marker or ("VERDICT: PASS|VERDICT: FAIL" if role_kind == "review" else None)
     wid = hc_name(args.name or f"{args.role}-{args.stage}")
 
@@ -336,7 +337,7 @@ def cmd_dispatch(args: argparse.Namespace) -> int:
             print(f"Error: worker '{wid}' is still {members['workers'][wid]['status']}; close it or pass --name", file=sys.stderr)
             return 1
         attempt = int(stage_rec.get("attempt", 1))
-        prior_rulings = stage_rulings(repo.read_board(), stage_rec, args.stage, attempt)
+        prior_rulings = [] if ui_review_blackbox else stage_rulings(repo.read_board(), stage_rec, args.stage, attempt)
         instructions = worker_instructions(
             repo, wid, args.role, brief, report,
             role_kind=role_cfg.get("kind", "write"), prior_rulings=prior_rulings,
@@ -475,7 +476,7 @@ def cmd_dispatch(args: argparse.Namespace) -> int:
                 return emit(args, {"ok": False, "error_code": "WORKTREE_ERROR", "stderr": wt["stderr"]},
                             [f"Failed to create worktree: {wt['stderr'].strip()}"], exit_code=1)
 
-        prior_rulings = stage_rulings(repo.read_board(), stage_snapshot_for_rulings, args.stage, attempt)
+        prior_rulings = [] if ui_review_blackbox else stage_rulings(repo.read_board(), stage_snapshot_for_rulings, args.stage, attempt)
         instructions = worker_instructions(
             repo, wid, args.role, brief, report,
             role_kind=role_cfg.get("kind", "write"), prior_rulings=prior_rulings,
