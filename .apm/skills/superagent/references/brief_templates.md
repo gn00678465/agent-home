@@ -131,7 +131,7 @@ FIX R<n> DONE
 
 ## 3B. 黑盒 UI 審查 Brief（`brief-ui-review.md`）
 
-供 `--user-visible` 有設計稿階段沿用 `review` 角色派工使用（`--name ui-review-<s>-r<n> --brief stages/<s>/brief-ui-review.md --report stages/<s>/report-ui-review-r<n>.md`；同輪重派加序號）。`dispatch` 會自動略過 `prior_rulings`。
+供 `--user-visible` 有設計稿階段沿用 `review` 角色派工使用（`--name ui-r<n>-<s> --brief stages/<s>/brief-ui-review.md --report stages/<s>/report-ui-review-r<n>.md`；同輪重派序號接在輪次後面，如 `ui-r2b-<s>`）。`dispatch` 會自動略過 `prior_rulings`。
 
 ```markdown
 # 階段 <NN>-<slug>：黑盒 UI 驗收 Brief（第 <n> 輪）
