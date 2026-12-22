@@ -32,6 +32,14 @@
 test/**
 ```
 
+## 設計稿必驗狀態（僅 `--user-visible` 階段）
+`verify-gate --commit` 拿 `acceptance.json` 的 `states` 比對下面的 `states` 區塊：一行一個必驗設計稿狀態名稱，`#` 開頭是註解；區塊留空即 FAIL。無設計稿的 CLI／部署階段單獨寫一行 `none: <理由>`（支援全形冒號，不可混列其他狀態）。
+
+```states
+<狀態 1>
+<狀態 2>
+```
+
 ## 不變量與邊界條件
 | 編號 | 情境 / 邊界 | 不可違反的不變量 | 驗證方式（G1a PBT / 整合 / T2） |
 |---|---|---|---|
@@ -55,7 +63,9 @@ test/**
 IMPL DONE
 ````
 
-使用者看得到的階段（`stage-new --user-visible` 或 `mark-user-visible`），`verify-gate --commit` 另要求 `stages/<stage>/acceptance.json`：`served_commit` 等於待驗 commit、`screenshots` 至少一張且檔案存在、`deploy_steps` 每步 `done: true`。格式見 SKILL.md「`verify-gate --commit` 的範圍與驗收檢查」。誰負責部署驗收，寫進 brief。
+使用者看得到的階段（`stage-new --user-visible` 或 `mark-user-visible`），`verify-gate --commit` 另要求 `stages/<stage>/acceptance.json`（`served_commit` 等於待驗 commit、`deploy_steps` 每步 `done: true`）：
+- **有設計稿（`brief.md` 含狀態清單）**：須填 `ui_review_report`（本輪 `brief-ui-review.md` worker 的合法報告）與 `states[]`（覆蓋全部宣告狀態，每筆含 `state`、`screenshot`、`expected`、`actual`、`pass: true`）。
+- **無設計稿（`states` 寫 `none: <理由>` 或舊進行中階段無 `states` 區塊）**：沿用頂層 `screenshots` 至少一張且檔案存在。格式見 SKILL.md「`verify-gate --commit` 的範圍與驗收檢查」。誰負責部署驗收，寫進 brief。
 
 ---
 
@@ -115,6 +125,38 @@ FIX R<n> DONE
 - 最後一行必須單獨寫上判定（只能二選一）：
   - 無成立的 P0 / P1 / P2：`VERDICT: PASS`
   - 有任一成立的 P0 / P1 / P2：`VERDICT: FAIL`
+```
+
+---
+
+## 3B. 黑盒 UI 審查 Brief（`brief-ui-review.md`）
+
+供 `--user-visible` 有設計稿階段沿用 `review` 角色派工使用（`--name ui-review-<s>-r<n> --brief stages/<s>/brief-ui-review.md --report stages/<s>/report-ui-review-r<n>.md`；同輪重派加序號）。`dispatch` 會自動略過 `prior_rulings`。
+
+```markdown
+# 階段 <NN>-<slug>：黑盒 UI 驗收 Brief（第 <n> 輪）
+
+## 驗收輸入（一律絕對路徑）
+- **設計稿規格**：`<design doc / HTML 原型絕對路徑>`
+- **受測網址與啟動方式**：`<URL 與受測環境說明>`
+- **受測 Commit SHA**：`<served_commit>`
+- **必驗狀態清單**：<逐項列出 brief.md ```states 宣告的所有狀態>
+
+## 專案互動規則（由 Router 自基準分支 REVIEW.md 抽出貼入；無檔時依下方預設嚴重度）
+- <貼入基準分支互動規則，或註明套用預設規則>
+
+## 黑盒隔離與操作規範
+1. **嚴格禁讀**：禁止讀取專案原始碼、`git diff`、實作 `brief.md`、`report-impl.md` 與任何既有 `ruling`。
+2. **實機操作與截圖**：透過瀏覽器實際操作受測頁面，對每個必驗狀態保留截圖並記錄具體量測（例如破壞性操作按「取消」與「確認」各送出幾次、焦點是否歸還）。修正輪一律全量重驗所有狀態，不套用 Diff-Only。
+3. **嚴重度定義**：
+   - **P0（不可豁免，Router 文件規則）**：偽造驗收證據（如沿用舊截圖卻改寫 `served_commit`）。
+   - **P1（阻斷，`VERDICT: FAIL`）**：破壞性 UI 操作無二次確認、設計稿核心功能或必要狀態缺漏／嚴重不符。
+   - **P2（應修，`VERDICT: FAIL`）**：非核心視覺／排版與設計稿不符、操作後無回饋、焦點遺失（**不得只因屬於 UI 降級為 P3**）。
+   - **P3（非阻斷）**：風格建議。
+
+## 輸出與完成標記
+- 報告寫至：`<report-ui-review-r<n>.md 絕對路徑>`（須寫明受測 Commit SHA、各狀態預期／實測／截圖路徑／`pass` 及發現的 P0–P2）。
+- 最後一行必須單獨寫上判定：`VERDICT: PASS` 或 `VERDICT: FAIL`。
 ```
 
 ---

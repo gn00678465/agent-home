@@ -62,6 +62,12 @@ disable-model-invocation: true
 test/**
 ```
 
+- 設計稿必驗狀態（僅 `--user-visible` 階段，留空即 FAIL；無設計稿寫 `none: <理由>`）：
+
+```states
+<狀態 1>
+```
+
 - User-Visible Acceptance（僅 `--user-visible` 階段）：Worker 可協助部署與真實環境截圖並回報 Router；由 Router 核對 `served_commit` 後依 `superagent/SKILL.md` §5 寫入 `stages/<stage>/acceptance.json`。
 - 禁止與紅線：不合併 main、不 force push、不跨範圍改檔、不碰資料庫遷移或對外發佈
 - 驗收指令（必過 exit=0）：`<指令>`。輸出寫到 <logs 絕對路徑> 下的 `.log`，每份最後一行單獨寫 `exit=<結束碼>`；第 n 輪修正的檔名加 `r<n>_` 前綴。

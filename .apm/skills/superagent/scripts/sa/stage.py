@@ -25,7 +25,7 @@ SCOPE_RULE = ("`verify-gate --commit` 拿 base 到 commit 的 diff 比對下面�
               "`**` 跨目錄，`*` 不跨 `/`，結尾 `/` 代表整個目錄。區塊外的檔案逐一列名後擋下；區塊留空代表不允許改任何檔案。")
 SCOPE_BLOCK_RE = re.compile(r"^```scope[ \t]*\n(.*?)^```", re.M | re.S)
 STATES_BLOCK_RE = re.compile(r"^```states[ \t]*\n(.*?)^```", re.M | re.S)
-STATES_NONE_RE = re.compile(r"^none\s*:\s*(.+)$", re.I)
+STATES_NONE_RE = re.compile(r"^none(?:\s*[:：]\s*(.*))?$", re.I)
 STATES_RULE = ("`verify-gate --commit` 拿 `acceptance.json` 的 `states` 比對下面的 `states` 區塊：一行一個必驗設計稿狀態名稱，"
                "`#` 開頭是註解；區塊留空即 FAIL。無設計稿的 CLI／部署階段單獨寫一行 `none: <理由>`（不可與其他狀態混列）。")
 FIX_ROUND_SCOPE_RULE = ("修正輪的 `brief_r<n>.md` 不能放寬或改變範圍：scope 只認 `brief.md` 的區塊，"
@@ -370,11 +370,12 @@ def parse_brief_states(brief_text: str, *, required: bool) -> tuple[str, list[st
     lines = [ln.strip() for b in blocks for ln in b.splitlines() if ln.strip() and not ln.strip().startswith("#")]
     if not lines:
         return "error", [], "brief.md ```states block is empty (declare required states or `none: <理由>`)"
-    none_lines = [ln for ln in lines if ln.lower().startswith("none")]
+    none_lines = [ln for ln in lines if STATES_NONE_RE.fullmatch(ln)]
     if none_lines:
         m = STATES_NONE_RE.fullmatch(lines[0]) if len(lines) == 1 else None
-        if len(lines) == 1 and m and m.group(1).strip():
-            return "none", [], m.group(1).strip()
+        reason = (m.group(1) or "").strip() if m else ""
+        if len(lines) == 1 and reason:
+            return "none", [], reason
         return "error", [], "brief.md ```states `none: <理由>` must include a non-empty reason and cannot mix with other states"
     seen: list[str] = []
     for ln in lines:
@@ -633,7 +634,11 @@ def cmd_verify_gate(args: argparse.Namespace) -> int:
         return 1
     logs_dir = Path(args.logs_dir).resolve() if args.logs_dir else repo.stage_dir(args.stage) / "logs"
     stage_rec = state["stages"][args.stage]
-    rnd = args.round or int(stage_rec.get("round", 1))
+    cur_rnd = int(stage_rec.get("round", 1))
+    if args.commit and args.round is not None and args.round != cur_rnd:
+        print(f"Error: --commit verify-gate must run on current round {cur_rnd} (got --round {args.round})", file=sys.stderr)
+        return 1
+    rnd = args.round or cur_rnd
     attempt = int(stage_rec.get("attempt", 1))
     # Taken before check_scope reads the brief, so a rewrite during the checks shows up as a different hash.
     snapshot = gate_snapshot(stage_rec)

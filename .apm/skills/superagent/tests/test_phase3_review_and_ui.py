@@ -15,7 +15,7 @@ for p in (str(SCRIPTS_DIR), str(TESTS_DIR)):
     if p not in sys.path:
         sys.path.insert(0, p)
 
-from sa.commands import default_review_brief_text, read_base_file, resolve_review_rules_ref  # noqa: E402
+from sa.commands import default_review_brief_text, resolve_review_rules_ref  # noqa: E402
 from test_superagent import Base  # noqa: E402
 
 
@@ -41,24 +41,25 @@ class Phase3ReviewContractTests(Base):
         res = subprocess.run(["git", "-C", str(self.proj), *args], check=True, capture_output=True, text=True)
         return res.stdout.strip()
 
-    def test_valid_base_reads_base_review_md_and_ignores_working_tree_tampering(self) -> None:
-        (self.proj / "REVIEW.md").write_text("# Tampered PR Rules\n", encoding="utf-8")
-        ref, content = read_base_file(self.proj, self.main_sha, "REVIEW.md")
-        self.assertEqual(ref, self.main_sha)
-        self.assertIsNotNone(content)
-        self.assertIn("P0 rule from main", content or "")
-        self.assertNotIn("Tampered", content or "")
+    def test_valid_base_and_no_default_branch_note(self) -> None:
+        ref, status = resolve_review_rules_ref(self.proj, self.main_sha)
+        self.assertEqual((ref, status), (self.main_sha, "base"))
+        text = default_review_brief_text("s1", {"base": self.main_sha, "attempt": 1, "round": 1, "goal": "g"}, self.proj)
+        self.assertIn("P0（不可豁免", text)
+        self.assertIn("P1（阻斷", text)
+        self.assertIn("P2（應修", text)
+        self.assertIn("brief_templates.md", text)
 
-    def test_valid_base_missing_file_returns_none_not_error(self) -> None:
-        ref, content = read_base_file(self.proj, self.main_sha, "NONEXISTENT_REVIEW.md")
-        self.assertEqual(ref, self.main_sha)
-        self.assertIsNone(content)
+        # Repo with non-main/master branch and no origin/HEAD emits warning note
+        self._git("branch", "-m", "main", "trunk")
+        ref2, status2 = resolve_review_rules_ref(self.proj, self.main_sha)
+        self.assertEqual((ref2, status2), (self.main_sha, "no_default_branch"))
+        text2 = default_review_brief_text("s1", {"base": self.main_sha, "attempt": 1, "round": 1, "goal": "g"}, self.proj)
+        self.assertIn("無法判定專案預設分支", text2)
 
     def test_invalid_base_raises_and_dispatch_fails_with_invalid_base_ref(self) -> None:
         with self.assertRaises(ValueError):
             resolve_review_rules_ref(self.proj, "deadbeef12345678")
-        with self.assertRaises(ValueError):
-            read_base_file(self.proj, "deadbeef12345678", "REVIEW.md")
 
         self.assertEqual(self.run_cli("stage-new", "--stage", "s-badbase", "--goal", "g", "--base", "deadbeef12345678"), 0)
         self.assertEqual(
@@ -78,18 +79,35 @@ class Phase3ReviewContractTests(Base):
         self._git("commit", "-q", "-m", "tamper review rules on unmerged stage branch")
         unmerged_sha = self._git("rev-parse", "HEAD")
 
-        ref, fell_back = resolve_review_rules_ref(self.proj, unmerged_sha)
-        self.assertTrue(fell_back)
-        self.assertEqual(ref, "main")
-
-        read_ref, content = read_base_file(self.proj, unmerged_sha, "REVIEW.md")
-        self.assertEqual(read_ref, "main")
-        self.assertIn("P0 rule from main", content or "")
-        self.assertNotIn("Weakened", content or "")
+        ref, status = resolve_review_rules_ref(self.proj, unmerged_sha)
+        self.assertEqual((ref, status), ("main", "fallback_default"))
 
         text = default_review_brief_text("s-stack", {"base": unmerged_sha, "attempt": 1, "round": 1, "goal": "g"}, self.proj)
         self.assertIn("git show main:REVIEW.md", text)
         self.assertIn("未合併分支", text)
+
+    def test_legacy_auto_review_tag_without_round_is_refreshed_on_dispatch(self) -> None:
+        self.assertEqual(self.run_cli("stage-new", "--stage", "s-leg", "--goal", "g", "--base", self.main_sha), 0)
+        self.assertEqual(
+            self.run_cli("set-role", "--stage", "s-leg", "--role", "review", "--kind", "review", "--ade", "hc", "--confirm"),
+            0,
+        )
+        brief_review = self.repo.stage_dir("s-leg") / "brief-review.md"
+        brief_review.write_text(f"<!-- superagent-auto-review attempt=1 base={self.main_sha} -->\n# Old Brief\n", encoding="utf-8")
+
+        def _fake_run(cmd: list[str], **kw: object) -> dict[str, object]:
+            if cmd and cmd[0] == "git":
+                res = subprocess.run(cmd, capture_output=True, text=True)
+                return {"ok": res.returncode == 0, "code": res.returncode, "stdout": res.stdout, "stderr": res.stderr}
+            return _ok("started\n")
+
+        with mock.patch("sa.commands.run_cmd", side_effect=_fake_run), \
+                mock.patch("sa.commands.ensure_watcher", return_value={"started": False, "reason": "mocked"}):
+            self.assertEqual(self.run_cli("dispatch", "--stage", "s-leg", "--role", "review"), 0)
+
+        refreshed = brief_review.read_text(encoding="utf-8")
+        self.assertIn(f"attempt=1 round=1 base={self.main_sha}", refreshed)
+        self.assertIn("P0（不可豁免", refreshed)
 
     def test_auto_brief_review_refreshes_on_round_2_with_diff_only_and_preserves_handwritten(self) -> None:
         self.assertEqual(self.run_cli("stage-new", "--stage", "s1", "--goal", "g", "--base", self.main_sha), 0)
@@ -303,6 +321,13 @@ class Phase3UserVisibleStatesTests(Base):
         ])
         self.assertEqual(self._gate("ui-r2", report, sha2)[0], 1)
 
+        # Round 2 rejecting --commit --round 1 (non-current round)
+        self.assertEqual(
+            self.run_cli("verify-gate", "--stage", "ui-r2", "--report", str(report),
+                         "--marker", "IMPL DONE", "--commit", sha2, "--round", "1"),
+            1,
+        )
+
         # Round 2 genuine brief-ui-review.md worker -> PASS, and prompt omits prior_rulings
         self._dispatch_ui_review("ui-r2", "ui-review-ui-r2-r2", "report-ui-review-r2.md")
         prompt_text = (sdir / "ui-review-ui-r2-r2.prompt.md").read_text(encoding="utf-8")
@@ -371,6 +396,31 @@ class Phase3UserVisibleStatesTests(Base):
         rc3, res3 = self._gate("backend-only", report3, sha)
         self.assertEqual(rc3, 0)
         self.assertIsNone(next((c for c in res3["checks"] if c["name"] == "user_visible_acceptance"), None))
+
+    def test_states_named_none_prefix_and_fullwidth_colon_none(self) -> None:
+        # State names starting with "None " or "nonexistent-" are valid state names, not `none:` directives
+        sdir, report = self._setup_ui_stage("ui-none-name", states=["None selected", "nonexistent-user"])
+        sha = self._commit({"ui.html": "v1\n"})
+        self._dispatch_ui_review("ui-none-name", "ui-review-ui-none-name-r1", "report-ui-review-r1.md")
+        self._write_states_acceptance(sdir, sha, "report-ui-review-r1.md", [
+            {"state": "None selected", "screenshot": "shots/none.png", "expected": "empty", "actual": "empty", "pass": True},
+            {"state": "nonexistent-user", "screenshot": "shots/no_user.png", "expected": "404", "actual": "404", "pass": True},
+        ])
+        self.assertEqual(self._gate("ui-none-name", report, sha)[0], 0)
+
+        # Fullwidth colon `none：理由` works; bare `none` without reason fails
+        sdir2, report2 = self._setup_ui_stage("cli-fw", states=["none"])
+        (sdir2 / "shots").mkdir(exist_ok=True)
+        (sdir2 / "shots" / "c.png").write_bytes(b"png")
+        (sdir2 / "acceptance.json").write_text(json.dumps({
+            "served_commit": sha, "screenshots": ["shots/c.png"],
+            "deploy_steps": [{"step": "install", "done": True}],
+        }), encoding="utf-8")
+        self.assertEqual(self._gate("cli-fw", report2, sha)[0], 1)
+
+        brief2 = sdir2 / "brief.md"
+        brief2.write_text(brief2.read_text(encoding="utf-8").replace("```states\nnone\n```", "```states\nnone：僅 CLI 輸出\n```"), encoding="utf-8")
+        self.assertEqual(self._gate("cli-fw", report2, sha)[0], 0)
 
 
 if __name__ == "__main__":
