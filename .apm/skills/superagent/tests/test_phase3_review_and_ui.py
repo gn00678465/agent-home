@@ -321,12 +321,19 @@ class Phase3UserVisibleStatesTests(Base):
         ])
         self.assertEqual(self._gate("ui-r2", report, sha2)[0], 1)
 
-        # Round 2 rejecting --commit --round 1 (non-current round)
-        self.assertEqual(
-            self.run_cli("verify-gate", "--stage", "ui-r2", "--report", str(report),
-                         "--marker", "IMPL DONE", "--commit", sha2, "--round", "1"),
-            1,
-        )
+        # Round 2 rejecting --commit --round 1 (non-current round), even when R1 ui_review_report would otherwise match R1
+        self._write_states_acceptance(sdir, sha2, "report-ui-review-r1.md", [
+            {"state": "reset-confirm", "screenshot": "shots/reset.png", "expected": "modal", "actual": "modal", "pass": True},
+        ])
+        import io
+        err_buf = io.StringIO()
+        with mock.patch("sys.stderr", err_buf):
+            rc_bad_round = self.run_cli(
+                "verify-gate", "--stage", "ui-r2", "--report", str(report),
+                "--marker", "IMPL DONE", "--commit", sha2, "--round", "1",
+            )
+        self.assertEqual(rc_bad_round, 1)
+        self.assertIn("must run on current round 2", err_buf.getvalue())
 
         # Round 2 genuine brief-ui-review.md worker -> PASS, and prompt omits prior_rulings
         self._dispatch_ui_review("ui-r2", "ui-review-ui-r2-r2", "report-ui-review-r2.md")
