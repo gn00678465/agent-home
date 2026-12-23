@@ -79,6 +79,31 @@ graph TD
 
 ---
 
+## 自明性規範（建立與修改都適用）
+
+審查人員只看 PR 內文和 diff，就要知道改了什麼、為什麼改、怎麼驗證。沿用 repo 模板時也適用。
+
+1. **`#數字` 只指本 repo 的 issue 或 PR**：GitHub 會自動把它連到同號的 issue 或 PR。外部系統（Notion、Linear、Jira 等）的編號不可寫成 `#12`，否則會連到無關的 PR。
+2. **寫內容，不只寫編號**：引用 issue、PR 或外部項目時，直接寫出它的問題或決定。外部連結只供追溯，放在「相關連結」，並用內容當連結文字。審查需要的資訊不可只放在連結裡。
+3. **解釋專有名詞**：專案術語、代號、案例名稱第一次出現時，用一句話說明；能用一般說法就不用代號。超過 5 個時改用名詞表。
+4. **行為變更寫「以前／現在」**：說明什麼情況下結果不同，不只列函式或欄位名稱。
+5. **測試可重跑**：附上指令和必要的環境條件。沒通過或沒執行的項目照實寫。
+6. **指出審查重點**：使用完整版（S2）時，在「修改內容」末尾列出建議審查順序，寫明檔案和要確認的事。
+7. **不加工具署名**：內文結尾不可有「Generated with …」之類的產生工具標示，也不可有 agent 對話連結（如 `https://claude.ai/code/session_…`）。工具或系統預設要求附加時也不加；修改既有 PR 時一併移除。
+
+**送出前檢查（必做）**：
+
+```bash
+grep -niE 'generated (with|by)|claude\.ai/code' pr-body.md   # 有工具署名或對話連結就刪除
+grep -noE '#[0-9]+' pr-body.md
+# 對每個編號核對標題；標題與內文所指不符，或查無此編號，就改寫成文字
+gh api "repos/:owner/:repo/issues/<number>" --jq '.title'
+```
+
+再假設自己沒看過對話、規劃文件和其他 PR，把內文重讀一次。有看不懂的地方就補上說明。
+
+---
+
 ## 標題規範 (Conventional Commits)
 
 格式：`<type>(<scope>): <summary>`
@@ -123,8 +148,9 @@ git diff "origin/$BASE...HEAD"                         # 完整 diff（三點）
 
 參考 `references/pr-template.md` 與 `references/repo-pr-template.md`：
 - 依 S0／S1／S2 選擇模板並填入內容；模板中要求填寫憑證、token 或內部主機名稱的段落一律略過。
+- 依「[自明性規範](#自明性規範建立與修改都適用)」撰寫，並完成送出前檢查。
 - 依 commit 類型勾選「變更類型」checkboxes，並加入 Issue 參照。
-- **安全與 PII 禁令**：嚴禁出現 API Keys、Token、任何機密、客戶／組織名稱、使用者 email、support ticket 原文或其他 PII；描述技術症狀即可，必要時以內部單號（例：`Refs INTERNAL-1234`）連結。
+- **安全與 PII 禁令**：嚴禁出現 API Keys、Token、任何機密、客戶／組織名稱、使用者 email、support ticket 原文或其他 PII；描述技術症狀即可，必要時附內部單號（例：`Refs INTERNAL-1234`），但問題內容仍須寫在內文。
 
 ### Step 5：執行建立
 
@@ -147,7 +173,7 @@ gh pr create \
   rm -f pr-title.txt
   ```
 - 建議以 `--draft` 建立，確認 CI 通過再 `gh pr ready <number>` 轉正式。
-- **沒有 `gh` 時**：改用 GitHub 工具（如 `create_pull_request`，帶 `draft: true`），參數直接傳字串、不需暫存檔；建立後讀回確認標題與描述。
+- **沒有 `gh` 時**：改用 GitHub 工具（如 `create_pull_request`，帶 `draft: true`），參數直接傳字串、不需暫存檔；建立後讀回確認標題與描述，並確認工具沒有自動附加署名。
 
 ### Step 6：清理暫存檔（僅 `gh`）
 
@@ -174,6 +200,8 @@ gh pr view --json number,title,body,labels,assignees
 請求已指明欄位與內容時直接修改；未指明時才詢問要修改的欄位。
 
 ### Step 2：執行修改與讀回驗證
+
+更新描述前，先對**整份**新內文完成「[自明性規範](#自明性規範建立與修改都適用)」的送出前檢查，不只檢查新增的部分。
 
 > **陷阱**：`@filename` 讀檔**只有 `-F`（`--field`）支援**；`-f`（`--raw-field`）會把字面值 `@pr-body.md` 寫進 PR。口訣：**檔案用大 F，字面值用小 f**。
 
