@@ -384,6 +384,101 @@ def parse_brief_states(brief_text: str, *, required: bool) -> tuple[str, list[st
     return "states", seen, None
 
 
+def is_ui_review_worker(worker: dict[str, Any], sdir: Path, stage: str, attempt: int, rnd: int) -> bool:
+    if worker.get("stage") != stage or worker.get("kind") != "review":
+        return False
+    if int(worker.get("attempt") or 1) != attempt or int(worker.get("round") or 1) != rnd:
+        return False
+    bpath = worker.get("brief_path")
+    if not bpath:
+        return False
+    return Path(bpath).resolve() == (sdir / UI_REVIEW_BRIEF_NAME).resolve()
+
+
+def _int_seq(val: Any) -> int | None:
+    return val if isinstance(val, int) and not isinstance(val, bool) else None
+
+
+def _check_ui_review_completeness(
+    sdir: Path, stage: str, attempt: int, rnd: int,
+    members: dict[str, Any] | None, missing: list[str], notes: list[str],
+) -> None:
+    workers = (members or {}).get("workers") or {}
+    ui_workers = [
+        (wid, w) for wid, w in sorted(workers.items())
+        if isinstance(w, dict) and is_ui_review_worker(w, sdir, stage, attempt, rnd)
+    ]
+    if not ui_workers:
+        return
+    orphans: list[tuple[str, dict[str, Any], str, str]] = []
+    active_unfinished: set[str] = set()
+    for wid, w in ui_workers:
+        rpath = Path(w["report_path"]) if w.get("report_path") else None
+        rep_name = rpath.name if rpath else "(none)"
+        status = w.get("status")
+        done_seq = w.get("done_seq")
+        if status == "active" and not done_seq:
+            active_unfinished.add(wid)
+            missing.append(f"ui_review[{wid}] ({rep_name}): still active without done post")
+            continue
+        if rpath is None:
+            reason = "missing report_path"
+        elif not rpath.is_file():
+            reason = "report file missing"
+        elif rpath.stat().st_size == 0:
+            reason = "report file is empty"
+        else:
+            verdict_ok, _ = check_report_marker(rpath, "VERDICT: PASS|VERDICT: FAIL")
+            if verdict_ok:
+                continue
+            reason = "missing valid VERDICT: PASS|VERDICT: FAIL marker"
+        if status != "closed":
+            missing.append(f"ui_review[{wid}] ({rep_name}): {reason} (status={status or 'unknown'}, not closed)")
+            continue
+        orphans.append((wid, w, rep_name, reason))
+
+    if not orphans:
+        return
+    # 1-to-1 bipartite matching ensures a single replacement cannot exempt multiple closed reviewers.
+    succ: dict[str, list[str]] = {}
+    for oid, ow, _, _ in orphans:
+        closed_seq = _int_seq(ow.get("closed_dispatch_seq"))
+        if closed_seq is None:
+            succ[oid] = []
+            continue
+        cands: list[str] = []
+        for sid, sw in ui_workers:
+            if sid == oid or sid in active_unfinished:
+                continue
+            s_seq = _int_seq(sw.get("dispatch_seq"))
+            if s_seq is not None and s_seq > closed_seq:
+                cands.append(sid)
+        succ[oid] = cands
+    owner: dict[str, str] = {}
+
+    def _aug(oid: str, seen: set[str]) -> bool:
+        for sid in succ[oid]:
+            if sid in seen:
+                continue
+            seen.add(sid)
+            if sid not in owner or _aug(owner[sid], seen):
+                owner[sid] = oid
+                return True
+        return False
+
+    unmatched: set[str] = set()
+    for oid, _, _, _ in orphans:
+        if not _aug(oid, set()):
+            unmatched.add(oid)
+    matched_to = {oid: sid for sid, oid in owner.items()}
+    for oid, ow, rep_name, reason in orphans:
+        if oid in unmatched:
+            detail = "missing closed_dispatch_seq" if _int_seq(ow.get("closed_dispatch_seq")) is None else "no exclusive post-close replacement"
+            missing.append(f"ui_review[{oid}] ({rep_name}): {reason} (closed; {detail})")
+        else:
+            notes.append(f"ui_review[{oid}] ({rep_name}): {reason}; replaced by {matched_to[oid]}")
+
+
 def check_acceptance(
     repo: Repo, stage: str, commit: str, *, stage_rec: dict[str, Any] | None = None,
     members: dict[str, Any] | None = None, attempt: int = 1, rnd: int = 1,
@@ -467,6 +562,7 @@ def check_acceptance(
                     verdict_ok, _ = check_report_marker(rep_path, "VERDICT: PASS|VERDICT: FAIL")
                     if not verdict_ok:
                         missing.append(f"ui_review_report: {rep_rel} missing valid VERDICT: PASS|VERDICT: FAIL marker")
+        _check_ui_review_completeness(sdir, stage, attempt, rnd, members, missing, notes)
     elif mode in ("legacy", "none"):
         shots = rec.get("screenshots")
         if found and not (isinstance(shots, list) and shots):

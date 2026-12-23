@@ -199,8 +199,8 @@ class Phase3UserVisibleStatesTests(Base):
         )
         return sdir, report
 
-    def _dispatch_ui_review(self, stage: str, name: str, report_rel: str, verdict: str = "VERDICT: PASS",
-                            brief_name: str = "brief-ui-review.md") -> Path:
+    def _dispatch_ui_review(self, stage: str, name: str, report_rel: str, verdict: str | None = "VERDICT: PASS",
+                            brief_name: str = "brief-ui-review.md", *, post_done: bool = True) -> Path:
         sdir = self.repo.stage_dir(stage)
         brief = sdir / brief_name
         brief.write_text("# Black-box UI Review\nVERDICT: PASS|VERDICT: FAIL\n", encoding="utf-8")
@@ -212,8 +212,10 @@ class Phase3UserVisibleStatesTests(Base):
                 "--name", name, "--brief", str(brief), "--report", str(rep),
             )
         self.assertEqual(rc, 0)
-        rep.write_text(f"checked\n{verdict}\n", encoding="utf-8")
-        self.assertEqual(self.run_cli("post", "--as", name, "--to", "router", "--kind", "done", "--file", str(rep)), 0)
+        if verdict is not None:
+            rep.write_text(f"checked\n{verdict}\n", encoding="utf-8")
+        if post_done:
+            self.assertEqual(self.run_cli("post", "--as", name, "--to", "router", "--kind", "done", "--file", str(rep)), 0)
         return rep
 
     def _gate(self, stage: str, report: Path, commit: str) -> tuple[int, dict]:
@@ -428,6 +430,261 @@ class Phase3UserVisibleStatesTests(Base):
         brief2 = sdir2 / "brief.md"
         brief2.write_text(brief2.read_text(encoding="utf-8").replace("```states\nnone\n```", "```states\nnone：僅 CLI 輸出\n```"), encoding="utf-8")
         self.assertEqual(self._gate("cli-fw", report2, sha)[0], 0)
+
+    def test_ui_review_active_or_closed_without_replacement_blocks_then_replacement_passes(self) -> None:
+        sdir, report = self._setup_ui_stage("ui-comp1", states=["home"])
+        sha = self._commit({"ui.html": "v1\n"})
+        self._dispatch_ui_review("ui-comp1", "ui-r1-a", "report-ui-a.md")
+        self._dispatch_ui_review("ui-comp1", "ui-r1-b", "report-ui-b.md", verdict=None, post_done=False)
+        self._write_states_acceptance(sdir, sha, "report-ui-a.md", [
+            {"state": "home", "screenshot": "shots/h.png", "expected": "ok", "actual": "ok", "pass": True},
+        ])
+        # 2nd reviewer still active without done -> FAIL
+        rc1, res1 = self._gate("ui-comp1", report, sha)
+        self.assertEqual(rc1, 1)
+        acc1 = next(c for c in res1["checks"] if c["name"] == "user_visible_acceptance")
+        self.assertTrue(any("ui-r1-b" in m and "report-ui-b.md" in m for m in acc1["missing"]))
+
+        # Closed without replacement -> FAIL
+        self.assertEqual(self.run_cli("close-worker", "--worker", "ui-r1-b", "--skip-backend"), 0)
+        rc2, res2 = self._gate("ui-comp1", report, sha)
+        self.assertEqual(rc2, 1)
+        acc2 = next(c for c in res2["checks"] if c["name"] == "user_visible_acceptance")
+        self.assertTrue(any("ui-r1-b" in m and "report-ui-b.md" in m for m in acc2["missing"]))
+
+        # Dispatched replacement after close and PASS -> PASS with note
+        self._dispatch_ui_review("ui-comp1", "ui-r1-c", "report-ui-c.md")
+        rc3, res3 = self._gate("ui-comp1", report, sha)
+        self.assertEqual(rc3, 0)
+        acc3 = next(c for c in res3["checks"] if c["name"] == "user_visible_acceptance")
+        self.assertTrue(any("ui-r1-b" in n and "ui-r1-c" in n for n in acc3["notes"]))
+
+    def test_simultaneous_abc_closing_ab_cannot_be_exempted_by_preexisting_c(self) -> None:
+        sdir, report = self._setup_ui_stage("ui-abc", states=["home"])
+        sha = self._commit({"ui.html": "v1\n"})
+        self._dispatch_ui_review("ui-abc", "ui-a", "report-a.md", verdict=None, post_done=False)
+        self._dispatch_ui_review("ui-abc", "ui-b", "report-b.md", verdict=None, post_done=False)
+        self._dispatch_ui_review("ui-abc", "ui-c", "report-c.md", verdict="VERDICT: PASS", post_done=True)
+        self.assertEqual(self.run_cli("close-worker", "--worker", "ui-a", "--skip-backend"), 0)
+        self.assertEqual(self.run_cli("close-worker", "--worker", "ui-b", "--skip-backend"), 0)
+        self._write_states_acceptance(sdir, sha, "report-c.md", [
+            {"state": "home", "screenshot": "shots/h.png", "expected": "ok", "actual": "ok", "pass": True},
+        ])
+        rc, res = self._gate("ui-abc", report, sha)
+        self.assertEqual(rc, 1)
+        acc = next(c for c in res["checks"] if c["name"] == "user_visible_acceptance")
+        self.assertTrue(any("ui-a" in m for m in acc["missing"]))
+        self.assertTrue(any("ui-b" in m for m in acc["missing"]))
+
+    def test_chained_replacements_a_to_b_to_c_passes(self) -> None:
+        sdir, report = self._setup_ui_stage("ui-chain", states=["home"])
+        sha = self._commit({"ui.html": "v1\n"})
+        self._dispatch_ui_review("ui-chain", "ui-a", "report-a.md", verdict=None, post_done=False)
+        self.assertEqual(self.run_cli("close-worker", "--worker", "ui-a", "--skip-backend"), 0)
+        self._dispatch_ui_review("ui-chain", "ui-b", "report-b.md", verdict=None, post_done=False)
+        self.assertEqual(self.run_cli("close-worker", "--worker", "ui-b", "--skip-backend"), 0)
+        self._dispatch_ui_review("ui-chain", "ui-c", "report-c.md", verdict="VERDICT: PASS", post_done=True)
+        self._write_states_acceptance(sdir, sha, "report-c.md", [
+            {"state": "home", "screenshot": "shots/h.png", "expected": "ok", "actual": "ok", "pass": True},
+        ])
+        rc, res = self._gate("ui-chain", report, sha)
+        self.assertEqual(rc, 0)
+        acc = next(c for c in res["checks"] if c["name"] == "user_visible_acceptance")
+        self.assertTrue(any("ui-a" in n for n in acc["notes"]))
+        self.assertTrue(any("ui-b" in n for n in acc["notes"]))
+
+    def test_two_closed_orphans_with_single_replacement_blocks(self) -> None:
+        sdir, report = self._setup_ui_stage("ui-two1", states=["home"])
+        sha = self._commit({"ui.html": "v1\n"})
+        self._dispatch_ui_review("ui-two1", "ui-a", "report-a.md", verdict=None, post_done=False)
+        self._dispatch_ui_review("ui-two1", "ui-b", "report-b.md", verdict=None, post_done=False)
+        self.assertEqual(self.run_cli("close-worker", "--worker", "ui-a", "--skip-backend"), 0)
+        self.assertEqual(self.run_cli("close-worker", "--worker", "ui-b", "--skip-backend"), 0)
+        self._dispatch_ui_review("ui-two1", "ui-c", "report-c.md", verdict="VERDICT: PASS", post_done=True)
+        self._write_states_acceptance(sdir, sha, "report-c.md", [
+            {"state": "home", "screenshot": "shots/h.png", "expected": "ok", "actual": "ok", "pass": True},
+        ])
+        rc, res = self._gate("ui-two1", report, sha)
+        self.assertEqual(rc, 1)
+        acc = next(c for c in res["checks"] if c["name"] == "user_visible_acceptance")
+        self.assertTrue(any("no exclusive post-close replacement" in m for m in acc["missing"]))
+
+    def test_fail_written_before_done_and_closed_still_blocks_despite_replacement_pass(self) -> None:
+        sdir, report = self._setup_ui_stage("ui-failc", states=["home"])
+        sha = self._commit({"ui.html": "v1\n"})
+        self._dispatch_ui_review("ui-failc", "ui-a", "report-a.md", verdict="VERDICT: FAIL", post_done=False)
+        self.assertEqual(self.run_cli("close-worker", "--worker", "ui-a", "--skip-backend"), 0)
+        self._dispatch_ui_review("ui-failc", "ui-b", "report-b.md", verdict="VERDICT: PASS", post_done=True)
+        self._write_states_acceptance(sdir, sha, "report-b.md", [
+            {"state": "home", "screenshot": "shots/h.png", "expected": "ok", "actual": "ok", "pass": True},
+        ])
+        rc, res = self._gate("ui-failc", report, sha)
+        self.assertEqual(rc, 1)
+        fail_rev = next(c for c in res["checks"] if c["name"] == "unaddressed_fail_reviews")
+        self.assertFalse(fail_rev["pass"])
+        self.assertTrue(any(u["worker_id"] == "ui-a" for u in fail_rev["unaddressed"]))
+
+    def test_ui_review_name_cannot_be_reused_in_same_round_including_dry_run_and_non_ui(self) -> None:
+        sdir, _ = self._setup_ui_stage("ui-reuse", states=["home"])
+        self._dispatch_ui_review("ui-reuse", "ui-r1-a", "report-ui-a.md", verdict="VERDICT: FAIL", post_done=True)
+        self.assertEqual(self.run_cli("close-worker", "--worker", "ui-r1-a", "--skip-backend"), 0)
+
+        before_state = self.repo.load_state()["stages"]["ui-reuse"]
+        before_counts = dict(before_state.get("dispatch_counts") or {})
+        before_pending = dict(before_state.get("pending_dispatches") or {})
+
+        ui_brief = sdir / "brief-ui-review.md"
+        code_brief = sdir / "brief-code.md"
+        code_brief.write_text("# Code Review\n", encoding="utf-8")
+
+        for idx, extra in enumerate([
+            ["--brief", str(ui_brief), "--report", str(sdir / "report-ui-a2.md")],
+            ["--brief", str(ui_brief), "--report", str(sdir / "report-ui-a3.md"), "--dry-run"],
+            ["--brief", str(code_brief), "--report", str(sdir / "report-code-a.md")],
+        ]):
+            out = Path(self.tmp.name) / f"reuse_{idx}.json"
+            with mock.patch("sa.commands.run_cmd", return_value=_ok("started\n")), \
+                    mock.patch("sa.commands.ensure_watcher", return_value={"started": False, "reason": "mocked"}):
+                rc = self.run_cli(
+                    "dispatch", "--stage", "ui-reuse", "--role", "review",
+                    "--name", "ui-r1-a", *extra, "--output", str(out),
+                )
+            self.assertEqual(rc, 1)
+            res = json.loads(out.read_text(encoding="utf-8"))
+            self.assertEqual(res["error_code"], "UI_REVIEW_NAME_REUSE")
+
+        after_state = self.repo.load_state()["stages"]["ui-reuse"]
+        self.assertEqual(after_state.get("dispatch_counts") or {}, before_counts)
+        self.assertEqual(after_state.get("pending_dispatches") or {}, before_pending)
+
+    def test_report_deleted_after_done_requires_close_and_replacement_then_passes(self) -> None:
+        sdir, report = self._setup_ui_stage("ui-lost", states=["home"])
+        sha = self._commit({"ui.html": "v1\n"})
+        rep_a = self._dispatch_ui_review("ui-lost", "ui-a", "report-a.md", verdict="VERDICT: PASS", post_done=True)
+        rep_a.unlink()
+        self._write_states_acceptance(sdir, sha, "report-a.md", [
+            {"state": "home", "screenshot": "shots/h.png", "expected": "ok", "actual": "ok", "pass": True},
+        ])
+        self.assertEqual(self._gate("ui-lost", report, sha)[0], 1)
+
+        self.assertEqual(self.run_cli("close-worker", "--worker", "ui-a", "--skip-backend"), 0)
+        self._dispatch_ui_review("ui-lost", "ui-b", "report-b.md", verdict="VERDICT: PASS", post_done=True)
+        self._write_states_acceptance(sdir, sha, "report-b.md", [
+            {"state": "home", "screenshot": "shots/h.png", "expected": "ok", "actual": "ok", "pass": True},
+        ])
+        rc, res = self._gate("ui-lost", report, sha)
+        self.assertEqual(rc, 0)
+        acc = next(c for c in res["checks"] if c["name"] == "user_visible_acceptance")
+        self.assertTrue(any("ui-a" in n and "ui-b" in n for n in acc["notes"]))
+
+    def test_non_user_visible_second_missing_review_report_unchanged(self) -> None:
+        _, report = self._setup_ui_stage("non-uv2", user_visible=False)
+        sha = self._commit({"app.py": "x = 1\n"})
+        self._dispatch_ui_review("non-uv2", "rev-a", "report-rev-a.md", brief_name="brief-code.md")
+        self._dispatch_ui_review("non-uv2", "rev-b", "report-rev-b.md", verdict=None, brief_name="brief-code.md", post_done=False)
+        rc, res = self._gate("non-uv2", report, sha)
+        self.assertEqual(rc, 0)
+        self.assertIsNone(next((c for c in res["checks"] if c["name"] == "user_visible_acceptance"), None))
+
+    def test_legacy_members_missing_new_fields_do_not_raise_and_block_conservatively(self) -> None:
+        sdir, report = self._setup_ui_stage("ui-legacy", states=["home"])
+        sha = self._commit({"ui.html": "v1\n"})
+        ui_brief = sdir / "brief-ui-review.md"
+        ui_brief.write_text("# UI\n", encoding="utf-8")
+        rep_ok = sdir / "report-ok.md"
+        rep_ok.write_text("ok\nVERDICT: PASS\n", encoding="utf-8")
+        members = self.repo.load_members()
+        members.setdefault("workers", {})["ui-old-ok"] = {
+            "stage": "ui-legacy", "kind": "review", "attempt": 1, "round": 1,
+            "brief_path": str(ui_brief), "report_path": str(rep_ok),
+        }
+        self.repo.save_members(members)
+        self._write_states_acceptance(sdir, sha, "report-ok.md", [
+            {"state": "home", "screenshot": "shots/h.png", "expected": "ok", "actual": "ok", "pass": True},
+        ])
+        self.assertEqual(self._gate("ui-legacy", report, sha)[0], 0)
+
+        # Closed legacy orphan lacking closed_dispatch_seq is conservatively blocked without exception.
+        members["workers"]["ui-old-orphan"] = {
+            "stage": "ui-legacy", "kind": "review", "attempt": 1, "round": 1,
+            "brief_path": str(ui_brief), "report_path": str(sdir / "report-absent.md"),
+            "status": "closed",
+        }
+        members["workers"]["ui-new-ok"] = {
+            "stage": "ui-legacy", "kind": "review", "attempt": 1, "round": 1,
+            "brief_path": str(ui_brief), "report_path": str(rep_ok),
+            "status": "ready", "done_seq": 10, "dispatch_seq": 5,
+        }
+        self.repo.save_members(members)
+        rc, res = self._gate("ui-legacy", report, sha)
+        self.assertEqual(rc, 1)
+        acc = next(c for c in res["checks"] if c["name"] == "user_visible_acceptance")
+        self.assertTrue(any("ui-old-orphan" in m and "missing closed_dispatch_seq" in m for m in acc["missing"]))
+
+    def test_active_reviewer_with_pass_written_but_no_done_post_blocks(self) -> None:
+        sdir, report = self._setup_ui_stage("ui-actpass", states=["home"])
+        sha = self._commit({"ui.html": "v1\n"})
+        self._dispatch_ui_review("ui-actpass", "ui-r1-a", "report-ui-a.md", verdict="VERDICT: PASS", post_done=True)
+        rep_b = self._dispatch_ui_review("ui-actpass", "ui-r1-b", "report-ui-b.md", verdict="VERDICT: PASS", post_done=False)
+        self._write_states_acceptance(sdir, sha, "report-ui-a.md", [
+            {"state": "home", "screenshot": "shots/h.png", "expected": "ok", "actual": "ok", "pass": True},
+        ])
+        rc, res = self._gate("ui-actpass", report, sha)
+        self.assertEqual(rc, 1)
+        acc = next(c for c in res["checks"] if c["name"] == "user_visible_acceptance")
+        self.assertTrue(any("ui-r1-b" in m and "still active without done post" in m for m in acc["missing"]))
+
+        self.assertEqual(self.run_cli("post", "--as", "ui-r1-b", "--to", "router", "--kind", "done", "--file", str(rep_b)), 0)
+        self.assertEqual(self._gate("ui-actpass", report, sha)[0], 0)
+
+    def test_redundant_close_worker_preserves_closed_dispatch_seq(self) -> None:
+        sdir, report = self._setup_ui_stage("ui-reclose", states=["home"])
+        sha = self._commit({"ui.html": "v1\n"})
+        self._dispatch_ui_review("ui-reclose", "ui-a", "report-a.md", verdict=None, post_done=False)
+        self.assertEqual(self.run_cli("close-worker", "--worker", "ui-a", "--skip-backend"), 0)
+        self._dispatch_ui_review("ui-reclose", "ui-b", "report-b.md", verdict="VERDICT: PASS", post_done=True)
+        # Redundant close-worker on A after B was dispatched must not clobber A's closed_dispatch_seq.
+        self.assertEqual(self.run_cli("close-worker", "--worker", "ui-a", "--skip-backend"), 0)
+        self._write_states_acceptance(sdir, sha, "report-b.md", [
+            {"state": "home", "screenshot": "shots/h.png", "expected": "ok", "actual": "ok", "pass": True},
+        ])
+        rc, res = self._gate("ui-reclose", report, sha)
+        self.assertEqual(rc, 0)
+        acc = next(c for c in res["checks"] if c["name"] == "user_visible_acceptance")
+        self.assertTrue(any("ui-a" in n and "ui-b" in n for n in acc["notes"]))
+
+    def test_round2_ignores_round1_closed_orphans_and_allows_name_reuse(self) -> None:
+        sdir, report = self._setup_ui_stage("ui-rndiso", states=["home"])
+        self._commit({"ui.html": "v1\n"})
+        # Two unreplaced closed orphans in round 1 stay in members.json across next-round.
+        self._dispatch_ui_review("ui-rndiso", "ui-r1-o1", "report-r1-o1.md", verdict=None, post_done=False)
+        self._dispatch_ui_review("ui-rndiso", "ui-r1-o2", "report-r1-o2.md", verdict=None, post_done=False)
+        self.assertEqual(self.run_cli("close-worker", "--worker", "ui-r1-o1", "--skip-backend"), 0)
+        self.assertEqual(self.run_cli("close-worker", "--worker", "ui-r1-o2", "--skip-backend"), 0)
+
+        ruling = sdir / "ruling_r1.md"
+        ruling.write_text("# Ruling R1\n", encoding="utf-8")
+        self.assertEqual(self.run_cli("next-round", "--stage", "ui-rndiso", "--ruling", str(ruling)), 0)
+        (sdir / "logs" / "r2_test.log").write_text("ok\nexit=0\n", encoding="utf-8")
+        sha2 = self._commit({"ui.html": "v2\n"})
+
+        # Round 2 single PASS worker passes even though round 1 has two unreplaced closed orphans.
+        self._dispatch_ui_review("ui-rndiso", "ui-r2-ok", "report-r2-ok.md", verdict="VERDICT: PASS", post_done=True)
+        self._write_states_acceptance(sdir, sha2, "report-r2-ok.md", [
+            {"state": "home", "screenshot": "shots/h.png", "expected": "ok", "actual": "ok", "pass": True},
+        ])
+        self.assertEqual(self._gate("ui-rndiso", report, sha2)[0], 0)
+
+        # Round 2 may reuse a worker name used by a round 1 ui-review.
+        ui_brief = sdir / "brief-ui-review.md"
+        with mock.patch("sa.commands.run_cmd", return_value=_ok("started\n")), \
+                mock.patch("sa.commands.ensure_watcher", return_value={"started": False, "reason": "mocked"}):
+            rc_reuse = self.run_cli(
+                "dispatch", "--stage", "ui-rndiso", "--role", "review",
+                "--name", "ui-r1-o1", "--brief", str(ui_brief),
+                "--report", str(sdir / "report-r2-reused.md"), "--dry-run",
+            )
+        self.assertEqual(rc_reuse, 0)
 
 
 if __name__ == "__main__":

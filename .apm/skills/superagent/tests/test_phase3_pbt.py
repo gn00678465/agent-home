@@ -23,8 +23,9 @@ try:
 except ImportError:
     HAS_HYPOTHESIS = False
 
-from sa.stage import _safe_stage_file, check_acceptance, parse_brief_states  # noqa: E402
+from sa.stage import _safe_stage_file, check_acceptance, evaluate_fail_reviews, parse_brief_states  # noqa: E402
 from sa.store import Repo  # noqa: E402
+from sa.watch import check_report_marker  # noqa: E402
 
 if HAS_HYPOTHESIS:
     PBT_SETTINGS = settings(
@@ -185,6 +186,167 @@ if HAS_HYPOTHESIS:
                 missing: list[str] = []
                 self.assertIsNone(_safe_stage_file(root, f"../{seg}.png", "shot", missing))
                 self.assertTrue(missing)
+
+        @settings(derandomize=True, deadline=None, database=None, max_examples=80)
+        @given(
+            n_workers=st.integers(min_value=1, max_value=5),
+            data=st.data(),
+        )
+        def test_inv05_ui_review_completeness_invariants(self, n_workers: int, data: st.DataObject) -> None:
+            anchor = data.draw(st.integers(min_value=0, max_value=n_workers - 1))
+            roles: list[str] = []
+            close_at: list[int | None] = []
+            for i in range(n_workers):
+                if i == anchor:
+                    roles.append("pass_done")
+                    close_at.append(None)
+                else:
+                    role = data.draw(st.sampled_from([
+                        "pass_done", "pass_active", "active_empty",
+                        "closed_no_report", "closed_empty", "fail_closed", "fail_done",
+                    ]))
+                    roles.append(role)
+                    if role in ("closed_no_report", "closed_empty", "fail_closed"):
+                        close_at.append(data.draw(st.integers(min_value=i, max_value=n_workers - 1)))
+                    else:
+                        close_at.append(None)
+
+            with tempfile.TemporaryDirectory() as td:
+                root = Path(td)
+                proj, home = root / "proj", root / "home"
+                proj.mkdir()
+                home.mkdir()
+                with mock.patch.dict("os.environ", {"SUPERAGENT_HOME": str(home)}), \
+                        mock.patch("sa.stage.resolve_commit", side_effect=lambda _r, ref: ref):
+                    repo = Repo(str(proj))
+                    sdir = repo.stage_dir("s1")
+                    (sdir / "shots").mkdir(parents=True, exist_ok=True)
+                    brief = sdir / "brief.md"
+                    brief.write_text("# S\n```states\nhome\n```\n", encoding="utf-8")
+                    ui_brief = sdir / "brief-ui-review.md"
+                    ui_brief.write_text("# UI\n", encoding="utf-8")
+                    (sdir / "shots" / "home.png").write_bytes(b"png")
+
+                    workers: dict[str, dict[str, object]] = {}
+                    peak_concurrent = 0
+                    for k in range(n_workers):
+                        seq = k + 1
+                        wid = f"ui-w{seq}"
+                        rep = sdir / f"report-ui-{seq}.md"
+                        w: dict[str, object] = {
+                            "stage": "s1", "kind": "review", "attempt": 1, "round": 1,
+                            "dispatch_seq": seq, "brief_path": str(ui_brief),
+                            "report_path": str(rep), "status": "active",
+                        }
+                        workers[wid] = w
+                        cur_live = sum(1 for item in workers.values() if item["status"] != "closed")
+                        peak_concurrent = max(peak_concurrent, cur_live)
+
+                        role = roles[k]
+                        if role == "pass_done":
+                            rep.write_text("ok\nVERDICT: PASS\n", encoding="utf-8")
+                            w["status"] = "ready"
+                            w["done_seq"] = seq + 100
+                        elif role == "pass_active":
+                            rep.write_text("ok\nVERDICT: PASS\n", encoding="utf-8")
+                        elif role == "closed_empty":
+                            rep.write_text("", encoding="utf-8")
+                        elif role == "fail_closed":
+                            rep.write_text("bad\nVERDICT: FAIL\n", encoding="utf-8")
+                        elif role == "fail_done":
+                            rep.write_text("bad\nVERDICT: FAIL\n", encoding="utf-8")
+                            w["status"] = "ready"
+                            w["done_seq"] = seq + 100
+
+                        for j in range(k + 1):
+                            if close_at[j] == k:
+                                wj = workers[f"ui-w{j + 1}"]
+                                wj["status"] = "closed"
+                                wj["closed_dispatch_seq"] = seq
+
+                    anchor_rep = f"report-ui-{anchor + 1}.md"
+                    (sdir / "acceptance.json").write_text(json.dumps({
+                        "served_commit": "abc1234", "ui_review_report": anchor_rep,
+                        "states": [{"state": "home", "screenshot": "shots/home.png", "expected": "e", "actual": "a", "pass": True}],
+                        "deploy_steps": [{"step": "s", "done": True}],
+                    }), encoding="utf-8")
+                    members = {"workers": workers}
+                    acc = check_acceptance(
+                        repo, "s1", "abc1234",
+                        stage_rec={"brief_path": str(brief), "states_required": True},
+                        members=members, attempt=1, rnd=1,
+                    )
+                    fail_rev = evaluate_fail_reviews(members, [], "s1", 1, 1)
+                    if acc["pass"] and fail_rev["pass"]:
+                        valid_conclusions = sum(
+                            1 for w in workers.values()
+                            if check_report_marker(Path(str(w["report_path"])), "VERDICT: PASS|VERDICT: FAIL")[0]
+                        )
+                        has_fail = any(
+                            check_report_marker(Path(str(w["report_path"])), "VERDICT: PASS|VERDICT: FAIL") == (True, "VERDICT: FAIL")
+                            for w in workers.values()
+                        )
+                        still_working = any(w["status"] == "active" and not w.get("done_seq") for w in workers.values())
+                        self.assertGreaterEqual(valid_conclusions, peak_concurrent)
+                        self.assertFalse(has_fail)
+                        self.assertFalse(still_working)
+
+        @PBT_SETTINGS
+        @given(
+            crashes=st.lists(st.sampled_from(["missing", "empty", "no_verdict"]), min_size=0, max_size=5),
+        )
+        def test_inv05b_chained_crash_close_replacement_always_passes(self, crashes: list[str]) -> None:
+            with tempfile.TemporaryDirectory() as td:
+                root = Path(td)
+                proj, home = root / "proj", root / "home"
+                proj.mkdir()
+                home.mkdir()
+                with mock.patch.dict("os.environ", {"SUPERAGENT_HOME": str(home)}), \
+                        mock.patch("sa.stage.resolve_commit", side_effect=lambda _r, ref: ref):
+                    repo = Repo(str(proj))
+                    sdir = repo.stage_dir("s1")
+                    (sdir / "shots").mkdir(parents=True, exist_ok=True)
+                    brief = sdir / "brief.md"
+                    brief.write_text("# S\n```states\nhome\n```\n", encoding="utf-8")
+                    ui_brief = sdir / "brief-ui-review.md"
+                    ui_brief.write_text("# UI\n", encoding="utf-8")
+                    (sdir / "shots" / "home.png").write_bytes(b"png")
+
+                    workers: dict[str, dict[str, object]] = {}
+                    for i, kind in enumerate(crashes):
+                        seq = i + 1
+                        rep = sdir / f"report-ui-{seq}.md"
+                        if kind == "empty":
+                            rep.write_text("", encoding="utf-8")
+                        elif kind == "no_verdict":
+                            rep.write_text("partial log without marker\n", encoding="utf-8")
+                        workers[f"ui-w{seq}"] = {
+                            "stage": "s1", "kind": "review", "attempt": 1, "round": 1,
+                            "dispatch_seq": seq, "closed_dispatch_seq": seq,
+                            "brief_path": str(ui_brief), "report_path": str(rep), "status": "closed",
+                        }
+                    last_seq = len(crashes) + 1
+                    last_rep = sdir / f"report-ui-{last_seq}.md"
+                    last_rep.write_text("ok\nVERDICT: PASS\n", encoding="utf-8")
+                    workers[f"ui-w{last_seq}"] = {
+                        "stage": "s1", "kind": "review", "attempt": 1, "round": 1,
+                        "dispatch_seq": last_seq, "brief_path": str(ui_brief),
+                        "report_path": str(last_rep), "status": "ready", "done_seq": 100,
+                    }
+                    (sdir / "acceptance.json").write_text(json.dumps({
+                        "served_commit": "abc1234", "ui_review_report": last_rep.name,
+                        "states": [{"state": "home", "screenshot": "shots/home.png", "expected": "e", "actual": "a", "pass": True}],
+                        "deploy_steps": [{"step": "s", "done": True}],
+                    }), encoding="utf-8")
+                    members = {"workers": workers}
+                    acc = check_acceptance(
+                        repo, "s1", "abc1234",
+                        stage_rec={"brief_path": str(brief), "states_required": True},
+                        members=members, attempt=1, rnd=1,
+                    )
+                    fail_rev = evaluate_fail_reviews(members, [], "s1", 1, 1)
+                    self.assertTrue(acc["pass"], acc["missing"])
+                    self.assertTrue(fail_rev["pass"])
 else:
     class Phase3HardInvariantPBT(unittest.TestCase):
         @unittest.skip("hypothesis not installed; run via `uv run --with hypothesis`")

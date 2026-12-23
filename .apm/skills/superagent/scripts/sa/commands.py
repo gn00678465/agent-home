@@ -20,7 +20,7 @@ from .board import (EscalationRequiredError, evaluate_objections, evaluate_rulin
 from .constants import (DEFAULT_KINDS, DEFAULT_MAX_DISPATCHES_PER_ROUND, DEFAULT_MAX_REVIEW_ROUNDS,
                         DEFAULT_MAX_STAGE_RESETS, DEFAULT_WATCHDOG, ROLE_NAME_RE, ROUND_LIMIT_STATUS, ROUTER)
 from .hooks import write_claude_settings
-from .stage import display_status, local_done_check, reap_stale_reservations
+from .stage import display_status, is_ui_review_worker, local_done_check, reap_stale_reservations
 from .store import (Repo, atomic_write_json, default_worktree_path, emit, ensure_home_ignored,
                     ensure_project_worktree_excluded, hc_name, iso_str, read_json, refuse_closed, run_cmd,
                     stage_phase, utc_now)
@@ -212,6 +212,20 @@ def _needs_review_brief_refresh(brief: Path, stage_rec: dict[str, Any]) -> bool:
     return m.group(1) != cur_attempt or m.group(2) != cur_round or m.group(3) != cur_base
 
 
+def _ui_review_name_reuse_error(
+    args: argparse.Namespace, wid: str, stage: str, attempt: int, rnd: int,
+) -> int:
+    return emit(
+        args,
+        {"ok": False, "error_code": "UI_REVIEW_NAME_REUSE", "worker_id": wid,
+         "stage": stage, "attempt": attempt, "round": rnd},
+        [f"Error [UI_REVIEW_NAME_REUSE]: worker name '{wid}' is already registered for a round {rnd} "
+         f"(attempt {attempt}) black-box ui-review in stage '{stage}' and cannot be reused; "
+         "pass a different --name."],
+        exit_code=1,
+    )
+
+
 def cmd_dispatch(args: argparse.Namespace) -> int:
     repo = Repo(args.project)
     raw_ack = getattr(args, "owner_ack", None)
@@ -322,6 +336,11 @@ def cmd_dispatch(args: argparse.Namespace) -> int:
 
     if args.dry_run:
         members = repo.load_members()
+        attempt = int(stage_rec.get("attempt", 1))
+        rnd = int(stage_rec.get("round", 1))
+        existing_w = (members.get("workers") or {}).get(wid)
+        if existing_w and is_ui_review_worker(existing_w, sdir, args.stage, attempt, rnd):
+            return _ui_review_name_reuse_error(args, wid, args.stage, attempt, rnd)
         pending_reports = {p.get("report_path") for p in (stage_rec.get("pending_dispatches") or {}).values()}
         taken = {w.get("report_path") for w in (members.get("workers") or {}).values()} | pending_reports
         if args.report:
@@ -335,7 +354,6 @@ def cmd_dispatch(args: argparse.Namespace) -> int:
         if wid in (members.get("workers") or {}) and members["workers"][wid].get("status") in ("active", "ready"):
             print(f"Error: worker '{wid}' is still {members['workers'][wid]['status']}; close it or pass --name", file=sys.stderr)
             return 1
-        attempt = int(stage_rec.get("attempt", 1))
         prior_rulings = [] if ui_review_blackbox else stage_rulings(repo.read_board(), stage_rec, args.stage, attempt)
         instructions = worker_instructions(
             repo, wid, args.role, brief, report,
@@ -377,6 +395,11 @@ def cmd_dispatch(args: argparse.Namespace) -> int:
                          "run `reset-stage --reason` and redo from base instead of another round."], exit_code=1)
         members = repo.load_members()
         pending_map = stage_rec.get("pending_dispatches") or {}
+        attempt = int(stage_rec.get("attempt", 1))
+        rnd = int(stage_rec.get("round", 1))
+        existing_w = (members.get("workers") or {}).get(wid)
+        if existing_w and is_ui_review_worker(existing_w, sdir, args.stage, attempt, rnd):
+            return _ui_review_name_reuse_error(args, wid, args.stage, attempt, rnd)
         if wid in (members.get("workers") or {}) and members["workers"][wid].get("status") in ("active", "ready"):
             print(f"Error: worker '{wid}' is still {members['workers'][wid]['status']}; close it or pass --name", file=sys.stderr)
             return 1
@@ -395,8 +418,6 @@ def cmd_dispatch(args: argparse.Namespace) -> int:
                              "omit --report to get a fresh numbered path."], exit_code=1)
         else:
             report = fresh_report_path(sdir, args.role, taken)
-        attempt = int(stage_rec.get("attempt", 1))
-        rnd = int(stage_rec.get("round", 1))
         dispatch_cap = int(cfg.get("max_dispatches_per_round", DEFAULT_MAX_DISPATCHES_PER_ROUND))
         counts = stage_rec.setdefault("dispatch_counts", {})
         count_key = f"{attempt}:{rnd}:{args.role}"
@@ -800,6 +821,11 @@ def cmd_close_worker(args: argparse.Namespace) -> int:
     with repo.lock():
         members = repo.load_members()
         rec = members["workers"][args.worker]
+        state = repo.load_state()
+        stage_rec = (state.get("stages") or {}).get(rec.get("stage") or "") or {}
         rec["status"], rec["closed_at"] = "closed", iso_str(utc_now())
+        # Preserve original close sequence so a redundant close-worker never invalidates a later replacement.
+        if rec.get("closed_dispatch_seq") is None:
+            rec["closed_dispatch_seq"] = int(stage_rec.get("dispatch_seq") or 0)
         repo.save_members(members)
     return emit(args, {"ok": True, "worker_id": args.worker, "cleanup": cleanup}, [f"Closed worker '{args.worker}'."])
