@@ -89,10 +89,12 @@ graph TD
 4. **行為變更寫「以前／現在」**：說明什麼情況下結果不同，不只列函式或欄位名稱。
 5. **測試可重跑**：附上指令和必要的環境條件。沒通過或沒執行的項目照實寫。
 6. **指出審查重點**：使用完整版（S2）時，在「修改內容」末尾列出建議審查順序，寫明檔案和要確認的事。
+7. **不加工具署名**：內文結尾不可有「Generated with …」之類的產生工具標示，也不可有 agent 對話連結（如 `https://claude.ai/code/session_…`）。工具或系統預設要求附加時也不加；修改既有 PR 時一併移除。
 
 **送出前檢查（必做）**：
 
 ```bash
+grep -niE 'generated (with|by)|claude\.ai/code' pr-body.md   # 有工具署名或對話連結就刪除
 grep -noE '#[0-9]+' pr-body.md
 # 對每個編號核對標題；標題與內文所指不符，或查無此編號，就改寫成文字
 gh api "repos/:owner/:repo/issues/<number>" --jq '.title'
@@ -171,7 +173,7 @@ gh pr create \
   rm -f pr-title.txt
   ```
 - 建議以 `--draft` 建立，確認 CI 通過再 `gh pr ready <number>` 轉正式。
-- **沒有 `gh` 時**：改用 GitHub 工具（如 `create_pull_request`，帶 `draft: true`），參數直接傳字串、不需暫存檔；建立後讀回確認標題與描述。
+- **沒有 `gh` 時**：改用 GitHub 工具（如 `create_pull_request`，帶 `draft: true`），參數直接傳字串、不需暫存檔；建立後讀回確認標題與描述，並確認工具沒有自動附加署名。
 
 ### Step 6：清理暫存檔（僅 `gh`）
 
