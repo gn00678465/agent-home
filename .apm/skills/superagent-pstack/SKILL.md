@@ -62,6 +62,12 @@ disable-model-invocation: true
 test/**
 ```
 
+- 設計稿必驗狀態（僅 `--user-visible` 階段，留空即 FAIL；無設計稿寫 `none: <理由>`）：
+
+```states
+<狀態 1>
+```
+
 - User-Visible Acceptance（僅 `--user-visible` 階段）：Worker 可協助部署與真實環境截圖並回報 Router；由 Router 核對 `served_commit` 後依 `superagent/SKILL.md` §5 寫入 `stages/<stage>/acceptance.json`。
 - 禁止與紅線：不合併 main、不 force push、不跨範圍改檔、不碰資料庫遷移或對外發佈
 - 驗收指令（必過 exit=0）：`<指令>`。輸出寫到 <logs 絕對路徑> 下的 `.log`，每份最後一行單獨寫 `exit=<結束碼>`；第 n 輪修正的檔名加 `r<n>_` 前綴。
@@ -85,7 +91,7 @@ test/**
   - 本機有裝 `hc` 時，`dispatch` 會自動啟動 `watch`；Router 在 Orca 時，`watch` 跑在 Orca terminal 補推（快速輪詢每 `fast_poll_sec` 2 秒檢查、同批未讀冷卻 `retry_cooldown_sec` 10 秒，完整巡檢維持 `poll_interval_sec` 180 秒）。
   - `hc + codex` 沒有 Stop hook，需依賴 `watch` 巡檢；疑似卡死先以 `diagnose --worker <id>` 檢查終端畫面與子行程樹。
   - **禁止阻塞推送**：仍有 active worker 時，Router 不可開著互動式提問框（如 `AskUserQuestion`），一律用純文字詢問。
-- **最多 3 輪（`max_review_rounds=3`）**：實作 → 審查 → Router 撰寫 `ruling_r<n>.md` → `next-round` 續派修正。修正輪的 `brief_r<n>.md` 不能放寬或改變 `scope`，gate 只認 `brief.md` 的區塊；範圍外的檔案只能由 Owner 逐檔 `--owner-ack`。偶發失敗最多重跑一次；再失敗或達 `ROUND_LIMIT`（exit 2）時原則停止該 stage（不硬推、不無限 `reset-stage`），記錄失敗指令、日誌路徑與一句擱置原因並以 `close-worker` 清理。僅在 Owner 明確核准時（如 PR review 修正），才以 `next-round --owner-ack "<理由>"` 開啟單輪 **Rule Exception**（綁定 Stage／Attempt／Round、記入 `round_history`、不影響 Attempt）。
+- **預設 2 輪（`max_review_rounds=2`，既有專案依 `config.json`）**：實作 → 審查 → Router 撰寫 `ruling_r<n>.md` → `next-round` 續派修正。修正輪的 `brief_r<n>.md` 不能放寬或改變 `scope`，gate 只認 `brief.md` 的區塊；範圍外的檔案只能由 Owner 逐檔 `--owner-ack`。偶發失敗最多重跑一次；再失敗或達 `ROUND_LIMIT`（exit 2）時原則停止該 stage（不硬推、不無限 `reset-stage`），記錄失敗指令、日誌路徑與一句擱置原因並以 `close-worker` 清理。僅在 Owner 明確核准時（如 PR review 修正），才以 `next-round --owner-ack "<理由>"` 開啟單輪 **Rule Exception**（綁定 Stage／Attempt／Round、記入 `round_history`、不影響 Attempt）。
 - **時間盒感知**：距截止時間剩 10–15 分鐘或收到收尾指令時，停開新 stage，進入第 7 節。
 
 ## 4. 跨模型審查與閘門驗收
@@ -93,7 +99,7 @@ test/**
 - `write` worker 發出 `post --kind done` 後，Router 派跨模型 `review` worker（單一或 **Gauntlet** 平行 role）讀取 `interrogate/SKILL.md` 與 `blast-radius/SKILL.md`（無 `pstack` 時走「對抗找漏洞＋實跑受波及測試」準則）：
   - 只保留實測可復現並附日誌的問題，未驗證的臆測直接移除；
   - 輸出含 `VERDICT: PASS` 或 `VERDICT: FAIL` 的 `report-<角色>.md`。
-- `review` 角色不共用實作的 `brief.md`（它的末行標記是 `DONE_<STAGE_ID>`）。`dispatch --stage <s> --role <r> --worktree <目標專案>/.worktree/<stage>` 未傳 `--brief` 時會自動產生唯讀 `stages/<stage>/brief-review.md` 並套用預設標記 `VERDICT: PASS|VERDICT: FAIL`（有特殊審查重點時再先寫 `brief-review.md` 或另傳 `--brief`）；派工進實作的同一個工作目錄（實作在主目錄時不帶 `--worktree`），不加 `--create-worktree-branch`。
+- `review` 角色不共用實作的 `brief.md`（它的末行標記是 `DONE_<STAGE_ID>`）。`dispatch --stage <s> --role <r> --worktree <目標專案>/.worktree/<stage>` 未傳 `--brief` 時會自動產生唯讀 `stages/<stage>/brief-review.md`（自動注入基準分支 `git show <base>:REVIEW.md` 與第 2 輪起 Diff-Only，套用預設標記 `VERDICT: PASS|VERDICT: FAIL`）；派工進實作的同一個工作目錄（實作在主目錄時不帶 `--worktree`），不加 `--create-worktree-branch`。`--user-visible` 有設計稿的階段另先部署後沿用 `review` 角色派黑盒 `ui-review`（`--name ui-r<n>-<s> --brief stages/<s>/brief-ui-review.md --report stages/<s>/report-ui-review-r<n>.md`，同輪重派如 `ui-r2b-<s>`，每輪全量重驗所有 `states`）。
 - 宣告完成前必過 `verify-gate --stage <s> --report <f> --marker <m> --commit <SHA>`，確認完成標記、無佔位符、本輪日誌皆 `exit=0`、已正確 commit、無未解 `objection` 或 `VERDICT: FAIL`、改動都在 brief 的 `scope` 區塊內，且使用者看得到的階段有對上這個 commit 的 `acceptance.json`。
 
 ## 5. 錯誤沉澱與高風險形式化驗證

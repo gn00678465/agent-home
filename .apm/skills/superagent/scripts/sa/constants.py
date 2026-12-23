@@ -65,7 +65,7 @@ DEFAULT_KINDS = {
 DEFAULT_MAX_STAGE_RESETS = 2
 
 # Round n = one write pass (impl in round 1, fix after) plus its review; no round past the cap, reset instead.
-DEFAULT_MAX_REVIEW_ROUNDS = 3
+DEFAULT_MAX_REVIEW_ROUNDS = 2
 ROUND_LIMIT_STATUS = "round_limit"
 
 # Max dispatches per (stage, attempt, round, role) before requiring Owner --owner-ack (prevents autonomous dispatch loops).

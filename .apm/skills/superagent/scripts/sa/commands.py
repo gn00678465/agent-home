@@ -20,7 +20,7 @@ from .board import (EscalationRequiredError, evaluate_objections, evaluate_rulin
 from .constants import (DEFAULT_KINDS, DEFAULT_MAX_DISPATCHES_PER_ROUND, DEFAULT_MAX_REVIEW_ROUNDS,
                         DEFAULT_MAX_STAGE_RESETS, DEFAULT_WATCHDOG, ROLE_NAME_RE, ROUND_LIMIT_STATUS, ROUTER)
 from .hooks import write_claude_settings
-from .stage import display_status, local_done_check, reap_stale_reservations
+from .stage import display_status, is_ui_review_worker, local_done_check, reap_stale_reservations
 from .store import (Repo, atomic_write_json, default_worktree_path, emit, ensure_home_ignored,
                     ensure_project_worktree_excluded, hc_name, iso_str, read_json, refuse_closed, run_cmd,
                     stage_phase, utc_now)
@@ -108,7 +108,46 @@ def cmd_init(args: argparse.Namespace) -> int:
 
 
 
-AUTO_REVIEW_TAG_RE = re.compile(r"^<!-- superagent-auto-review attempt=(\d+) base=([^\s>]+) -->")
+AUTO_REVIEW_TAG_RE = re.compile(
+    r"^<!-- superagent-auto-review attempt=(\d+)(?: round=(\d+))? base=([^\s>]+) -->"
+)
+
+
+def _default_branch_ref(project: Path) -> str | None:
+    """Resolve the repository's default branch ref (origin/HEAD, main, or master) if present."""
+    sym = run_cmd(["git", "-C", str(project), "symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD"], timeout=5.0)
+    if sym["ok"] and sym["stdout"].strip():
+        cand = sym["stdout"].strip()
+        if run_cmd(["git", "-C", str(project), "rev-parse", "--verify", "--quiet", f"{cand}^{{commit}}"], timeout=5.0)["ok"]:
+            return cand
+    for cand in ("main", "master"):
+        if run_cmd(["git", "-C", str(project), "rev-parse", "--verify", "--quiet", f"{cand}^{{commit}}"], timeout=5.0)["ok"]:
+            return cand
+    return None
+
+
+def resolve_review_rules_ref(project: Path, base: str) -> tuple[str, str]:
+    """Validate `base` and return (ref_to_read, status).
+
+    status is one of: 'base', 'fallback_default', 'no_default_branch'.
+    Raises ValueError when `project` is a git repo and `base` is not a valid commit ref.
+    Falls back to the default branch when `base` is an unmerged branch (e.g. another Stage branch).
+    """
+    git_dir = run_cmd(["git", "-C", str(project), "rev-parse", "--git-dir"], timeout=5.0)
+    if not git_dir["ok"]:
+        return base, "base"
+    chk = run_cmd(["git", "-C", str(project), "rev-parse", "--verify", "--quiet", f"{base}^{{commit}}"], timeout=5.0)
+    if not chk["ok"]:
+        raise ValueError(f"invalid base ref '{base}' in {project}; cannot resolve REVIEW.md safely")
+    base_sha = chk["stdout"].strip()
+    default_ref = _default_branch_ref(project)
+    if not default_ref:
+        return base, "no_default_branch"
+    if base_sha:
+        anc = run_cmd(["git", "-C", str(project), "merge-base", "--is-ancestor", base_sha, default_ref], timeout=5.0)
+        if not anc["ok"]:
+            return default_ref, "fallback_default"
+    return base, "base"
 
 
 def default_review_brief_text(stage: str, stage_rec: dict[str, Any], project: Path) -> str:
@@ -117,17 +156,40 @@ def default_review_brief_text(stage: str, stage_rec: dict[str, Any], project: Pa
     goal = stage_rec.get("goal") or ""
     base = stage_rec.get("base") or "HEAD"
     attempt = int(stage_rec.get("attempt", 1))
+    round_no = int(stage_rec.get("round", 1))
+    rules_ref, ref_status = resolve_review_rules_ref(project, base)
+    if ref_status == "fallback_default":
+        ref_note = f"（因 `{base}` 為未合併分支，改讀預設分支 `{rules_ref}`）"
+    elif ref_status == "no_default_branch":
+        ref_note = "（無法判定專案預設分支，直接自 base 讀取）"
+    else:
+        ref_note = ""
+    templates_path = (Path(__file__).resolve().parents[2] / "references" / "brief_templates.md").resolve()
+    round_rule = (
+        "- **第 2 輪起（Diff-Only 複審）**：僅審上一輪修復補丁與回歸，確認既定缺口已解且未引入新 P0／P1；"
+        "禁止對未改動碼新開 P2，歷史舊債標註 `Pre-existing`。\n"
+        if round_no >= 2
+        else "- **第 1 輪（完整審查）**：對照 `git diff`、相連呼叫端與 `INV-xx` 不變量表逐項核對。\n"
+    )
     return (
-        f"<!-- superagent-auto-review attempt={attempt} base={base} -->\n"
-        f"# 階段 {stage}：跨模型獨立審查 Brief\n\n"
+        f"<!-- superagent-auto-review attempt={attempt} round={round_no} base={base} -->\n"
+        f"# 階段 {stage}：跨模型獨立審查 Brief（第 {round_no} 輪）\n\n"
         f"## 審查目標與參考\n"
         f"- **目標**：{goal}\n"
         f"- **起點（base）**：`{base}`\n"
         f"- **專案目錄**：`{project}`\n"
-        f"- **實作合約參考**：`{impl_brief}`（僅供核對 Mandate、不變量與 `scope` 區塊）\n\n"
-        f"## 唯讀規則\n"
+        f"- **實作合約參考**：`{impl_brief}`（僅供核對 Mandate、`INV-xx` 不變量與 `scope` 區塊）\n\n"
+        f"## 審查契約（防篡改：僅讀基準分支）\n"
+        f"- 先執行 `git show {rules_ref}:REVIEW.md`{ref_note}（子目錄 `REVIEW.md` 亦同自 `{rules_ref}` 讀取），"
+        f"絕不採用本 PR 自行修改的審查規則；專案無 `REVIEW.md` 時以下方預設嚴重度與 `{templates_path}` §3 為準。\n"
+        f"{round_rule}\n"
+        f"## 預設嚴重度與證據規則\n"
         f"- 本角色為**唯讀審查**：不可修改程式碼、不可執行 `git commit` / `git push`，僅能執行唯讀檢查與測試指令。\n"
-        f"- 所有 P1／P2 問題須附觸發路徑、重現指令或契約依據，並說明影響；未驗證的臆測直接移除。\n\n"
+        f"- 執行期行為缺陷須附可重跑指令或實機復現，靜態合約／資安違反附 `file:line`；未實跑臆測一律移除。\n"
+        f"- **P0（不可豁免，Router 文件規則）**：資安／授權破口、資料損毀、偽造驗收證據、削弱不變量或 PBT 作弊（濫用 `assume`／`try-catch` 吞錯）。\n"
+        f"- **P1（阻斷，`VERDICT: FAIL`）**：核心功能錯誤、規格違反、破壞性 UI 操作無確認、設計稿核心功能或狀態缺漏。\n"
+        f"- **P2（應修，`VERDICT: FAIL`）**：邊界錯誤、關鍵路徑缺測試、靜默失敗、非核心視覺不符、操作後無回饋、焦點遺失（不得只因屬 UI 降級 P3）。\n"
+        f"- **P3（非阻斷）**：風格建議、`Pre-existing` 歷史舊債。\n\n"
         f"## 報告與完成標記\n"
         f"- 報告路徑與回報指令見你的 prompt 檔。\n"
         f"- 報告最後一行必須單獨寫 `VERDICT: PASS` 或 `VERDICT: FAIL`（不可加其他字元）。\n"
@@ -135,16 +197,33 @@ def default_review_brief_text(stage: str, stage_rec: dict[str, Any], project: Pa
 
 
 def _needs_review_brief_refresh(brief: Path, stage_rec: dict[str, Any]) -> bool:
-    """Refresh auto-generated brief-review.md if attempt/base changed; preserve hand-written files."""
+    """Refresh auto-generated brief-review.md if attempt/round/base changed or legacy tag lacks round; preserve hand-written files."""
     if not brief.exists():
         return True
     first_line = brief.read_text(encoding="utf-8", errors="replace").splitlines()[:1]
     m = AUTO_REVIEW_TAG_RE.match(first_line[0]) if first_line else None
     if not m:
         return False
+    if m.group(2) is None:
+        return True
     cur_attempt = str(int(stage_rec.get("attempt", 1)))
+    cur_round = str(int(stage_rec.get("round", 1)))
     cur_base = str(stage_rec.get("base") or "HEAD")
-    return m.group(1) != cur_attempt or m.group(2) != cur_base
+    return m.group(1) != cur_attempt or m.group(2) != cur_round or m.group(3) != cur_base
+
+
+def _ui_review_name_reuse_error(
+    args: argparse.Namespace, wid: str, stage: str, attempt: int, rnd: int,
+) -> int:
+    return emit(
+        args,
+        {"ok": False, "error_code": "UI_REVIEW_NAME_REUSE", "worker_id": wid,
+         "stage": stage, "attempt": attempt, "round": rnd},
+        [f"Error [UI_REVIEW_NAME_REUSE]: worker name '{wid}' is already registered for a round {rnd} "
+         f"(attempt {attempt}) black-box ui-review in stage '{stage}' and cannot be reused; "
+         "pass a different --name."],
+        exit_code=1,
+    )
 
 
 def cmd_dispatch(args: argparse.Namespace) -> int:
@@ -222,13 +301,19 @@ def cmd_dispatch(args: argparse.Namespace) -> int:
     elif role_kind == "review":
         brief = sdir / "brief-review.md"
         if not args.dry_run and _needs_review_brief_refresh(brief, stage_rec):
+            try:
+                review_text = default_review_brief_text(args.stage, stage_rec, repo.project)
+            except ValueError as exc:
+                return emit(args, {"ok": False, "error_code": "INVALID_BASE_REF", "stage": args.stage,
+                                   "base": stage_rec.get("base")}, [f"Error [INVALID_BASE_REF]: {exc}"], exit_code=1)
             brief.parent.mkdir(parents=True, exist_ok=True)
-            brief.write_text(default_review_brief_text(args.stage, stage_rec, repo.project), encoding="utf-8")
+            brief.write_text(review_text, encoding="utf-8")
     else:
         brief = Path(stage_rec["brief_path"])
     if not brief.exists() and not args.dry_run:
         print(f"Error: brief file does not exist: {brief}", file=sys.stderr)
         return 1
+    ui_review_blackbox = (role_kind == "review" and brief.resolve() == (sdir / "brief-ui-review.md").resolve())
     expected_marker = args.marker or ("VERDICT: PASS|VERDICT: FAIL" if role_kind == "review" else None)
     wid = hc_name(args.name or f"{args.role}-{args.stage}")
 
@@ -251,6 +336,11 @@ def cmd_dispatch(args: argparse.Namespace) -> int:
 
     if args.dry_run:
         members = repo.load_members()
+        attempt = int(stage_rec.get("attempt", 1))
+        rnd = int(stage_rec.get("round", 1))
+        existing_w = (members.get("workers") or {}).get(wid)
+        if existing_w and is_ui_review_worker(existing_w, sdir, args.stage, attempt, rnd):
+            return _ui_review_name_reuse_error(args, wid, args.stage, attempt, rnd)
         pending_reports = {p.get("report_path") for p in (stage_rec.get("pending_dispatches") or {}).values()}
         taken = {w.get("report_path") for w in (members.get("workers") or {}).values()} | pending_reports
         if args.report:
@@ -264,8 +354,7 @@ def cmd_dispatch(args: argparse.Namespace) -> int:
         if wid in (members.get("workers") or {}) and members["workers"][wid].get("status") in ("active", "ready"):
             print(f"Error: worker '{wid}' is still {members['workers'][wid]['status']}; close it or pass --name", file=sys.stderr)
             return 1
-        attempt = int(stage_rec.get("attempt", 1))
-        prior_rulings = stage_rulings(repo.read_board(), stage_rec, args.stage, attempt)
+        prior_rulings = [] if ui_review_blackbox else stage_rulings(repo.read_board(), stage_rec, args.stage, attempt)
         instructions = worker_instructions(
             repo, wid, args.role, brief, report,
             role_kind=role_cfg.get("kind", "write"), prior_rulings=prior_rulings,
@@ -306,6 +395,11 @@ def cmd_dispatch(args: argparse.Namespace) -> int:
                          "run `reset-stage --reason` and redo from base instead of another round."], exit_code=1)
         members = repo.load_members()
         pending_map = stage_rec.get("pending_dispatches") or {}
+        attempt = int(stage_rec.get("attempt", 1))
+        rnd = int(stage_rec.get("round", 1))
+        existing_w = (members.get("workers") or {}).get(wid)
+        if existing_w and is_ui_review_worker(existing_w, sdir, args.stage, attempt, rnd):
+            return _ui_review_name_reuse_error(args, wid, args.stage, attempt, rnd)
         if wid in (members.get("workers") or {}) and members["workers"][wid].get("status") in ("active", "ready"):
             print(f"Error: worker '{wid}' is still {members['workers'][wid]['status']}; close it or pass --name", file=sys.stderr)
             return 1
@@ -324,8 +418,6 @@ def cmd_dispatch(args: argparse.Namespace) -> int:
                              "omit --report to get a fresh numbered path."], exit_code=1)
         else:
             report = fresh_report_path(sdir, args.role, taken)
-        attempt = int(stage_rec.get("attempt", 1))
-        rnd = int(stage_rec.get("round", 1))
         dispatch_cap = int(cfg.get("max_dispatches_per_round", DEFAULT_MAX_DISPATCHES_PER_ROUND))
         counts = stage_rec.setdefault("dispatch_counts", {})
         count_key = f"{attempt}:{rnd}:{args.role}"
@@ -404,7 +496,7 @@ def cmd_dispatch(args: argparse.Namespace) -> int:
                 return emit(args, {"ok": False, "error_code": "WORKTREE_ERROR", "stderr": wt["stderr"]},
                             [f"Failed to create worktree: {wt['stderr'].strip()}"], exit_code=1)
 
-        prior_rulings = stage_rulings(repo.read_board(), stage_snapshot_for_rulings, args.stage, attempt)
+        prior_rulings = [] if ui_review_blackbox else stage_rulings(repo.read_board(), stage_snapshot_for_rulings, args.stage, attempt)
         instructions = worker_instructions(
             repo, wid, args.role, brief, report,
             role_kind=role_cfg.get("kind", "write"), prior_rulings=prior_rulings,
@@ -729,6 +821,11 @@ def cmd_close_worker(args: argparse.Namespace) -> int:
     with repo.lock():
         members = repo.load_members()
         rec = members["workers"][args.worker]
+        state = repo.load_state()
+        stage_rec = (state.get("stages") or {}).get(rec.get("stage") or "") or {}
         rec["status"], rec["closed_at"] = "closed", iso_str(utc_now())
+        # Preserve original close sequence so a redundant close-worker never invalidates a later replacement.
+        if rec.get("closed_dispatch_seq") is None:
+            rec["closed_dispatch_seq"] = int(stage_rec.get("dispatch_seq") or 0)
         repo.save_members(members)
     return emit(args, {"ok": True, "worker_id": args.worker, "cleanup": cleanup}, [f"Closed worker '{args.worker}'."])

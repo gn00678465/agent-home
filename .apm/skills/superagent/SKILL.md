@@ -59,14 +59,14 @@ Router 守則：
 | `set-role --stage <s> --role <名稱> [--kind write\|review] [--purpose] [--ade hc\|orca\|native] [--cli claude\|codex\|agy] [--model] [--effort] [--confirm]` | 建立或修改角色。新角色要給 `--kind`；沒加 `--confirm` 時只回傳建議值（exit 3），問過 Owner 才加 `--confirm` 寫入該階段；`kind=review` 禁止 `ade=native`（`NATIVE_REVIEW_FORBIDDEN`） |
 | `stage-new --stage <s> --goal <g> [--base] [--user-visible] [--with-default-roles [--confirm]]` | 建立階段與 brief 骨架（含空的 `scope` 區塊）；`--user-visible` 標記使用者看得到結果；`--with-default-roles` 依 `config.json` `kinds` 註冊預設 `impl`/`review`（首次或 `kinds` 變更須 `--confirm`，未變動時後續階段免重問） |
 | `mark-user-visible --stage <s>` | 把既有階段補標成使用者看得到，並作廢上一次 gate 結果。沒有取消標記的指令 |
-| `dispatch --stage <s> --role <r> [--brief <f>] [--marker] [--worktree <目錄>] [--create-worktree-branch <分支>] [--owner-ack <裁定>] [--dry-run]` | 依角色設定啟動 worker 並登記；`review` 角色未給 `--brief` 時自動產生唯讀 `stages/<s>/brief-review.md`（預設標記 `VERDICT: PASS\|VERDICT: FAIL`）且禁止 `ade=native`；帶 `--create-worktree-branch` 且未傳 `--worktree` 時預設建於 `<專案>/.worktree/<stage>` 並寫入 `.git/info/exclude` |
+| `dispatch --stage <s> --role <r> [--brief <f>] [--marker] [--worktree <目錄>] [--create-worktree-branch <分支>] [--owner-ack <裁定>] [--dry-run]` | 依角色設定啟動 worker 並登記；`review` 角色未給 `--brief` 時自動產生唯讀 `stages/<s>/brief-review.md`（注入基準分支 `git show <base>:REVIEW.md` 與第 2 輪起 Diff-Only；預設標記 `VERDICT: PASS\|VERDICT: FAIL`）且禁止 `ade=native`；指定 `stages/<s>/brief-ui-review.md` 時自動略過 `prior_rulings` 維持黑盒隔離，且當輪已登記的 `ui-review` 名稱（即使已關閉）不可重用（`UI_REVIEW_NAME_REUSE`）；帶 `--create-worktree-branch` 且未傳 `--worktree` 時預設建於 `<專案>/.worktree/<stage>` 並寫入 `.git/info/exclude` |
 | `post --as <me> --to router\|<worker>\|all --kind brief\|done\|ask\|answer\|note\|alert\|ruling\|objection [--stage <s>] [--reply-to <seq>] [--owner-ack <裁定>] [--skip-check] --text\|--file` | 發 post 並推送通知；worker 發 `done` 前先跑本地自檢（標記、佔位符、本輪既有日誌 `exit=`） |
 | `read --as <me> [--peek] [--since N]` | 讀未讀的 post，並把游標推到最新 |
 | `watch [--auto-nudge] [--loop]` / `watch-start` | 巡檢與背景啟動；詳見 [watchdog_protocol.md](references/watchdog_protocol.md) |
 | `hook-stop --as <worker>` | worker CLI 的 Stop hook 呼叫，Router 不必手動執行 |
 | `diagnose --worker <id>` | 單一 worker 的畫面、日誌、子行程樹 |
 | `verify-gate --stage <s> --report <f> --marker <m> [--commit] [--round N] [--owner-ack <路徑>=<理由>]…` | 檢查完成標記、佔位符、本輪日誌 `exit=`、commit、未解 `objection`、待確認 `ruling`；帶 `--commit` 時另擋未處理的 `VERDICT: FAIL`、brief `scope` 區塊外的改動，以及 `--user-visible` 階段缺真實環境驗收紀錄。見「5. 收尾」 |
-| `next-round --stage <s> --ruling <ruling_r<n>.md> [--owner-ack <理由>]` | 審查沒過時開下一輪修正並自動把 `ruling` 寫上 board；已到 `max_review_rounds`（預設 3）時回 exit 2 和 `ROUND_LIMIT`，帶 `--owner-ack` 才開啟單輪 Rule Exception（綁定 Stage／Attempt／Round、記入 `round_history`、不影響 Attempt） |
+| `next-round --stage <s> --ruling <ruling_r<n>.md> [--owner-ack <理由>]` | 審查沒過時開下一輪修正並自動把 `ruling` 寫上 board；已到 `max_review_rounds`（預設 2，既有專案依 `config.json`）時回 exit 2 和 `ROUND_LIMIT`，帶 `--owner-ack` 才開啟單輪 Rule Exception（綁定 Stage／Attempt／Round、記入 `round_history`、不影響 Attempt） |
 | `board [--stage <s>] [--all]` | 單一專案 **Stage Status**。每個未歸檔階段一行：狀態、輪次、gate、worker 數、未解異議；`--stage` 加列 worker 與角色，`--all` 加列已歸檔階段 |
 | `reset-stage --stage <s> --reason <r>` / `--owner-ack <裁定>` | 記一次從 base 重做（遞增 `attempt`，隔離舊異議與舊裁定）；達上限就停下交給 Owner |
 | `close-worker --worker <id> [--remove-worktree]` | 結束 worker 並清理 |
@@ -144,7 +144,7 @@ Owner 會在真實環境看到結果的階段（介面、部署、CLI 行為）�
 
 ## 3. 實作
 
-實作中若發現局部修補仍會保留錯誤的核心流程，立即停止修補，不必等到第 3 輪。把證據和修訂後的驗收條件寫回 `brief.md`。依步驟 4 的重做規則執行 `reset-stage`。成功後回到步驟 2，從 base 重新派工。
+實作中若發現局部修補仍會保留錯誤的核心流程，立即停止修補，不必等到達輪數上限。把證據和修訂後的驗收條件寫回 `brief.md`。依步驟 4 的重做規則執行 `reset-stage`。成功後回到步驟 2，從 base 重新派工。
 
 ```bash
 superagent.py set-role --project $P --stage 01-x --role impl --kind write             # 提案，問 Owner；本階段已建立過就跳過
@@ -179,17 +179,17 @@ Router 停在對話框時，hc 會拒收推送。提問框（hc 回報 `blocked`
 - 收到 `objection`：未獲對應回覆前，`verify-gate` 一律不通過。首次異議由 Router 附證據用 `post --as router --to <worker> --kind answer|ruling --reply-to <seq>` 回覆；若出現**再異議**（worker 對 Router 回覆 `objection` 的 `answer`／`ruling` 再提 `objection`）或**兩名以上不同 worker 反對同一則 `ruling`**，Router 無法自行關閉（回 exit 2 和 `ESCALATION_REQUIRED`），必須升級交給 Owner 裁定，再以 `post --as router --to <worker> --kind ruling --reply-to <seq> --owner-ack "<裁定>"` 解鎖。
 - 收到 `alert`：照 watchdog_protocol.md 的表格處理。
 
-## 4. Loop Review 與最多 3 輪修正
+## 4. Loop Review 與預設 2 輪收斂
 
 小批（≤ 5 個檔案）派一個 `review` 類角色；大批或需要雙審時，建立兩個不同視角的 `review` 類角色同時派（例如 `review-correctness` 看正確性與測試，`review-security` 看安全與設計），最好用不同的 CLI 或模型。標記用 `"VERDICT: PASS|VERDICT: FAIL"`。修正時派 `write` 類角色（例如 `fix`）。
 
 一輪（**Round**）是一次寫作（第 1 輪是實作，之後是修正）加上它的審查。階段的 `round` 記在 `state.json`，從 1 開始，只有 `next-round` 會加一。Router 逐條核對證據與影響，寫入 `ruling_r<n>.md`。駁回只靠假想需求的修正。沒有足以推翻原裁定的新證據時，維持原裁定。
 
-- 審查全部原本即 `VERDICT: PASS` 且無成立的 P1／P2：通過，進入步驟 5。
-- 審查報告為 `VERDICT: FAIL`，但 Router 核對後駁回所有意見、打算直接 PASS：不允許靜默略過。先執行 `post --as router --to <rev_worker> --kind ruling --file ruling_r<n>.md` 喚醒原審查者（工具會自動將該 `ready` worker 切回 `active` 並追蹤確認）。原審查者讀完後回 `--kind note --reply-to <seq>`（同意）或 `--kind objection --reply-to <seq>`（反駁）；確認前 `verify-gate` 不通過，直接跑 `verify-gate --commit` 也會被 `unaddressed_fail_reviews` 擋下。若原審查者已離線不可推送，則重派確認或交由 Owner 以 `--owner-ack` 裁定。
-- 有成立的 P1／P2：跑 `next-round --stage <s> --ruling ruling_r<n>.md`。`next-round` 會自動發出一則 `ruling` post（只推送給同階段 `active` worker，不吵醒已 `ready` 的舊 worker），且之後 `dispatch` 會自動把本階段既有 `ruling` 注入新 worker prompt。exit 0 時 round 變成 `n+1`：寫 `brief_r<n+1>.md`（不能改 `scope`，範圍仍以 `brief.md` 為準，見「2. Brief 與 Pre-Work Review」），派 `fix` 修正並做變異驗證，日誌寫成 `logs/r<n+1>_*.log`，再送審。
-- 第 3 輪仍不過：`next-round` 回 exit 2 和 `ROUND_LIMIT`，之後 `dispatch` 也會拒絕。預設不開第 4 輪：若屬 brief 漏掉不變量的結構性問題，整合 3 份審查報告跑 `reset-stage --reason "<brief 的結構性空白>"`，修訂 `brief.md` 並從 base 重開（`round` 歸 1、遞增 `attempt`、舊日誌移到 `logs-attempt<n>/`）。若 Owner 明確批准追加單輪修正（例如 PR review 修正），則以 `next-round --stage <s> --ruling ruling_r<n>.md --owner-ack "<理由>"` 開啟單輪 **Rule Exception**（綁定當下 Stage／Attempt／Round、記入 `round_history`，不影響 `Attempt`）。
-- `verify-gate` 只檢查目前這一輪的日誌：第 1 輪是沒有 `r<n>_` 前綴的 `.log`，第 n 輪是 `r<n>_*.log`。前一輪失敗的日誌不會讓之後的輪次過不了。要檢查別輪就加 `--round`。
+- 審查全部原本即 `VERDICT: PASS` 且無成立的 P0／P1／P2：通過，進入步驟 5。
+- 審查報告為 `VERDICT: FAIL`，但 Router 核對後駁回所有意見、打算直接 PASS：不允許靜默略過（成立的 **P0** 依文件規則不得豁免）。先執行 `post --as router --to <rev_worker> --kind ruling --file ruling_r<n>.md` 喚醒原審查者（工具會自動將該 `ready` worker 切回 `active` 並追蹤確認）。原審查者讀完後回 `--kind note --reply-to <seq>`（同意）或 `--kind objection --reply-to <seq>`（反駁）；確認前 `verify-gate` 不通過，直接跑 `verify-gate --commit` 也會被 `unaddressed_fail_reviews` 擋下。若原審查者已離線不可推送，則重派確認或交由 Owner 以 `--owner-ack` 裁定。
+- 有成立的 P0／P1／P2：跑 `next-round --stage <s> --ruling ruling_r<n>.md`。`next-round` 會自動發出一則 `ruling` post（只推送給同階段 `active` worker，不吵醒已 `ready` 的舊 worker），且之後 `dispatch` 會自動把本階段既有 `ruling` 注入新 worker prompt（`brief-ui-review.md` 除外）。exit 0 時 round 變成 `n+1`：寫 `brief_r<n+1>.md`（不能改 `scope` 或 `states`，範圍與狀態清單仍以 `brief.md` 為準），派 `fix` 修正並做變異驗證，日誌寫成 `logs/r<n+1>_*.log`，再送審（Code Review 第 2 輪起採 Diff-Only；`--user-visible` 黑盒 `ui-review` 須重部署並全量重驗所有 `states`）。
+- 達輪數上限（預設第 2 輪）仍不過：`next-round` 回 exit 2 和 `ROUND_LIMIT`，之後 `dispatch` 也會拒絕。預設不再開新輪：若屬 brief 漏掉不變量的結構性問題，整合歷輪審查報告跑 `reset-stage --reason "<brief 的結構性空白>"`，修訂 `brief.md` 並從 base 重開（`round` 歸 1、遞增 `attempt`、舊日誌移到 `logs-attempt<n>/`）。若 Owner 明確批准追加單輪修正（例如 PR review 修正），則以 `next-round --stage <s> --ruling ruling_r<n>.md --owner-ack "<理由>"` 開啟單輪 **Rule Exception**（綁定當下 Stage／Attempt／Round、記入 `round_history`，不影響 `Attempt`）。
+- `verify-gate` 只檢查目前這一輪的日誌：第 1 輪是沒有 `r<n>_` 前綴的 `.log`，第 n 輪是 `r<n>_*.log`。前一輪失敗的日誌不會讓之後的輪次過不了。要檢查別輪就加 `--round`（帶 `--commit` 時只能用當輪）。
 - 同一階段最多重做 `max_stage_resets` 次（預設 2）。超過時，`reset-stage` 回 exit 2 和 `STAGE_HALTED`，`dispatch` 和 `stage-new` 都會拒絕。把 `reset_history` 交給 Owner 裁定，裁定後用 `reset-stage --owner-ack "<裁定>"` 解除。
 
 ### Loop Review 與 Standalone Review（`review-forge`）分界
@@ -242,7 +242,10 @@ Router 停在對話框時，hc 會拒收推送。提問框（hc 回報 `blocked`
 }
 ```
 
-`served_commit` 是驗收時真實環境 serve 跑的 commit，必須和 `--commit` 指向同一個 commit（短 SHA 可）。Router 須核對實際部署版本與 `served_commit` 一致，將真實環境截圖複製進 `stages/<s>/`，再更新 `acceptance.json`。**設計審查截圖（`.impeccable/review/`）不是 User-Visible Acceptance 證據。**`screenshots` 至少一張，路徑相對 `stages/<s>/`，檔案要存在且不是空檔；絕對路徑、含 `..` 或指向 `stages/<s>/` 外的 symlink 一律失敗。`deploy_steps` 至少一步，每步的 `done` 都要是 `true`。修正輪有新 commit 時，必須重新部署並重新截圖，絕不可沿用舊截圖僅修改 `served_commit`。部署與截圖可派 Worker；Router 核對 `served_commit` 後寫入 `acceptance.json`。
+`served_commit` 是驗收時真實環境 serve 跑的 commit，必須和 `--commit` 指向同一個 commit（短 SHA 可）。Router 須核對實際部署版本與 `served_commit` 一致，將真實環境截圖複製進 `stages/<s>/`，再更新 `acceptance.json`。**設計審查截圖（`.impeccable/review/`）不是 User-Visible Acceptance 證據。**
+  - **設計稿狀態模式（預設，新 `--user-visible` 階段）**：`stage-new --user-visible` 會在 `brief.md` 產生空的 ```` ```states ```` 區塊（留空或刪除即 FAIL；`brief_r<n>.md` 內的 `states` 不生效）。有設計稿的階段於 `brief.md` 逐行列出必驗狀態，並在每輪先部署後沿用既有 `review` 角色派黑盒 `ui-review`（`--name ui-r<n>-<s>`、`--brief stages/<s>/brief-ui-review.md`、`--report stages/<s>/report-ui-review-r<n>.md`，同輪重派序號接在輪次後面如 `ui-r2b-<s>`，名稱上限 32 字，輪次放前面才不會被截斷；Router 先驗 `base` 並由基準分支 `REVIEW.md` 抽出互動規則貼進 brief，不給實作 `brief.md`／`git diff`，`dispatch` 自動略過 `prior_rulings`）。`acceptance.json` 改填 `ui_review_report`（必為本輪 `brief-ui-review.md` worker 的合法報告）與 `states` 陣列（每筆含 `state`、`screenshot`、`expected`、`actual`、`pass: true`），缺任一宣告狀態或 `pass != true` 即 FAIL。當輪所有 `brief-ui-review.md` 派工（含多審）皆不可留 `active` 且無 `done_seq`、且皆須具存在並含有效 `VERDICT` 的報告；缺檔／空檔／無標記者須已關閉並由關閉後派出的專屬當輪 `ui-review` 接替（一抵一，可串接；已有 `VERDICT: FAIL` 不可靠接替略過）。當輪 `ui-review` 名稱（含已關閉）不可重用。
+  - **無設計稿模式（CLI／部署階段與舊進行中階段）**：在 `brief.md` 的 ```` ```states ```` 區塊單獨寫 `none: <理由>`（不可混列狀態），或舊進行中階段不含該區塊時，沿用頂層 `screenshots`（至少一張、相對 `stages/<s>/` 且非空、禁 `..` 與越界 symlink）。
+  - `deploy_steps` 至少一步且每步 `done` 皆為 `true`。修正輪有新 commit 時，必須重新部署、全量重拍所有截圖並重派 `ui-review`（不套用 Diff-Only），絕不可沿用舊截圖僅修改 `served_commit`（屬 P0 偽造）。部署與截圖可派 Worker；Router 核對 `served_commit` 後寫入 `acceptance.json`。
 
 ### `stage-close` 觸發時機（與 `close-worker` 分界）
 

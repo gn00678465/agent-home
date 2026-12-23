@@ -24,12 +24,24 @@ from .watch import check_report_marker
 SCOPE_RULE = ("`verify-gate --commit` 拿 base 到 commit 的 diff 比對下面的 `scope` 區塊：一行一個 glob，相對 worktree 根目錄，"
               "`**` 跨目錄，`*` 不跨 `/`，結尾 `/` 代表整個目錄。區塊外的檔案逐一列名後擋下；區塊留空代表不允許改任何檔案。")
 SCOPE_BLOCK_RE = re.compile(r"^```scope[ \t]*\n(.*?)^```", re.M | re.S)
+STATES_BLOCK_RE = re.compile(r"^```states[ \t]*\n(.*?)^```", re.M | re.S)
+STATES_NONE_RE = re.compile(r"^none(?:\s*[:：]\s*(.*))?$", re.I)
+STATES_RULE = ("`verify-gate --commit` 拿 `acceptance.json` 的 `states` 比對下面的 `states` 區塊：一行一個必驗設計稿狀態名稱，"
+               "`#` 開頭是註解；區塊留空即 FAIL。無設計稿的 CLI／部署階段單獨寫一行 `none: <理由>`（不可與其他狀態混列）。")
 FIX_ROUND_SCOPE_RULE = ("修正輪的 `brief_r<n>.md` 不能放寬或改變範圍：scope 只認 `brief.md` 的區塊，"
                         "`brief_r<n>.md` 裡的 `scope` 區塊不生效；範圍外的檔案只能逐檔 `--owner-ack`。")
+FIX_ROUND_STATES_RULE = ("修正輪的 `brief_r<n>.md` 不能刪改必驗狀態：states 只認 `brief.md` 的區塊，"
+                         "`brief_r<n>.md` 裡的 `states` 區塊不生效。")
 FIX_ROUND_BRIEF_RE = re.compile(r"brief_r\d+\.md")
 ACCEPTANCE_FILE = "acceptance.json"
 ACCEPTANCE_FORMAT = ('{"served_commit": "<serve 跑的 commit>", "screenshots": ["shots/home.png"], '
                      '"deploy_steps": [{"step": "install", "done": true}]}')
+ACCEPTANCE_STATES_FORMAT = ('{"served_commit": "<serve 跑的 commit>", '
+                            '"ui_review_report": "report-ui-review-r1.md", '
+                            '"states": [{"state": "<狀態名>", "screenshot": "shots/state.png", '
+                            '"expected": "<預期>", "actual": "<實測>", "pass": true}], '
+                            '"deploy_steps": [{"step": "install", "done": true}]}')
+UI_REVIEW_BRIEF_NAME = "brief-ui-review.md"
 
 
 DEFAULT_STAGE_ROLES: tuple[tuple[str, str], ...] = (("impl", "write"), ("review", "review"))
@@ -197,13 +209,18 @@ def cmd_stage_new(args: argparse.Namespace) -> int:
             roles_registered = sorted(proposed_roles)
         for d in (sdir, logs, sdir / "watchdog"):
             d.mkdir(parents=True, exist_ok=True)
+        is_user_visible = bool(args.user_visible or prior.get("user_visible"))
+        wrote_brief = False
         if not brief.exists() or args.force:
+            wrote_brief = True
+            states_section = f"## 設計稿必驗狀態（user-visible）\n{STATES_RULE}\n\n```states\n```\n\n" if is_user_visible else ""
             brief.write_text(
                 f"# 階段 {stage}：實作 Brief\n\n"
                 f"## Mandate（目標與邊界）\n- **目標**：{args.goal}\n- **起點（base）**：`{base_ref}`\n"
                 f"- **專案目錄**：`{repo.project}`\n- **日誌目錄**：`{logs}`（每份 `.log` 最後一行必須寫 `exit=<結束碼>`；第 n 輪修正的日誌檔名加 `r<n>_` 前綴）\n\n"
                 f"## 允許改動範圍\n{SCOPE_RULE}\n\n```scope\n```\n\n"
-                f"## 不變量與邊界條件\n- （由 Router / Brief Worker 補齊不變量與禁止碰觸範圍）\n\n"
+                f"{states_section}"
+                f"## 不變量與邊界條件\n- （由 Router / Brief Worker 補齊 `INV-xx` 不變量與禁止碰觸範圍）\n\n"
                 # One brief serves several roles, so the report path lives in each worker's prompt, not here.
                 "## 報告\n- 報告路徑和回報指令寫在各 worker 的 prompt 檔（dispatch 依角色各產生一份）。"
                 "報告最後一行單獨寫完成標記，例如 `IMPL DONE`。\n",
@@ -216,10 +233,11 @@ def cmd_stage_new(args: argparse.Namespace) -> int:
             "round": 1,
             "attempt": 1,
             **{k: prior[k] for k in ("reset_count", "reset_history", "round", "round_history", "attempt", "roles",
-                                     "user_visible", "dispatch_seq", "dispatch_counts", "pending_dispatches")
+                                     "user_visible", "states_required", "dispatch_seq", "dispatch_counts", "pending_dispatches")
                if k in prior},
             **({"roles": stage_roles} if stage_roles is not None else {}),
             **({"user_visible": True} if args.user_visible else {}),
+            **({"states_required": True} if is_user_visible and wrote_brief else {}),
             "stage": stage, "goal": args.goal, "base": base_ref, "status": "briefing",
             "stage_dir": str(sdir), "logs_dir": str(logs), "brief_path": str(brief),
             "created_at": iso_str(utc_now()),
@@ -321,14 +339,173 @@ def resolve_commit(repo: Repo, ref: str) -> str | None:
     return res["stdout"].strip() if res["ok"] else None
 
 
-def check_acceptance(repo: Repo, stage: str, commit: str) -> dict[str, Any]:
-    path = repo.stage_dir(stage) / ACCEPTANCE_FILE
+def _safe_stage_file(root: Path, rel: str, label: str, missing: list[str], *, require_nonempty: bool = True) -> Path | None:
+    if not isinstance(rel, str) or not rel.strip():
+        missing.append(f"{label}: path must be a non-empty string")
+        return None
+    p = root / rel
+    if Path(rel).is_absolute() or ".." in Path(rel).parts or not p.resolve().is_relative_to(root):
+        missing.append(f"{label}: {rel} is not inside {root} (absolute path, '..' or a symlink pointing out)")
+        return None
+    if not p.is_file() or (require_nonempty and p.stat().st_size == 0):
+        missing.append(f"{label}: {p} does not exist or is empty")
+        return None
+    return p
+
+
+def parse_brief_states(brief_text: str, *, required: bool) -> tuple[str, list[str], str | None]:
+    """Parse ```states blocks in brief.md.
+
+    Returns (mode, states, error_or_reason):
+    - mode == 'legacy': no states block and not required (old stage)
+    - mode == 'none': single valid `none: <reason>` line (CLI/deploy stage without design spec)
+    - mode == 'states': non-empty list of declared design states
+    - mode == 'error': invalid/empty/missing states block (error_or_reason explains why)
+    """
+    blocks = STATES_BLOCK_RE.findall(brief_text)
+    if not blocks:
+        if required:
+            return "error", [], "brief.md is missing a ```states block (declare required states or `none: <理由>`)"
+        return "legacy", [], None
+    lines = [ln.strip() for b in blocks for ln in b.splitlines() if ln.strip() and not ln.strip().startswith("#")]
+    if not lines:
+        return "error", [], "brief.md ```states block is empty (declare required states or `none: <理由>`)"
+    none_lines = [ln for ln in lines if STATES_NONE_RE.fullmatch(ln)]
+    if none_lines:
+        m = STATES_NONE_RE.fullmatch(lines[0]) if len(lines) == 1 else None
+        reason = (m.group(1) or "").strip() if m else ""
+        if len(lines) == 1 and reason:
+            return "none", [], reason
+        return "error", [], "brief.md ```states `none: <理由>` must include a non-empty reason and cannot mix with other states"
+    seen: list[str] = []
+    for ln in lines:
+        if ln not in seen:
+            seen.append(ln)
+    return "states", seen, None
+
+
+def is_ui_review_worker(worker: dict[str, Any], sdir: Path, stage: str, attempt: int, rnd: int) -> bool:
+    if worker.get("stage") != stage or worker.get("kind") != "review":
+        return False
+    if int(worker.get("attempt") or 1) != attempt or int(worker.get("round") or 1) != rnd:
+        return False
+    bpath = worker.get("brief_path")
+    if not bpath:
+        return False
+    return Path(bpath).resolve() == (sdir / UI_REVIEW_BRIEF_NAME).resolve()
+
+
+def _int_seq(val: Any) -> int | None:
+    return val if isinstance(val, int) and not isinstance(val, bool) else None
+
+
+def _check_ui_review_completeness(
+    sdir: Path, stage: str, attempt: int, rnd: int,
+    members: dict[str, Any] | None, missing: list[str], notes: list[str],
+) -> None:
+    workers = (members or {}).get("workers") or {}
+    ui_workers = [
+        (wid, w) for wid, w in sorted(workers.items())
+        if isinstance(w, dict) and is_ui_review_worker(w, sdir, stage, attempt, rnd)
+    ]
+    if not ui_workers:
+        return
+    orphans: list[tuple[str, dict[str, Any], str, str]] = []
+    active_unfinished: set[str] = set()
+    for wid, w in ui_workers:
+        rpath = Path(w["report_path"]) if w.get("report_path") else None
+        rep_name = rpath.name if rpath else "(none)"
+        status = w.get("status")
+        done_seq = w.get("done_seq")
+        if status == "active" and not done_seq:
+            active_unfinished.add(wid)
+            missing.append(f"ui_review[{wid}] ({rep_name}): still active without done post")
+            continue
+        if rpath is None:
+            reason = "missing report_path"
+        elif not rpath.is_file():
+            reason = "report file missing"
+        elif rpath.stat().st_size == 0:
+            reason = "report file is empty"
+        else:
+            verdict_ok, _ = check_report_marker(rpath, "VERDICT: PASS|VERDICT: FAIL")
+            if verdict_ok:
+                continue
+            reason = "missing valid VERDICT: PASS|VERDICT: FAIL marker"
+        if status != "closed":
+            missing.append(f"ui_review[{wid}] ({rep_name}): {reason} (status={status or 'unknown'}, not closed)")
+            continue
+        orphans.append((wid, w, rep_name, reason))
+
+    if not orphans:
+        return
+    # 1-to-1 bipartite matching ensures a single replacement cannot exempt multiple closed reviewers.
+    succ: dict[str, list[str]] = {}
+    for oid, ow, _, _ in orphans:
+        closed_seq = _int_seq(ow.get("closed_dispatch_seq"))
+        if closed_seq is None:
+            succ[oid] = []
+            continue
+        cands: list[str] = []
+        for sid, sw in ui_workers:
+            if sid == oid or sid in active_unfinished:
+                continue
+            s_seq = _int_seq(sw.get("dispatch_seq"))
+            if s_seq is not None and s_seq > closed_seq:
+                cands.append(sid)
+        succ[oid] = cands
+    owner: dict[str, str] = {}
+
+    def _aug(oid: str, seen: set[str]) -> bool:
+        for sid in succ[oid]:
+            if sid in seen:
+                continue
+            seen.add(sid)
+            if sid not in owner or _aug(owner[sid], seen):
+                owner[sid] = oid
+                return True
+        return False
+
+    unmatched: set[str] = set()
+    for oid, _, _, _ in orphans:
+        if not _aug(oid, set()):
+            unmatched.add(oid)
+    matched_to = {oid: sid for sid, oid in owner.items()}
+    for oid, ow, rep_name, reason in orphans:
+        if oid in unmatched:
+            detail = "missing closed_dispatch_seq" if _int_seq(ow.get("closed_dispatch_seq")) is None else "no exclusive post-close replacement"
+            missing.append(f"ui_review[{oid}] ({rep_name}): {reason} (closed; {detail})")
+        else:
+            notes.append(f"ui_review[{oid}] ({rep_name}): {reason}; replaced by {matched_to[oid]}")
+
+
+def check_acceptance(
+    repo: Repo, stage: str, commit: str, *, stage_rec: dict[str, Any] | None = None,
+    members: dict[str, Any] | None = None, attempt: int = 1, rnd: int = 1,
+) -> dict[str, Any]:
+    sdir = repo.stage_dir(stage)
+    path = sdir / ACCEPTANCE_FILE
+    brief = Path((stage_rec or {}).get("brief_path") or (sdir / "brief.md"))
+    brief_text = brief.read_text(encoding="utf-8", errors="replace") if brief.is_file() else ""
+    mode, declared_states, state_info = parse_brief_states(brief_text, required=bool((stage_rec or {}).get("states_required")))
+    ignored_states = sorted(
+        str(f) for f in sdir.glob("brief_r*.md")
+        if FIX_ROUND_BRIEF_RE.fullmatch(f.name)
+        and STATES_BLOCK_RE.search(f.read_text(encoding="utf-8", errors="replace"))
+    )
+    notes = [f"{f}：{FIX_ROUND_STATES_RULE}" for f in ignored_states]
     try:
         rec = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else None
     except ValueError:
         rec = None
     missing: list[str] = []
     found = isinstance(rec, dict)
+    if mode == "error" and state_info:
+        missing.append(f"states: {state_info}")
+    elif mode == "legacy":
+        notes.append("未宣告設計稿狀態（brief.md 無 states 區塊，沿用舊 screenshots 規則）")
+    elif mode == "none":
+        notes.append(f"未需設計稿狀態（states=none: {state_info}）")
     if not found:
         missing.append(f"record: {path} is missing or not a JSON object")
         rec = {}
@@ -336,25 +513,72 @@ def check_acceptance(repo: Repo, stage: str, commit: str) -> dict[str, Any]:
         missing.append("served_commit: the commit the real environment served during acceptance")
     elif resolve_commit(repo, str(rec["served_commit"])) != resolve_commit(repo, commit):
         missing.append(f"served_commit: {rec['served_commit']} is not --commit {commit}; redeploy and accept this commit again")
-    shots = rec.get("screenshots")
-    if found and not (isinstance(shots, list) and shots):
-        missing.append("screenshots: at least one screenshot path")
     root = path.parent.resolve()
-    for s in shots if isinstance(shots, list) else []:
-        p = path.parent / str(s)
-        if Path(str(s)).is_absolute() or ".." in Path(str(s)).parts or not p.resolve().is_relative_to(root):
-            missing.append(f"screenshots: {s} is not inside {root} (absolute path, '..' or a symlink pointing out)")
-        elif not p.is_file() or p.stat().st_size == 0:
-            missing.append(f"screenshots: {p} does not exist or is empty")
+    if mode == "states":
+        if found:
+            raw_states = rec.get("states")
+            if not (isinstance(raw_states, list) and raw_states):
+                missing.append("states: non-empty list of state verification entries required")
+                raw_states = []
+            by_name: dict[str, dict[str, Any]] = {}
+            for idx, entry in enumerate(raw_states):
+                if not isinstance(entry, dict):
+                    missing.append(f"states[{idx}]: must be an object")
+                    continue
+                sname = entry.get("state")
+                if not isinstance(sname, str) or not sname.strip():
+                    missing.append(f"states[{idx}]: missing non-empty state name")
+                    continue
+                sname = sname.strip()
+                by_name[sname] = entry
+                _safe_stage_file(root, entry.get("screenshot"), f"states[{sname}].screenshot", missing)
+                if not isinstance(entry.get("expected"), str) or not entry["expected"].strip():
+                    missing.append(f"states[{sname}].expected: non-empty expected result required")
+                if not isinstance(entry.get("actual"), str) or not entry["actual"].strip():
+                    missing.append(f"states[{sname}].actual: non-empty actual measurement required")
+                if entry.get("pass") is not True:
+                    missing.append(f"states[{sname}].pass: must be true (got {entry.get('pass')!r})")
+            for req_state in declared_states:
+                if req_state not in by_name:
+                    missing.append(f"states: missing required state '{req_state}' declared in brief.md")
+            rep_rel = rec.get("ui_review_report")
+            rep_path = _safe_stage_file(root, rep_rel, "ui_review_report", missing)
+            if rep_path is not None:
+                expected_ui_brief = (sdir / UI_REVIEW_BRIEF_NAME).resolve()
+                workers = ((members or {}).get("workers") or {})
+                matched_workers = [
+                    wid for wid, w in workers.items()
+                    if w.get("stage") == stage and w.get("kind") == "review"
+                    and int(w.get("attempt", 1)) == attempt and int(w.get("round", 1)) == rnd
+                    and w.get("report_path") and Path(w["report_path"]).resolve() == rep_path.resolve()
+                    and w.get("brief_path") and Path(w["brief_path"]).resolve() == expected_ui_brief
+                ]
+                if not matched_workers:
+                    missing.append(
+                        f"ui_review_report: {rep_rel} does not match any round {rnd} (attempt {attempt}) "
+                        f"black-box ui-review worker ({UI_REVIEW_BRIEF_NAME})"
+                    )
+                else:
+                    verdict_ok, _ = check_report_marker(rep_path, "VERDICT: PASS|VERDICT: FAIL")
+                    if not verdict_ok:
+                        missing.append(f"ui_review_report: {rep_rel} missing valid VERDICT: PASS|VERDICT: FAIL marker")
+        _check_ui_review_completeness(sdir, stage, attempt, rnd, members, missing, notes)
+    elif mode in ("legacy", "none"):
+        shots = rec.get("screenshots")
+        if found and not (isinstance(shots, list) and shots):
+            missing.append("screenshots: at least one screenshot path")
+        for s in shots if isinstance(shots, list) else []:
+            _safe_stage_file(root, str(s), "screenshots", missing)
     steps = rec.get("deploy_steps")
     if found and not (isinstance(steps, list) and steps):
         missing.append("deploy_steps: at least one deployment step")
     for s in steps if isinstance(steps, list) else []:
         if not (isinstance(s, dict) and s.get("done") is True):
             missing.append(f"deploy_steps: unchecked step {s.get('step') if isinstance(s, dict) else s}")
-    return {"name": "user_visible_acceptance", "pass": not missing, "record": str(path), "missing": missing,
-            "hint": [*missing, f"record: {path} (screenshot paths are relative to its folder)",
-                     f"format: {ACCEPTANCE_FORMAT}"]}
+    fmt = ACCEPTANCE_STATES_FORMAT if mode == "states" else ACCEPTANCE_FORMAT
+    return {"name": "user_visible_acceptance", "pass": not missing, "record": str(path), "mode": mode,
+            "missing": missing, "ignored_states_blocks": ignored_states, "notes": notes,
+            "hint": [*missing, f"record: {path} (screenshot paths are relative to its folder)", f"format: {fmt}"]}
 
 
 def parse_scope_acks(raw: list[str] | None) -> dict[str, str]:
@@ -506,7 +730,11 @@ def cmd_verify_gate(args: argparse.Namespace) -> int:
         return 1
     logs_dir = Path(args.logs_dir).resolve() if args.logs_dir else repo.stage_dir(args.stage) / "logs"
     stage_rec = state["stages"][args.stage]
-    rnd = args.round or int(stage_rec.get("round", 1))
+    cur_rnd = int(stage_rec.get("round", 1))
+    if args.commit and args.round is not None and args.round != cur_rnd:
+        print(f"Error: --commit verify-gate must run on current round {cur_rnd} (got --round {args.round})", file=sys.stderr)
+        return 1
+    rnd = args.round or cur_rnd
     attempt = int(stage_rec.get("attempt", 1))
     # Taken before check_scope reads the brief, so a rewrite during the checks shows up as a different hash.
     snapshot = gate_snapshot(stage_rec)
@@ -526,12 +754,14 @@ def cmd_verify_gate(args: argparse.Namespace) -> int:
     ack_eval = evaluate_ruling_acks(posts, args.stage, attempt)
     checks.append({"name": "pending_ruling_acks", **ack_eval})
     if args.commit:
-        fail_rev = evaluate_fail_reviews(repo.load_members(), posts, args.stage, attempt, rnd)
+        members = repo.load_members()
+        fail_rev = evaluate_fail_reviews(members, posts, args.stage, attempt, rnd)
         checks.append({"name": "unaddressed_fail_reviews", **fail_rev})
         scope = check_scope(repo, stage_rec, args.commit, scope_acks)
         checks.append(scope)
         if stage_rec.get("user_visible"):
-            checks.append(check_acceptance(repo, args.stage, args.commit))
+            checks.append(check_acceptance(repo, args.stage, args.commit, stage_rec=stage_rec,
+                                           members=members, attempt=attempt, rnd=rnd))
     all_pass = all(c["pass"] for c in checks)
     # Only a gate with --commit is recorded: stage-close accepts nothing else, so a gate without one never replaces it.
     if args.commit:
