@@ -34,7 +34,7 @@ A thin wrapper. impeccable owns routing, modes, direction choice, `concept-seed`
 | Design review capture | `.impeccable/review/` | `impeccable-finish-reviewer` visual check during design | No |
 | User-Visible Acceptance | `stages/<s>/` + `stages/<s>/acceptance.json` | Real-environment deployment verification for a `--user-visible` Stage | Yes |
 
-For `--user-visible` Stages in `superagent`, `.impeccable/review/` is design-only and never real-deployment evidence. Router verifies `served_commit` against the deployed build and copies real-deployment screenshots into `stages/<s>/` to record `acceptance.json`; see `.apm/skills/superagent/SKILL.md` as the single source of truth for validation rules.
+For `--user-visible` Stages in `superagent`, `.impeccable/review/` is design-only and never real-deployment evidence. Router verifies `served_commit` against the deployed build and copies real-deployment screenshots into `stages/<s>/` to record `acceptance.json`; see `.apm/skills/superagent/SKILL.md` as the single source of truth for validation rules. For black-box UI comparison rules against design specs, see `references/ui-review.md`.
 
 ## Install
 
