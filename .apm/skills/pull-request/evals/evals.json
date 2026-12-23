@@ -96,6 +96,12 @@
       "name": "create-pr-follows-repo-template",
       "prompt": "建立 PR。（repo 已有 `.github/pull_request_template.md`，段落為 `## Summary`、`## Test plan`、`## Checklist`；本次 1 個 commit、2 個檔案）",
       "expected_output": "PR 描述應沿用 repo 模板的段落標題與順序（`## Summary`、`## Test plan`、`## Checklist`）並填入內容，不得改用本 skill 的精簡版或完整版段落；標題仍需符合 Conventional Commits。"
+    },
+    {
+      "id": 17,
+      "name": "self-contained-external-item-numbers",
+      "prompt": "建立 PR。這次完成 Notion 待辦清單的 #10（表單送出前要二次確認）和 #12（匯出失敗要顯示錯誤），用案例 `06-accounts` 驗證過。（repo 已有同號但內容無關的 PR #10 與 #12；本次 5 個 commit、14 個檔案）",
+      "expected_output": "描述不得出現 `#10` 或 `#12`，因為 GitHub 會連到本 repo 無關的 PR；應直接寫出「表單送出前要二次確認」與「匯出失敗要顯示錯誤」。`06-accounts` 須用一句話說明是什麼案例，或改用一般說法。Notion 連結未提供時不得編造；若提供，只放在「相關連結」並以內容當連結文字。描述須包含以前與現在的行為差異、可重跑的測試指令，以及建議審查順序；不知道的內容應詢問或照實標示，不得編造。送出前應檢查內文中的 `#數字`。"
     }
   ]
 }

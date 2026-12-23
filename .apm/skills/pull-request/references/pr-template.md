@@ -75,12 +75,15 @@ git diff --name-only "origin/$BASE...HEAD" | wc -l
 - 變更點二：描述具體的修改內容
 - 變更點三：描述具體的修改內容
 
+**建議審查順序**
+1. `[檔案或函式]`：[要確認的事]
+
 ### Why
 **商業背景：** [說明這個變更解決什麼問題或滿足什麼需求]
 **技術理由：** [說明為何採用此技術方案，有哪些備選方案被排除]
 
 ### Testing
-- [ ] 單元測試通過且覆蓋新功能
+- [ ] 單元測試通過且覆蓋新功能：`[重跑指令]`，[必要的環境條件]
 - [ ] 使用者介面變更已完成手動測試
 - [ ] 效能 / 安全性考量已確認
 
@@ -93,7 +96,7 @@ git diff --name-only "origin/$BASE...HEAD" | wc -l
 - 環境變數變更 (ENV Change)
 
 ### 相關連結
-- [Linear 連結](https://linear.app/...)
+- [外部項目的內容，不是編號](https://linear.app/...)（僅供追溯）
 - GitHub Issue 參照（格式見下方「Issue 參照語法」）
 
 ### 變更類型
@@ -139,10 +142,10 @@ git diff --name-only "origin/$BASE...HEAD" | wc -l
 | `Resolves #1234` | 同上（等效於 Fixes） |
 | `Refs #1234` | 僅連結，不關閉 issue |
 | `Fixes OWNER/REPO#1234` | 跨 repo 關閉（需有權限） |
-| `Refs LINEAR-ABC-123` | 連結 Linear 單號（純文字標記） |
-| `Refs INTERNAL-1234` | 連結內部單號（純文字標記，避免 PII） |
+| `Refs LINEAR-ABC-123` | 標示 Linear 單號（純文字標記，內文須寫出內容） |
+| `Refs INTERNAL-1234` | 標示內部單號（純文字標記，避免 PII，內文須寫出內容） |
 
-> **注意**：GitHub 只會因 `Fixes` / `Closes` / `Resolves` 這類關鍵字在 merge 時自動關閉 issue；其他標記僅作連結之用。
+> **注意**：GitHub 只會因 `Fixes` / `Closes` / `Resolves` 這類關鍵字在 merge 時自動關閉 issue；其他標記僅作連結之用。外部系統的編號不可寫成 `#1234`，GitHub 會連到本 repo 同號的 issue 或 PR。
 
 ---
 
