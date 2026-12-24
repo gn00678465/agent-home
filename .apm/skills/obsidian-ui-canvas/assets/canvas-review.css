@@ -1,0 +1,71 @@
+/* @advanced-canvas-node-style
+key: review-state
+icon: check-square
+label: 審查
+options:
+  - label: 無狀態
+    value: null
+    icon: circle-help
+  - label: 採納
+    value: approved
+    icon: circle-check
+  - label: 棄用
+    value: rejected
+    icon: circle-x
+  - label: 保留
+    value: keep
+    icon: bookmark
+  - label: 批註貼
+    value: note
+    icon: message-square
+*/
+
+/* 採納：綠框 + 右上角標籤 */
+.canvas-node[data-review-state="approved"] .canvas-node-container {
+  border: 2.5px solid #16a34a !important;
+  box-shadow: 0 0 0 3px rgba(22, 163, 74, 0.14);
+}
+.canvas-node[data-review-state="approved"] .canvas-node-content::after {
+  content: "採納";
+  position: absolute;
+  top: 8px;
+  right: 10px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: #16a34a;
+  color: #ffffff;
+  font-size: 12px;
+  font-weight: 600;
+  pointer-events: none;
+}
+
+/* 棄用：淡化 + 紅色對角叉 */
+.canvas-node[data-review-state="rejected"] .canvas-node-container {
+  border: 2px solid #dc2626 !important;
+  opacity: 0.55;
+}
+.canvas-node[data-review-state="rejected"] .canvas-node-content::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background:
+    linear-gradient(to top right, transparent 49.4%, #dc2626 49.6%, #dc2626 50.4%, transparent 50.6%),
+    linear-gradient(to bottom right, transparent 49.4%, #dc2626 49.6%, #dc2626 50.4%, transparent 50.6%);
+}
+
+/* 保留：琥珀色邊框 */
+.canvas-node[data-review-state="keep"] .canvas-node-container {
+  border: 2px solid #d97706 !important;
+}
+
+/* 批註貼：粉紅便利貼 */
+.canvas-node[data-review-state="note"] .canvas-node-container {
+  background: #fff1f5 !important;
+  border: 1.5px solid #f472b6 !important;
+  border-radius: 10px !important;
+}
+.canvas-node[data-review-state="note"] .canvas-node-content {
+  color: #9d174d;
+  font-size: 13px;
+}

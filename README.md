@@ -22,6 +22,7 @@
 - [`be-delusional`](.apm/skills/be-delusional/SKILL.md)：將保守工程任務改寫為 10x–100x 且可客觀驗證的 **Objective**（Hard Invariants + Proof Bar）與 **Rewritten Prompt**
 - [`done-or-not`](.apm/skills/done-or-not/SKILL.md)：完工與進度回報，產出白話判決與實證卷宗
 - [`issue-template`](.apm/skills/issue-template/SKILL.md)：GitHub Issue Forms 模板
+- [`obsidian-ui-canvas`](.apm/skills/obsidian-ui-canvas/SKILL.md)：改版前先在 Obsidian Canvas 並排比較 UI 原型，定案後才改程式
 - [`pull-request`](.apm/skills/pull-request/SKILL.md)：建立與修改 GitHub PR
 - [`review-forge`](.apm/skills/review-forge/SKILL.md)：多模型程式碼審查工作流
 - [`subtractive-engineering`](.apm/skills/subtractive-engineering/SKILL.md)：減法工程
