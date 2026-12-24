@@ -942,7 +942,7 @@ deployments:
   owners:
   - .
   active_owner: .
-  content_hash: sha256:1e47fe6d7bdabd6271923ab8591b944de2a72e36fafb90d8c2c4178d8d97381d
+  content_hash: sha256:e8d22cdc2b7022023e68e3873ac8824e9cc4c71964314941ff685c0bbad64827
 - kind: project-relative
   target: codex
   value: .agents/skills/be-delusional
@@ -1851,7 +1851,7 @@ deployments:
   owners:
   - .
   active_owner: .
-  content_hash: sha256:1e47fe6d7bdabd6271923ab8591b944de2a72e36fafb90d8c2c4178d8d97381d
+  content_hash: sha256:e8d22cdc2b7022023e68e3873ac8824e9cc4c71964314941ff685c0bbad64827
 - kind: project-relative
   target: codex
   value: .codex/agents/subtractive-brake.toml
@@ -2147,7 +2147,7 @@ local_deployed_file_hashes:
   .agents/skills/ui-design/SKILL.md: sha256:2760a63dd14ceef897c6cf38df87f24420b2d0d5662972cb331b1e9024df6844
   .agents/skills/ui-design/agents/openai.yaml: sha256:0903c5d1c67a30d364db76cd079de3d12aaa020d0ac9f93cb78cd71f04d5b701
   .agents/skills/ui-design/references/DESIGN.template.md: sha256:4f4ddfccc595a0f96726cd9b786fe0a55423a2ffdf0db2aa85008e151cb90714
-  .agents/skills/ui-design/references/ui-review.md: sha256:1e47fe6d7bdabd6271923ab8591b944de2a72e36fafb90d8c2c4178d8d97381d
+  .agents/skills/ui-design/references/ui-review.md: sha256:e8d22cdc2b7022023e68e3873ac8824e9cc4c71964314941ff685c0bbad64827
   .claude/agents/subtractive-brake.md: sha256:b063f12a1c34fddcc489680019bd302fa4051ba3167c9c10592f01b7bd1f5d23
   .claude/skills/be-delusional/SKILL.md: sha256:ef1a666cfe21004241894d77f6a6061eaf54a08fb03fbe94b1c327399f4eb53b
   .claude/skills/be-delusional/agents/openai.yaml: sha256:b9c8547bf5203b34a97f4d83a0aa5e8c3bf246bce507dc99fad901126a8986fe
@@ -2235,5 +2235,5 @@ local_deployed_file_hashes:
   .claude/skills/ui-design/SKILL.md: sha256:2760a63dd14ceef897c6cf38df87f24420b2d0d5662972cb331b1e9024df6844
   .claude/skills/ui-design/agents/openai.yaml: sha256:0903c5d1c67a30d364db76cd079de3d12aaa020d0ac9f93cb78cd71f04d5b701
   .claude/skills/ui-design/references/DESIGN.template.md: sha256:4f4ddfccc595a0f96726cd9b786fe0a55423a2ffdf0db2aa85008e151cb90714
-  .claude/skills/ui-design/references/ui-review.md: sha256:1e47fe6d7bdabd6271923ab8591b944de2a72e36fafb90d8c2c4178d8d97381d
+  .claude/skills/ui-design/references/ui-review.md: sha256:e8d22cdc2b7022023e68e3873ac8824e9cc4c71964314941ff685c0bbad64827
   .codex/agents/subtractive-brake.toml: sha256:2a5a3a1729c67fb0d212b6d71e6e4d1c378ca33e597c3c30cb03851cba153e02
