@@ -137,7 +137,7 @@ FIX R<n> DONE
 # 階段 <NN>-<slug>：黑盒 UI 驗收 Brief（第 <n> 輪）
 
 ## 驗收輸入（一律絕對路徑）
-- **設計稿規格**：`<design doc / HTML 原型絕對路徑；canvas 定案的 v<N>.html 必須另附 feedback.md 或必驗畫面清單>`
+- **設計稿規格**：`<design doc / HTML 原型絕對路徑；canvas 定案的 v<N>.html 必須另附必驗畫面清單，不可附 feedback.md 原檔>`
 - **比對清單**：`<ui-design/references/ui-review.md 絕對路徑>`
 - **受測網址與啟動方式**：`<URL 與受測環境說明>`
 - **受測 Commit SHA**：`<served_commit>`（由 Router 核對部署版本後填入，審查者照抄回報）
@@ -147,7 +147,7 @@ FIX R<n> DONE
 - <貼入基準分支互動規則，或註明套用預設規則>
 
 ## 黑盒隔離與操作規範
-1. **嚴格禁讀**：禁止讀取專案原始碼、`git diff`、實作 `brief.md`、`report-impl.md` 與任何既有 `ruling`。
+1. **嚴格禁讀**：禁止讀取專案原始碼、`git diff`、實作 `brief.md`、`report-impl.md`、設計稿的 `feedback.md` 與任何既有 `ruling`。
 2. **依清單實機比對與截圖**：先讀完「比對清單」，依清單逐項比對並透過瀏覽器實際操作受測頁面，對每個必驗狀態保留截圖與具體量測（例如破壞性操作按「取消」與「確認」各送出幾次、焦點是否歸還；「送出」以網路請求為準，純靜態頁不發請求時才用畫面計數；若對話框等前置元件不存在，子項填「無法量測」且該狀態填 `false`）。修正輪一律全量重驗所有狀態，不套用 Diff-Only。
 3. **嚴重度與 `pass` 判定**：該狀態有任何成立的 P0／P1／P2 即填 `false`。
    - **P0（不可豁免，Router 文件規則）**：偽造驗收證據（如沿用舊截圖卻改寫 `served_commit`）。
