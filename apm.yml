@@ -6,7 +6,10 @@ targets:
   - claude
   - codex
 dependencies:
-  apm: []
+  apm:
+    - git: obsidianmd/obsidian-skills/plugins/obsidian#1.2.4
+      skills:
+        - json-canvas
   mcp: []
 includes: auto
 scripts: {}

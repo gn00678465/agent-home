@@ -1,15 +1,30 @@
 lockfile_version: '1'
-dependencies: []
+apm_version: 0.4.4
+dependencies:
+- repo_url: obsidianmd/obsidian-skills
+  name: obsidian
+  host: github.com
+  resolved_commit: bd08ace5b4261e2c8ae5f606e9cfb1ae3be26bab
+  resolved_ref: 1.2.4
+  version: 1.2.4
+  virtual_path: plugins/obsidian
+  is_virtual: true
+  package_type: skill_bundle
+  deployed_files:
+  - .agents/skills/json-canvas
+  - .agents/skills/json-canvas/SKILL.md
+  - .agents/skills/json-canvas/references/EXAMPLES.md
+  - .claude/skills/json-canvas
+  - .claude/skills/json-canvas/SKILL.md
+  - .claude/skills/json-canvas/references/EXAMPLES.md
+  deployed_file_hashes:
+    .agents/skills/json-canvas/SKILL.md: sha256:4db4e69eea910b598c249e41bcdda85a70856348adaf11c35371198e258d50a6
+    .agents/skills/json-canvas/references/EXAMPLES.md: sha256:f5ce15a4b74643122396265e8c37c828874a4005794de2aee7030662968768eb
+    .claude/skills/json-canvas/SKILL.md: sha256:4db4e69eea910b598c249e41bcdda85a70856348adaf11c35371198e258d50a6
+    .claude/skills/json-canvas/references/EXAMPLES.md: sha256:f5ce15a4b74643122396265e8c37c828874a4005794de2aee7030662968768eb
+  skill_subset:
+  - json-canvas
 deployments:
-- kind: project-relative
-  target: claude
-  value: .claude/agents/impeccable-ui-designer.md
-  runtime: null
-  scope: project
-  owners:
-  - .
-  active_owner: .
-  content_hash: sha256:d6836ecbed886601e3d12cef775b8ffe4d01efbac032802af0b72323ab07e06e
 - kind: project-relative
   target: claude
   value: .claude/agents/subtractive-brake.md
@@ -154,6 +169,96 @@ deployments:
   - .
   active_owner: .
   content_hash: sha256:b5080e7b799517b6d64ca3060b399ddf4f4be18d244526809d4ec0dfdf54a248
+- kind: project-relative
+  target: claude
+  value: .claude/skills/json-canvas
+  runtime: null
+  scope: project
+  owners:
+  - obsidianmd/obsidian-skills/plugins/obsidian
+  active_owner: obsidianmd/obsidian-skills/plugins/obsidian
+  content_hash: null
+- kind: project-relative
+  target: claude
+  value: .claude/skills/json-canvas/SKILL.md
+  runtime: null
+  scope: project
+  owners:
+  - obsidianmd/obsidian-skills/plugins/obsidian
+  active_owner: obsidianmd/obsidian-skills/plugins/obsidian
+  content_hash: sha256:4db4e69eea910b598c249e41bcdda85a70856348adaf11c35371198e258d50a6
+- kind: project-relative
+  target: claude
+  value: .claude/skills/json-canvas/references/EXAMPLES.md
+  runtime: null
+  scope: project
+  owners:
+  - obsidianmd/obsidian-skills/plugins/obsidian
+  active_owner: obsidianmd/obsidian-skills/plugins/obsidian
+  content_hash: sha256:f5ce15a4b74643122396265e8c37c828874a4005794de2aee7030662968768eb
+- kind: project-relative
+  target: claude
+  value: .claude/skills/obsidian-ui-canvas
+  runtime: null
+  scope: project
+  owners:
+  - .
+  active_owner: .
+  content_hash: null
+- kind: project-relative
+  target: claude
+  value: .claude/skills/obsidian-ui-canvas/SKILL.md
+  runtime: null
+  scope: project
+  owners:
+  - .
+  active_owner: .
+  content_hash: sha256:0add2294d4cd0e3944d7730734d206d46211cf8c1b23171fd2ed227aad95bc29
+- kind: project-relative
+  target: claude
+  value: .claude/skills/obsidian-ui-canvas/agents/openai.yaml
+  runtime: null
+  scope: project
+  owners:
+  - .
+  active_owner: .
+  content_hash: sha256:5182866fe590ddaddc060ac5dd82f7767a2e2acda1ac7ff19a0a6cb140a8c785
+- kind: project-relative
+  target: claude
+  value: .claude/skills/obsidian-ui-canvas/assets/canvas-review.css
+  runtime: null
+  scope: project
+  owners:
+  - .
+  active_owner: .
+  content_hash: sha256:aa430022f7cde9cea30f80985ea2db4fc3ae58542a4b7b868f1001bedd13aa3c
+- kind: project-relative
+  target: claude
+  value: .claude/skills/obsidian-ui-canvas/references/phase-0-setup-and-base.md
+  runtime: null
+  scope: project
+  owners:
+  - .
+  active_owner: .
+  content_hash: sha256:5c2cbc420a7eb02f1d3eb0a0b7f7c59274df8aba73a596d66a6a5d41e6c182fe
+- kind: project-relative
+  target: claude
+  value: .claude/skills/obsidian-ui-canvas/references/phase-1-html-and-cards.md
+  runtime: null
+  scope: project
+  owners:
+  - .
+  active_owner: .
+  content_hash: sha256:234a6be4752512dbfb5debfbed73224b7834f82bcfc664457df651d0c6633416
+- kind: project-relative
+  target: claude
+  value: .claude/skills/obsidian-ui-canvas/references/phase-3-board-and-verify.md
+  runtime: null
+  scope: project
+  owners:
+  - .
+  active_owner: .
+  content_hash: sha256:ef2b0de6392eabf3d78cd038955e12ade493c95ea948c7a899b4592821edf5a5
 - kind: project-relative
   target: claude
   value: .claude/skills/pull-request
@@ -432,7 +537,7 @@ deployments:
   owners:
   - .
   active_owner: .
-  content_hash: sha256:20c110c0337acaed5f217c159b125b1408e4677614c1961d74ca285791693f23
+  content_hash: sha256:f3231b42a7b014516e83aa2fbc67d7158e08a79d7f5191b4e1dc43428138163c
 - kind: project-relative
   target: claude
   value: .claude/skills/superagent-pstack/agents/openai.yaml
@@ -477,7 +582,7 @@ deployments:
   owners:
   - .
   active_owner: .
-  content_hash: sha256:f96247ae237055b8a287eb4144005ab0035afc6a521ecaee340ae687b8c93252
+  content_hash: sha256:33a0bebea69a3ece63945f118a9434d62719461be5d3b57b4996c07238ccfa20
 - kind: project-relative
   target: claude
   value: .claude/skills/superagent/references/watchdog_protocol.md
@@ -810,7 +915,7 @@ deployments:
   owners:
   - .
   active_owner: .
-  content_hash: sha256:d74005597c3e0fa7ee3cc3d3941873f30421daeae651d124f6807d040ac65e89
+  content_hash: sha256:2760a63dd14ceef897c6cf38df87f24420b2d0d5662972cb331b1e9024df6844
 - kind: project-relative
   target: claude
   value: .claude/skills/ui-design/agents/openai.yaml
@@ -819,7 +924,16 @@ deployments:
   owners:
   - .
   active_owner: .
-  content_hash: sha256:aea4eaf83e0ab74b92eae3143ff70e2b681673cd288544e2ac83e39f6bc96d27
+  content_hash: sha256:0903c5d1c67a30d364db76cd079de3d12aaa020d0ac9f93cb78cd71f04d5b701
+- kind: project-relative
+  target: claude
+  value: .claude/skills/ui-design/references/DESIGN.template.md
+  runtime: null
+  scope: project
+  owners:
+  - .
+  active_owner: .
+  content_hash: sha256:4f4ddfccc595a0f96726cd9b786fe0a55423a2ffdf0db2aa85008e151cb90714
 - kind: project-relative
   target: claude
   value: .claude/skills/ui-design/references/ui-review.md
@@ -828,7 +942,7 @@ deployments:
   owners:
   - .
   active_owner: .
-  content_hash: sha256:efa3d40ff8f76d850d4bed5d2367259941c02379e47ca85b8aaee1c65518347b
+  content_hash: sha256:e8d22cdc2b7022023e68e3873ac8824e9cc4c71964314941ff685c0bbad64827
 - kind: project-relative
   target: codex
   value: .agents/skills/be-delusional
@@ -964,6 +1078,96 @@ deployments:
   - .
   active_owner: .
   content_hash: sha256:b5080e7b799517b6d64ca3060b399ddf4f4be18d244526809d4ec0dfdf54a248
+- kind: project-relative
+  target: codex
+  value: .agents/skills/json-canvas
+  runtime: null
+  scope: project
+  owners:
+  - obsidianmd/obsidian-skills/plugins/obsidian
+  active_owner: obsidianmd/obsidian-skills/plugins/obsidian
+  content_hash: null
+- kind: project-relative
+  target: codex
+  value: .agents/skills/json-canvas/SKILL.md
+  runtime: null
+  scope: project
+  owners:
+  - obsidianmd/obsidian-skills/plugins/obsidian
+  active_owner: obsidianmd/obsidian-skills/plugins/obsidian
+  content_hash: sha256:4db4e69eea910b598c249e41bcdda85a70856348adaf11c35371198e258d50a6
+- kind: project-relative
+  target: codex
+  value: .agents/skills/json-canvas/references/EXAMPLES.md
+  runtime: null
+  scope: project
+  owners:
+  - obsidianmd/obsidian-skills/plugins/obsidian
+  active_owner: obsidianmd/obsidian-skills/plugins/obsidian
+  content_hash: sha256:f5ce15a4b74643122396265e8c37c828874a4005794de2aee7030662968768eb
+- kind: project-relative
+  target: codex
+  value: .agents/skills/obsidian-ui-canvas
+  runtime: null
+  scope: project
+  owners:
+  - .
+  active_owner: .
+  content_hash: null
+- kind: project-relative
+  target: codex
+  value: .agents/skills/obsidian-ui-canvas/SKILL.md
+  runtime: null
+  scope: project
+  owners:
+  - .
+  active_owner: .
+  content_hash: sha256:0add2294d4cd0e3944d7730734d206d46211cf8c1b23171fd2ed227aad95bc29
+- kind: project-relative
+  target: codex
+  value: .agents/skills/obsidian-ui-canvas/agents/openai.yaml
+  runtime: null
+  scope: project
+  owners:
+  - .
+  active_owner: .
+  content_hash: sha256:5182866fe590ddaddc060ac5dd82f7767a2e2acda1ac7ff19a0a6cb140a8c785
+- kind: project-relative
+  target: codex
+  value: .agents/skills/obsidian-ui-canvas/assets/canvas-review.css
+  runtime: null
+  scope: project
+  owners:
+  - .
+  active_owner: .
+  content_hash: sha256:aa430022f7cde9cea30f80985ea2db4fc3ae58542a4b7b868f1001bedd13aa3c
+- kind: project-relative
+  target: codex
+  value: .agents/skills/obsidian-ui-canvas/references/phase-0-setup-and-base.md
+  runtime: null
+  scope: project
+  owners:
+  - .
+  active_owner: .
+  content_hash: sha256:5c2cbc420a7eb02f1d3eb0a0b7f7c59274df8aba73a596d66a6a5d41e6c182fe
+- kind: project-relative
+  target: codex
+  value: .agents/skills/obsidian-ui-canvas/references/phase-1-html-and-cards.md
+  runtime: null
+  scope: project
+  owners:
+  - .
+  active_owner: .
+  content_hash: sha256:234a6be4752512dbfb5debfbed73224b7834f82bcfc664457df651d0c6633416
+- kind: project-relative
+  target: codex
+  value: .agents/skills/obsidian-ui-canvas/references/phase-3-board-and-verify.md
+  runtime: null
+  scope: project
+  owners:
+  - .
+  active_owner: .
+  content_hash: sha256:ef2b0de6392eabf3d78cd038955e12ade493c95ea948c7a899b4592821edf5a5
 - kind: project-relative
   target: codex
   value: .agents/skills/pull-request
@@ -1242,7 +1446,7 @@ deployments:
   owners:
   - .
   active_owner: .
-  content_hash: sha256:20c110c0337acaed5f217c159b125b1408e4677614c1961d74ca285791693f23
+  content_hash: sha256:f3231b42a7b014516e83aa2fbc67d7158e08a79d7f5191b4e1dc43428138163c
 - kind: project-relative
   target: codex
   value: .agents/skills/superagent-pstack/agents/openai.yaml
@@ -1287,7 +1491,7 @@ deployments:
   owners:
   - .
   active_owner: .
-  content_hash: sha256:f96247ae237055b8a287eb4144005ab0035afc6a521ecaee340ae687b8c93252
+  content_hash: sha256:33a0bebea69a3ece63945f118a9434d62719461be5d3b57b4996c07238ccfa20
 - kind: project-relative
   target: codex
   value: .agents/skills/superagent/references/watchdog_protocol.md
@@ -1620,7 +1824,7 @@ deployments:
   owners:
   - .
   active_owner: .
-  content_hash: sha256:d74005597c3e0fa7ee3cc3d3941873f30421daeae651d124f6807d040ac65e89
+  content_hash: sha256:2760a63dd14ceef897c6cf38df87f24420b2d0d5662972cb331b1e9024df6844
 - kind: project-relative
   target: codex
   value: .agents/skills/ui-design/agents/openai.yaml
@@ -1629,7 +1833,16 @@ deployments:
   owners:
   - .
   active_owner: .
-  content_hash: sha256:aea4eaf83e0ab74b92eae3143ff70e2b681673cd288544e2ac83e39f6bc96d27
+  content_hash: sha256:0903c5d1c67a30d364db76cd079de3d12aaa020d0ac9f93cb78cd71f04d5b701
+- kind: project-relative
+  target: codex
+  value: .agents/skills/ui-design/references/DESIGN.template.md
+  runtime: null
+  scope: project
+  owners:
+  - .
+  active_owner: .
+  content_hash: sha256:4f4ddfccc595a0f96726cd9b786fe0a55423a2ffdf0db2aa85008e151cb90714
 - kind: project-relative
   target: codex
   value: .agents/skills/ui-design/references/ui-review.md
@@ -1638,16 +1851,7 @@ deployments:
   owners:
   - .
   active_owner: .
-  content_hash: sha256:efa3d40ff8f76d850d4bed5d2367259941c02379e47ca85b8aaee1c65518347b
-- kind: project-relative
-  target: codex
-  value: .codex/agents/impeccable-ui-designer.toml
-  runtime: null
-  scope: project
-  owners:
-  - .
-  active_owner: .
-  content_hash: sha256:267f5c60889221a98cc0016e628c0e027e5b1544b5249f8abfba12a4b0deef6d
+  content_hash: sha256:e8d22cdc2b7022023e68e3873ac8824e9cc4c71964314941ff685c0bbad64827
 - kind: project-relative
   target: codex
   value: .codex/agents/subtractive-brake.toml
@@ -1673,6 +1877,13 @@ local_deployed_files:
 - .agents/skills/issue-template/references/issue-forms-guide.md
 - .agents/skills/issue-template/references/issue-triage.md
 - .agents/skills/issue-template/references/task.md
+- .agents/skills/obsidian-ui-canvas
+- .agents/skills/obsidian-ui-canvas/SKILL.md
+- .agents/skills/obsidian-ui-canvas/agents/openai.yaml
+- .agents/skills/obsidian-ui-canvas/assets/canvas-review.css
+- .agents/skills/obsidian-ui-canvas/references/phase-0-setup-and-base.md
+- .agents/skills/obsidian-ui-canvas/references/phase-1-html-and-cards.md
+- .agents/skills/obsidian-ui-canvas/references/phase-3-board-and-verify.md
 - .agents/skills/pull-request
 - .agents/skills/pull-request/SKILL.md
 - .agents/skills/pull-request/evals/evals.json
@@ -1747,8 +1958,8 @@ local_deployed_files:
 - .agents/skills/ui-design-vocabulary/references/05-ai-patterns.md
 - .agents/skills/ui-design/SKILL.md
 - .agents/skills/ui-design/agents/openai.yaml
+- .agents/skills/ui-design/references/DESIGN.template.md
 - .agents/skills/ui-design/references/ui-review.md
-- .claude/agents/impeccable-ui-designer.md
 - .claude/agents/subtractive-brake.md
 - .claude/skills/be-delusional
 - .claude/skills/be-delusional/SKILL.md
@@ -1765,6 +1976,13 @@ local_deployed_files:
 - .claude/skills/issue-template/references/issue-forms-guide.md
 - .claude/skills/issue-template/references/issue-triage.md
 - .claude/skills/issue-template/references/task.md
+- .claude/skills/obsidian-ui-canvas
+- .claude/skills/obsidian-ui-canvas/SKILL.md
+- .claude/skills/obsidian-ui-canvas/agents/openai.yaml
+- .claude/skills/obsidian-ui-canvas/assets/canvas-review.css
+- .claude/skills/obsidian-ui-canvas/references/phase-0-setup-and-base.md
+- .claude/skills/obsidian-ui-canvas/references/phase-1-html-and-cards.md
+- .claude/skills/obsidian-ui-canvas/references/phase-3-board-and-verify.md
 - .claude/skills/pull-request
 - .claude/skills/pull-request/SKILL.md
 - .claude/skills/pull-request/evals/evals.json
@@ -1839,8 +2057,8 @@ local_deployed_files:
 - .claude/skills/ui-design-vocabulary/references/05-ai-patterns.md
 - .claude/skills/ui-design/SKILL.md
 - .claude/skills/ui-design/agents/openai.yaml
+- .claude/skills/ui-design/references/DESIGN.template.md
 - .claude/skills/ui-design/references/ui-review.md
-- .codex/agents/impeccable-ui-designer.toml
 - .codex/agents/subtractive-brake.toml
 local_deployed_file_hashes:
   .agents/skills/be-delusional/SKILL.md: sha256:ef1a666cfe21004241894d77f6a6061eaf54a08fb03fbe94b1c327399f4eb53b
@@ -1855,6 +2073,12 @@ local_deployed_file_hashes:
   .agents/skills/issue-template/references/issue-forms-guide.md: sha256:49d4b0422615348794a3e57e606e2d2f49ac17f5a8bd68d1bda76533a4cb5948
   .agents/skills/issue-template/references/issue-triage.md: sha256:80f26f2ba61029a2f2130ce802154f8a68b1904b0336cf8332037eb86d73e0b8
   .agents/skills/issue-template/references/task.md: sha256:b5080e7b799517b6d64ca3060b399ddf4f4be18d244526809d4ec0dfdf54a248
+  .agents/skills/obsidian-ui-canvas/SKILL.md: sha256:0add2294d4cd0e3944d7730734d206d46211cf8c1b23171fd2ed227aad95bc29
+  .agents/skills/obsidian-ui-canvas/agents/openai.yaml: sha256:5182866fe590ddaddc060ac5dd82f7767a2e2acda1ac7ff19a0a6cb140a8c785
+  .agents/skills/obsidian-ui-canvas/assets/canvas-review.css: sha256:aa430022f7cde9cea30f80985ea2db4fc3ae58542a4b7b868f1001bedd13aa3c
+  .agents/skills/obsidian-ui-canvas/references/phase-0-setup-and-base.md: sha256:5c2cbc420a7eb02f1d3eb0a0b7f7c59274df8aba73a596d66a6a5d41e6c182fe
+  .agents/skills/obsidian-ui-canvas/references/phase-1-html-and-cards.md: sha256:234a6be4752512dbfb5debfbed73224b7834f82bcfc664457df651d0c6633416
+  .agents/skills/obsidian-ui-canvas/references/phase-3-board-and-verify.md: sha256:ef2b0de6392eabf3d78cd038955e12ade493c95ea948c7a899b4592821edf5a5
   .agents/skills/pull-request/SKILL.md: sha256:fd06c81679614909ba759d22f85108b506f5027e06a898c0b3f37fc2cb0efa9c
   .agents/skills/pull-request/evals/evals.json: sha256:b09cbadd33e803f5d1cedca425f8b67773437a64a6bb70d1eb6b305ed24cb72a
   .agents/skills/pull-request/references/gh-pr-commands.md: sha256:ba4e434b94b5fb54f27667f775ae98ef0a67fdac2c14b524c3aa320baa4a0932
@@ -1880,12 +2104,12 @@ local_deployed_file_hashes:
   .agents/skills/review-forge/scripts/validate.py: sha256:00961d4fe710152f39acb42d0538f4100f14e471d261664a3d354e45d3e70dc0
   .agents/skills/subtractive-engineering/SKILL.md: sha256:affc44dcd63f297bc0143af9d2898f6b3642bc2ced3437e9f93569327e8a8f7c
   .agents/skills/subtractive-engineering/agents/openai.yaml: sha256:2572651893315d373e08f8546731b235035b869532b77cdc8898eecd9d054257
-  .agents/skills/superagent-pstack/SKILL.md: sha256:20c110c0337acaed5f217c159b125b1408e4677614c1961d74ca285791693f23
+  .agents/skills/superagent-pstack/SKILL.md: sha256:f3231b42a7b014516e83aa2fbc67d7158e08a79d7f5191b4e1dc43428138163c
   .agents/skills/superagent-pstack/agents/openai.yaml: sha256:6ad48f3c74d8ad1718d4170806dd1306a55e122b5051597d4430a57e73eadc73
   .agents/skills/superagent/SKILL.md: sha256:5b1c815cc1a10702d3b5c963b6d995aa567c0ac77eabce0fb45c5c7fc8f1a9c4
   .agents/skills/superagent/references/REVIEW.template.md: sha256:2a8bac17d1b533f2ca9e6c3160e13b39e2deaca8fea93a02214c1e1313c1ea2a
   .agents/skills/superagent/references/backends.md: sha256:ea2b0e7845067550d26b314b05c94b988dfef25ef1c419d02600e41dd0bb7464
-  .agents/skills/superagent/references/brief_templates.md: sha256:f96247ae237055b8a287eb4144005ab0035afc6a521ecaee340ae687b8c93252
+  .agents/skills/superagent/references/brief_templates.md: sha256:33a0bebea69a3ece63945f118a9434d62719461be5d3b57b4996c07238ccfa20
   .agents/skills/superagent/references/watchdog_protocol.md: sha256:ae2d2e285fa63ae01d3647b1795cf52d21398bc1aa879072f8f2c6c49a67df55
   .agents/skills/superagent/scripts/sa/__init__.py: sha256:0eed621074470a68f8a7740f511422178d0145cbd6328efbb328f59edbf11b5b
   .agents/skills/superagent/scripts/sa/adaptors/__init__.py: sha256:c67d268cb6217b896d472d7fd2ef1f656fe9e93fb47aa88eb8fdaf5fc41b87ef
@@ -1920,10 +2144,10 @@ local_deployed_file_hashes:
   .agents/skills/ui-design-vocabulary/references/03-motion.md: sha256:4c95d56a2c595675e4f7a2df28a8afb71f625740f87551c16f7484f698d4cb8e
   .agents/skills/ui-design-vocabulary/references/04-layout-ui.md: sha256:4017b4eb5ab59da696acf2ff11503b8226db6602ee265bed14eff3f1afb06f73
   .agents/skills/ui-design-vocabulary/references/05-ai-patterns.md: sha256:92dedf667abc0cfde6afc1a0d7a09eea3a091fc2c231f8e7fd70b694ae098b44
-  .agents/skills/ui-design/SKILL.md: sha256:d74005597c3e0fa7ee3cc3d3941873f30421daeae651d124f6807d040ac65e89
-  .agents/skills/ui-design/agents/openai.yaml: sha256:aea4eaf83e0ab74b92eae3143ff70e2b681673cd288544e2ac83e39f6bc96d27
-  .agents/skills/ui-design/references/ui-review.md: sha256:efa3d40ff8f76d850d4bed5d2367259941c02379e47ca85b8aaee1c65518347b
-  .claude/agents/impeccable-ui-designer.md: sha256:d6836ecbed886601e3d12cef775b8ffe4d01efbac032802af0b72323ab07e06e
+  .agents/skills/ui-design/SKILL.md: sha256:2760a63dd14ceef897c6cf38df87f24420b2d0d5662972cb331b1e9024df6844
+  .agents/skills/ui-design/agents/openai.yaml: sha256:0903c5d1c67a30d364db76cd079de3d12aaa020d0ac9f93cb78cd71f04d5b701
+  .agents/skills/ui-design/references/DESIGN.template.md: sha256:4f4ddfccc595a0f96726cd9b786fe0a55423a2ffdf0db2aa85008e151cb90714
+  .agents/skills/ui-design/references/ui-review.md: sha256:e8d22cdc2b7022023e68e3873ac8824e9cc4c71964314941ff685c0bbad64827
   .claude/agents/subtractive-brake.md: sha256:b063f12a1c34fddcc489680019bd302fa4051ba3167c9c10592f01b7bd1f5d23
   .claude/skills/be-delusional/SKILL.md: sha256:ef1a666cfe21004241894d77f6a6061eaf54a08fb03fbe94b1c327399f4eb53b
   .claude/skills/be-delusional/agents/openai.yaml: sha256:b9c8547bf5203b34a97f4d83a0aa5e8c3bf246bce507dc99fad901126a8986fe
@@ -1937,6 +2161,12 @@ local_deployed_file_hashes:
   .claude/skills/issue-template/references/issue-forms-guide.md: sha256:49d4b0422615348794a3e57e606e2d2f49ac17f5a8bd68d1bda76533a4cb5948
   .claude/skills/issue-template/references/issue-triage.md: sha256:80f26f2ba61029a2f2130ce802154f8a68b1904b0336cf8332037eb86d73e0b8
   .claude/skills/issue-template/references/task.md: sha256:b5080e7b799517b6d64ca3060b399ddf4f4be18d244526809d4ec0dfdf54a248
+  .claude/skills/obsidian-ui-canvas/SKILL.md: sha256:0add2294d4cd0e3944d7730734d206d46211cf8c1b23171fd2ed227aad95bc29
+  .claude/skills/obsidian-ui-canvas/agents/openai.yaml: sha256:5182866fe590ddaddc060ac5dd82f7767a2e2acda1ac7ff19a0a6cb140a8c785
+  .claude/skills/obsidian-ui-canvas/assets/canvas-review.css: sha256:aa430022f7cde9cea30f80985ea2db4fc3ae58542a4b7b868f1001bedd13aa3c
+  .claude/skills/obsidian-ui-canvas/references/phase-0-setup-and-base.md: sha256:5c2cbc420a7eb02f1d3eb0a0b7f7c59274df8aba73a596d66a6a5d41e6c182fe
+  .claude/skills/obsidian-ui-canvas/references/phase-1-html-and-cards.md: sha256:234a6be4752512dbfb5debfbed73224b7834f82bcfc664457df651d0c6633416
+  .claude/skills/obsidian-ui-canvas/references/phase-3-board-and-verify.md: sha256:ef2b0de6392eabf3d78cd038955e12ade493c95ea948c7a899b4592821edf5a5
   .claude/skills/pull-request/SKILL.md: sha256:fd06c81679614909ba759d22f85108b506f5027e06a898c0b3f37fc2cb0efa9c
   .claude/skills/pull-request/evals/evals.json: sha256:b09cbadd33e803f5d1cedca425f8b67773437a64a6bb70d1eb6b305ed24cb72a
   .claude/skills/pull-request/references/gh-pr-commands.md: sha256:ba4e434b94b5fb54f27667f775ae98ef0a67fdac2c14b524c3aa320baa4a0932
@@ -1962,12 +2192,12 @@ local_deployed_file_hashes:
   .claude/skills/review-forge/scripts/validate.py: sha256:00961d4fe710152f39acb42d0538f4100f14e471d261664a3d354e45d3e70dc0
   .claude/skills/subtractive-engineering/SKILL.md: sha256:affc44dcd63f297bc0143af9d2898f6b3642bc2ced3437e9f93569327e8a8f7c
   .claude/skills/subtractive-engineering/agents/openai.yaml: sha256:2572651893315d373e08f8546731b235035b869532b77cdc8898eecd9d054257
-  .claude/skills/superagent-pstack/SKILL.md: sha256:20c110c0337acaed5f217c159b125b1408e4677614c1961d74ca285791693f23
+  .claude/skills/superagent-pstack/SKILL.md: sha256:f3231b42a7b014516e83aa2fbc67d7158e08a79d7f5191b4e1dc43428138163c
   .claude/skills/superagent-pstack/agents/openai.yaml: sha256:6ad48f3c74d8ad1718d4170806dd1306a55e122b5051597d4430a57e73eadc73
   .claude/skills/superagent/SKILL.md: sha256:5b1c815cc1a10702d3b5c963b6d995aa567c0ac77eabce0fb45c5c7fc8f1a9c4
   .claude/skills/superagent/references/REVIEW.template.md: sha256:2a8bac17d1b533f2ca9e6c3160e13b39e2deaca8fea93a02214c1e1313c1ea2a
   .claude/skills/superagent/references/backends.md: sha256:ea2b0e7845067550d26b314b05c94b988dfef25ef1c419d02600e41dd0bb7464
-  .claude/skills/superagent/references/brief_templates.md: sha256:f96247ae237055b8a287eb4144005ab0035afc6a521ecaee340ae687b8c93252
+  .claude/skills/superagent/references/brief_templates.md: sha256:33a0bebea69a3ece63945f118a9434d62719461be5d3b57b4996c07238ccfa20
   .claude/skills/superagent/references/watchdog_protocol.md: sha256:ae2d2e285fa63ae01d3647b1795cf52d21398bc1aa879072f8f2c6c49a67df55
   .claude/skills/superagent/scripts/sa/__init__.py: sha256:0eed621074470a68f8a7740f511422178d0145cbd6328efbb328f59edbf11b5b
   .claude/skills/superagent/scripts/sa/adaptors/__init__.py: sha256:c67d268cb6217b896d472d7fd2ef1f656fe9e93fb47aa88eb8fdaf5fc41b87ef
@@ -2002,8 +2232,8 @@ local_deployed_file_hashes:
   .claude/skills/ui-design-vocabulary/references/03-motion.md: sha256:4c95d56a2c595675e4f7a2df28a8afb71f625740f87551c16f7484f698d4cb8e
   .claude/skills/ui-design-vocabulary/references/04-layout-ui.md: sha256:4017b4eb5ab59da696acf2ff11503b8226db6602ee265bed14eff3f1afb06f73
   .claude/skills/ui-design-vocabulary/references/05-ai-patterns.md: sha256:92dedf667abc0cfde6afc1a0d7a09eea3a091fc2c231f8e7fd70b694ae098b44
-  .claude/skills/ui-design/SKILL.md: sha256:d74005597c3e0fa7ee3cc3d3941873f30421daeae651d124f6807d040ac65e89
-  .claude/skills/ui-design/agents/openai.yaml: sha256:aea4eaf83e0ab74b92eae3143ff70e2b681673cd288544e2ac83e39f6bc96d27
-  .claude/skills/ui-design/references/ui-review.md: sha256:efa3d40ff8f76d850d4bed5d2367259941c02379e47ca85b8aaee1c65518347b
-  .codex/agents/impeccable-ui-designer.toml: sha256:267f5c60889221a98cc0016e628c0e027e5b1544b5249f8abfba12a4b0deef6d
+  .claude/skills/ui-design/SKILL.md: sha256:2760a63dd14ceef897c6cf38df87f24420b2d0d5662972cb331b1e9024df6844
+  .claude/skills/ui-design/agents/openai.yaml: sha256:0903c5d1c67a30d364db76cd079de3d12aaa020d0ac9f93cb78cd71f04d5b701
+  .claude/skills/ui-design/references/DESIGN.template.md: sha256:4f4ddfccc595a0f96726cd9b786fe0a55423a2ffdf0db2aa85008e151cb90714
+  .claude/skills/ui-design/references/ui-review.md: sha256:e8d22cdc2b7022023e68e3873ac8824e9cc4c71964314941ff685c0bbad64827
   .codex/agents/subtractive-brake.toml: sha256:2a5a3a1729c67fb0d212b6d71e6e4d1c378ca33e597c3c30cb03851cba153e02
