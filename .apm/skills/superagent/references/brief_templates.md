@@ -158,6 +158,7 @@ FIX R<n> DONE
 ## 輸出與完成標記
 - 報告寫至：`<report-ui-review-r<n>.md 絕對路徑>`（須寫明受測 Commit SHA、依比對清單填寫各狀態逐項比對表、截圖路徑、`pass` 及發現的 P0–P2）。
 - 最後一行必須單獨寫上判定：`VERDICT: PASS` 或 `VERDICT: FAIL`。
+- **無法審查**（工具打不開，或受測網址完全沒有回應）：報告寫明試過的方法和錯誤訊息，不寫 `VERDICT`，用 `post --kind ask` 回報 Router，不發 `done`。Router 排除原因後回 `answer`，由同一位從頭審查；這位審查者已結束時，關閉後在同一輪另派一位。
 ```
 
 ---
