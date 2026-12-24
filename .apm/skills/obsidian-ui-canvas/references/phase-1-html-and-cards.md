@@ -3,6 +3,7 @@
 - **Zero external URLs**: Inline all CSS, JS, and SVGs; forbid any `http://` or `https://` asset links.
 - **Viewport reset**: Set `html, body { margin: 0; padding: 0; box-sizing: border-box; overflow-x: hidden; }`.
 - **Conditional interactivity**: Add interactivity **only** where clicks genuinely update content/state (pre-generate deterministic state combinations). Keep decorative controls non-interactive; never add fake tabs that only change highlight color.
+- **Design tokens only**: When the project has a `DESIGN.md`, `base`, variants, and `v<N>.html` use only the colors, fonts, radii, and spacing it defines, including hover and focus states. If an option needs any other value, leave it out of the prototype and list it in `feedback.md` under `## 未確認項目` for the user to decide. Before showing prototypes, run the Pre-Delivery Checklist in `phase-3-board-and-verify.md`.
 - **Prototype-only controls**: Mark any control that exists only for prototype demonstration and will not exist in the product with `data-proto-only`.
 - **Single-decision dimension**: Each group changes **only ONE design decision** while keeping all other regions identical to `base`. Name the scope and exclusions explicitly (e.g., `② 摘要放哪些資訊（不含按鈕）`).
 

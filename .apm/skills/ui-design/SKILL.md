@@ -13,13 +13,13 @@ A thin wrapper. impeccable owns routing, modes, direction choice, `concept-seed`
 
 ## Route
 
-**Interactive scoped fixes, inline or delegated:** Before editing, offer 2–3 concrete options and name the recommended Impeccable command (e.g. `/impeccable distill`). Ask the user to choose and wait. Only the user can confirm a choice. Skip this step for an already confirmed choice or an explicit unattended request.
+**Interactive scoped fixes:** Before editing, offer 2–3 concrete options and name the recommended Impeccable command (e.g. `/impeccable distill`). Ask the user to choose and wait. Only the user can confirm a choice. Skip this step for an already confirmed choice or an explicit unattended request.
 
 **Canvas prototype review (optional, Interactive only):** Only when the user is present (Interactive) and the task is a new page with undecided layout, a single-page redesign with undecided layout, or a `NEEDS_DECISION` requiring side-by-side comparison, run `obsidian-ui-canvas` first instead of impeccable's decision page. Skip completely for explicit small fixes, already-confirmed directions, Autonomous mode, or when the user is absent (preserving existing behavior); if the user does not have Obsidian or prefers not to use it, follow impeccable's original workflow.
-After finalization, return to the original route carrying `v<N>.html` and `feedback.md` as the user's confirmed choices—Route 1 (main conversation with impeccable) for new pages and redesigns, Route 2 (`impeccable-ui-designer`) for small-scope tasks—following `v<N>.html` for structure and interactions and the project's `DESIGN.md` for visual styling.
+After finalization, return to the original route carrying `v<N>.html` and `feedback.md` as the user's confirmed choices—Route 1 (main conversation with impeccable) for new pages and redesigns, Route 2 for small-scope tasks—following `v<N>.html` for structure and interactions and the project's `DESIGN.md` for visual styling.
 
 1. **Redesign, new page, direction choice, or live variants: inline, in this session.** Run `ui-design` inline in the main conversation. Load impeccable (Claude Code: Skill `impeccable` or `impeccable:impeccable`; Codex: `$impeccable`; Pi: `/skill:impeccable`) and let it run natively with the user: decision page, `live`, `generate`. For a new visual world or a project without `DESIGN.md`, let impeccable lock `DESIGN.md` first. When the project has no `DESIGN.md`, use `references/DESIGN.template.md` as the starting template. Only when the user explicitly said not to ask or is away, take impeccable's dealt lead without serving the page and log it under `Unattended Decisions`. After locking `DESIGN.md` on a full-page redesign, recommend starting a fresh conversation before handing implementation to `superagent`.
-2. **Scoped fix inside an existing system (e.g., button spacing): subagent.** Delegate to `impeccable-ui-designer` (Claude Code: Agent tool; Codex: the custom agent; Pi with `@tintinweb/pi-subagents`: `run_in_background: false`), loading `ui-design-vocabulary` on demand without altering `DESIGN.md`. Brief: the request verbatim, target files, Must-Keep features, any confirmed choice, and `Interactive` (default) or `Autonomous` (only when the user said not to ask). Relay `NEEDS_DECISION` with options and command intact. Without subagents, run impeccable inline under the same guardrails.
+2. **Scoped fix inside an existing system (e.g., button spacing).** Load impeccable as in Route 1 and make the fix in this session, loading `ui-design-vocabulary` on demand without altering `DESIGN.md`. In a worker or subagent that cannot reach the user, an open choice stops the work before any write: return `NEEDS_DECISION` with the question, the options, and the recommended command. When the user said not to ask, proceed and log each choice under `Unattended Decisions`.
 
 ## Guardrails (both routes)
 
@@ -29,6 +29,7 @@ After finalization, return to the original route carrying `v<N>.html` and `feedb
    Only for full pages, cross-component changes or explicit review requests, have the implementer run one `impeccable-finish-reviewer` pass with color and grayscale captures saved in `.impeccable/review/`. Use `/impeccable critique` only if unavailable. Fix material findings once. Count upstream review toward this limit.
 4. **Host platforms win.** Shopify Polaris, iOS, Android, or a committed in-house design system keeps its native controls and conventions.
 5. **Never fabricate.** No invented testimonials, logos, metrics, or product claims; label mock data; ask before replacing factual copy.
+6. **Stay inside the project.** Install nothing persistent, and run impeccable's nested agents in the foreground.
 
 ## Design Review vs. User-Visible Acceptance
 
@@ -41,4 +42,4 @@ For `--user-visible` Stages in `superagent`, `.impeccable/review/` is design-onl
 
 ## Install
 
-impeccable: `npx impeccable install --providers=claude,codex`. Subagent: `/plugin install skills@coding-agent-toolkit` in Claude Code; Codex reads `.codex/agents/impeccable-ui-designer.toml`.
+impeccable: `npx impeccable install --providers=claude,codex`.

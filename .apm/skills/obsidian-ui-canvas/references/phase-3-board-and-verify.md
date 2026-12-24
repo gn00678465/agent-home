@@ -25,5 +25,6 @@ Upon finalization, `feedback.md` must contain two sections with fixed headings:
 ## Pre-Delivery Checklist
 
 - [ ] Headless Chrome screenshot every new variant at `WxH` to check clipping, whitespace, and wrapping (run click smoke test **only** on interactive variants). Headless Chrome screenshots of prototypes only verify the prototype and cannot serve as acceptance evidence for the real environment.
+- [ ] When the project has a `DESIGN.md`, every color in the prototypes is defined there: search the HTML for hex, `rgb()`, `hsl()`, and `oklch()` values and compare each one.
 - [ ] Zero `http(s)://` URLs in HTML; groups fully enclose child cards with no overlap against user nodes.
 - [ ] Parsed JSON valid, IDs unique, and user notes + `styleAttributes` preserved verbatim.

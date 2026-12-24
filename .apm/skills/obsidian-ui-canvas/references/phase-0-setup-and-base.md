@@ -17,7 +17,6 @@
 ## Base, Viewports & Requirement Changes
 
 - **HTML and card sizing**: Before building `base`, read the HTML, sizing, and card format rules in `references/phase-1-html-and-cards.md`; they apply to `base` cards too.
-- **Design tokens (`DESIGN.md`)**: When the project has a `DESIGN.md`, derive colors, typography, border radius, and spacing for `base` and subsequent prototypes from it.
 - **Viewport scope check**: Before building `base`, confirm target devices if unspecified: Desktop (`1440px`), Mobile (`390px`), or Both (stack `base-desktop.html` and `base-mobile.html` vertically; never cram both into one fixed-width iframe).
 - **Multi-state & immutability**: Stack sibling screen states (`prototypes/base-<state>.html`) vertically below `base.html`. Write `base` files **once** in Phase 0; never overwrite or regenerate them.
 - **Full premise invalidation** (e.g., RBAC → PBAC): Freeze/archive the old `<task-slug>/`, start a new `<task-slug>/` from Phase 0, and scan `UI-Review/` (`rg -l`) for stale terms to locate impacted pages.
