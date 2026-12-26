@@ -502,13 +502,15 @@ def orca_sessions(repo: Repo) -> tuple[dict[str, Any], list[str]]:
         if known & {a.get("address"), a.get("paneKey")} - {None}:
             continue
         stamp = a.get("updatedAt")
+        sid = f"orca_session_id:{a['orcaSessionId']}" if a.get("orcaSessionId") else None
         title = " ".join(str(a.get("conversationName") or a.get("taskTitle") or "").split())
         found.append({"agent": a.get("agentType") or "?", "state": a.get("state") or "?", "title": title[:80] or "（沒有標題）",
-                      "path": r["path"], "session": a.get("address") or f"orca_session_id:{a.get('orcaSessionId')}",
+                      "path": r["path"], "session": a.get("address") or sid,
                       "updated_at": iso_str(datetime.fromtimestamp(stamp / 1000, timezone.utc)) if stamp else None})
     payload.update(unregistered=found, notes=notes)
     lines = [f"Orca 上這個專案有 {len(agents)} 個 session，沒登記在 superagent 的有 {len(found)} 個"
              + ("（done 是這一輪做完，session 還在）：" if found else "。")]
-    lines += [f"  {s['agent']} | {s['state']} | 更新 {s['updated_at'] or '-'} | {s['title']} | {s['path']} | {s['session']}"
+    lines += [f"  {s['agent']} | {s['state']} | 更新 {s['updated_at'] or '-'} | {s['title']} | {s['path']} | "
+              f"{s['session'] or '還沒有 session ID'}"
               for s in found]
     return payload, lines + [f"  注意：{n}" for n in notes]

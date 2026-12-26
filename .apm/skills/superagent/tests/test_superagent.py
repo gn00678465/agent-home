@@ -1422,6 +1422,11 @@ class BoardOrca(Base):
         self.assertIn("orca_session_id:s-pi", text)
         self.assertIn("Missing config", text)
 
+    def test_session_without_an_id_yet_is_still_listed(self) -> None:
+        # Orca gives a terminal agent no ID until it first reports.
+        self.ps(self.workspace(self.proj, orca_agent("x", "pi", address=None, orcaSessionId=None)))
+        self.assertRegex(self.board()[0], r"pi \| done \| .*還沒有 session ID")
+
     def test_scope_is_the_project_and_its_worktrees(self) -> None:
         other = Path(self.tmp.name) / "other"
         self.ps(self.workspace(self.proj, orca_agent("s-main")), self.workspace(other / "wt", orca_agent("s-wt")),
