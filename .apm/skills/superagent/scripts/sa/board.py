@@ -23,6 +23,7 @@ from .store import SCRIPT, Repo, home_env_argv, iso_str, runner_argv, stage_phas
 
 # Budget for all of one `board` call's Orca queries together.
 ORCA_QUERY_SEC = 10.0
+LIVENESS = {"online": "在線", "disconnected": "斷線", "unknown": "狀態不明"}
 
 
 class EscalationRequiredError(Exception):
@@ -405,6 +406,9 @@ def _orca_json(args: list[str], deadline: float) -> dict[str, Any]:
     exe = adaptor.bin()
     if not exe:
         raise RuntimeError("找不到 orca 指令")
+    # Even a query killed at once costs about a second on Windows, once per registered worker.
+    if time.monotonic() >= deadline:
+        raise RuntimeError("沒有查詢（逾時預算用完）")
     # Not run_cmd: after its timeout it still waits for the pipes to close, and orca's child process can hold them open.
     with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
         try:
@@ -465,6 +469,43 @@ def _orca_workspaces(project: Path, deadline: float) -> tuple[list[dict[str, Any
     return [r for r in rows if r in mine or r.get("repoId") in repos], notes
 
 
+def _text(value: Any) -> str | None:
+    return value if isinstance(value, str) and value else None
+
+
+def _orca_refs(agent: dict[str, Any]) -> set[str]:
+    return {ref for ref in (_text(agent.get("address")), _text(agent.get("paneKey"))) if ref}
+
+
+def _orca_time(ms: Any) -> str | None:
+    try:
+        return None if isinstance(ms, bool) else iso_str(datetime.fromtimestamp(ms / 1000, timezone.utc))
+    except (TypeError, ValueError, OverflowError, OSError):
+        return None
+
+
+def _orca_liveness(agents: list[dict[str, Any]], deadline: float) -> tuple[list[str], list[str]]:
+    """Each agent's LIVENESS key, plus notes. Only Orca's own evidence counts, either way; the rest is unknown.
+
+    `worktree ps` flags what is running: a connected terminal, or a chat whose process Orca holds. A missing flag or
+    address does not prove the opposite, so a terminal is disconnected only when `terminal list` says it exited.
+    """
+    alive = [a.get("hasLivePty") is True or a.get("structuredHostOwned") is True for a in agents]
+    verdicts: dict[str, Any] = {}
+    notes = []
+    if not all(up or _text(a.get("address")) for up, a in zip(alive, agents)):  # an exited terminal has no address
+        try:
+            terminals = _orca_json(["terminal", "list", "--limit", "1000"], deadline).get("terminals")
+            if not isinstance(terminals, list):
+                raise RuntimeError("`orca terminal list` 的輸出格式不符")
+            verdicts = {f"{t.get('tabId')}:{t.get('leafId')}": t.get("verdict") for t in terminals if isinstance(t, dict)}
+        except RuntimeError as exc:
+            notes.append(f"查不到終端機是否還連著：{exc}")
+    known = {"live": "online", "exited": "disconnected"}
+    return ["online" if up else known.get(str(verdicts.get(str(a.get("paneKey")))), "unknown")
+            for up, a in zip(alive, agents)], notes
+
+
 def orca_sessions(repo: Repo) -> tuple[dict[str, Any], list[str]]:
     """Sessions Orca holds for this project that superagent did not register, as (payload, printed lines).
 
@@ -481,6 +522,10 @@ def orca_sessions(repo: Repo) -> tuple[dict[str, Any], list[str]]:
         payload["error"] = "Orca 沒有登記這個專案路徑"
         return payload, [f"Orca 沒有登記這個專案路徑（{repo.project}），查不到它的 session，不能當成沒有。",
                          *(f"  注意：{n}" for n in notes)]
+    listed = [(r, a) for r in rows for a in r["agents"]]
+    agents = [(r, a) for r, a in listed if isinstance(a, dict)]
+    if len(agents) < len(listed):
+        notes.append(f"略過 {len(listed) - len(agents)} 筆 session，Orca 給的格式不符")
     # Loaded after the query, so a worker dispatched in between is not mistaken for an unregistered session.
     members = repo.load_members()
     router = members.get("router") or {}
@@ -488,6 +533,10 @@ def orca_sessions(repo: Repo) -> tuple[dict[str, Any], list[str]]:
     if any(str(ref).startswith("structworker_") for ref in known):
         # An Orca chat's handle appears nowhere in `worktree ps`.
         notes.append("Router 是 Orca chat，對不出是哪個 session，它可能也列在這裡")
+    others = [(r, a) for r, a in agents if not known & _orca_refs(a)]
+    # Before the workers, whose queries can use up the budget.
+    liveness, unclear = _orca_liveness([a for _, a in others], deadline)
+    notes += unclear
     for w in (members.get("workers") or {}).values():
         if w.get("ade") != "orca" or w.get("status") == "closed" or not w.get("backend_ref"):
             continue
@@ -495,22 +544,23 @@ def orca_sessions(repo: Repo) -> tuple[dict[str, Any], list[str]]:
             show = _orca_json(["orchestration", "worker-show", "--dispatch", str(w["backend_ref"]), "--full"], deadline)
             known.add((show.get("dispatch") or {})["assigneePaneKey"])
         except (RuntimeError, KeyError) as exc:
-            notes.append(f"對不出已登記的 worker {w.get('id')} 是哪個 session（{exc}），它可能也列在這裡")
-    agents = [(r, a) for r in rows for a in r["agents"]]
+            notes.append(f"對不出已登記的 worker {w.get('id')} 是哪個 session：{exc}。它可能也列在這裡")
     found = []
-    for r, a in agents:
-        if known & {a.get("address"), a.get("paneKey")} - {None}:
+    for (r, a), live in zip(others, liveness):
+        if known & _orca_refs(a):
             continue
-        stamp = a.get("updatedAt")
         sid = f"orca_session_id:{a['orcaSessionId']}" if a.get("orcaSessionId") else None
         title = " ".join(str(a.get("conversationName") or a.get("taskTitle") or "").split())
-        found.append({"agent": a.get("agentType") or "?", "state": a.get("state") or "?", "title": title[:80] or "（沒有標題）",
-                      "path": r["path"], "session": a.get("address") or sid,
-                      "updated_at": iso_str(datetime.fromtimestamp(stamp / 1000, timezone.utc)) if stamp else None})
+        found.append({"agent": a.get("agentType") or "?", "state": a.get("state") or "?", "liveness": live,
+                      "title": title[:80] or "（沒有標題）", "path": r["path"], "session": _text(a.get("address")) or sid,
+                      "updated_at": _orca_time(a.get("updatedAt"))})
     payload.update(unregistered=found, notes=notes)
+    counts = "、".join(f"{label} {sum(s['liveness'] == key for s in found)}" for key, label in LIVENESS.items())
     lines = [f"Orca 上這個專案有 {len(agents)} 個 session，沒登記在 superagent 的有 {len(found)} 個"
-             + ("（done 是這一輪做完，session 還在）：" if found else "。")]
-    lines += [f"  {s['agent']} | {s['state']} | 更新 {s['updated_at'] or '-'} | {s['title']} | {s['path']} | "
-              f"{s['session'] or '還沒有 session ID'}"
+             + (f"：{counts}（working、done 是最後一次回報的進度，不代表在線）" if found else "。")]
+    lines += [f"  {s['agent']} | {s['state']} | {LIVENESS[s['liveness']]} | 更新 {s['updated_at'] or '-'} | {s['title']} | "
+              f"{s['path']} | {s['session'] or '還沒有 session ID'}"
               for s in found]
+    if any(s["liveness"] == "unknown" for s in found):
+        lines.append("  狀態不明：Orca 沒有說它在線，也沒有說它斷線，不能當成還在。")
     return payload, lines + [f"  注意：{n}" for n in notes]

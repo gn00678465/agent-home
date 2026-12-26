@@ -1498,6 +1498,60 @@ class BoardOrca(Base):
             self.assert_unknown("逾時")
         self.assertLess(time.monotonic() - t0, 12)
 
+    def test_disconnected_session_is_not_called_online(self) -> None:
+        def terminal(tab: str, **fields: object) -> dict:
+            return orca_agent(tab, address=None, paneKey=f"{tab}:leaf", **fields)
+
+        self.ps(self.workspace(self.proj, orca_agent("pty", address="term_1", paneKey="pty:leaf", hasLivePty=True),
+                               orca_agent("chat", structuredHostOwned=True), orca_agent("idle-chat"),
+                               terminal("exited"), terminal("exited-mid-turn", state="working"), terminal("reattached"),
+                               terminal("unverifiable"), terminal("unlisted")))
+        self.reply("terminal list", json.dumps({"ok": True, "result": {"terminals": [None, *(
+            {"tabId": tab, "leafId": "leaf", "connected": verdict == "live", "verdict": verdict}
+            for tab, verdict in (("exited", "exited"), ("exited-mid-turn", "exited"), ("reattached", "live"),
+                                 ("unverifiable", "unverifiable")))]}}))
+        text, orca = self.board()
+        self.assertEqual({s["session"].split(":")[1] if ":" in s["session"] else s["session"]: s.get("liveness")
+                          for s in orca["unregistered"]},
+                         {"term_1": "online", "chat": "online", "reattached": "online", "exited": "disconnected",
+                          "exited-mid-turn": "disconnected", "idle-chat": "unknown", "unverifiable": "unknown",
+                          "unlisted": "unknown"})
+        self.assertRegex(text, r"沒登記.*8 個.*在線 3、斷線 2、狀態不明 3")
+        self.assertRegex(text, r"claude \| done \| 斷線 \| .*orca_session_id:exited\n")
+        self.assertNotIn("session 還在", text)
+        self.assertRegex(text, r"狀態不明：.*不能當成還在")
+        # Without an answer about the terminals, nothing says those sessions are gone either.
+        self.reply("terminal list", "", exit=1)
+        text, orca = self.board()
+        self.assertEqual({s.get("liveness") for s in orca["unregistered"] if "exited" in s["session"]}, {"unknown"})
+        self.assertRegex(text, r"注意：.*終端機.*結束碼 1")
+
+    def test_malformed_agent_does_not_stop_the_board(self) -> None:
+        stamps = ["yesterday", float("nan"), 1e30, True, [1]]
+        self.ps(self.workspace(self.proj, None, "x", orca_agent("s-pi", "pi"), orca_agent("s-odd", address=["a"], paneKey={}),
+                               *(orca_agent(f"s-{i}", updatedAt=v) for i, v in enumerate(stamps))))
+        text, orca = self.board("--all")
+        self.assertIn("'own-demo' | board #0", text)
+        self.assertRegex(text, r"注意：.*2 筆.*格式不符")
+        self.assertRegex(text, r"沒登記.*7 個")
+        at = {s["session"]: s["updated_at"] for s in orca["unregistered"]}
+        self.assertTrue(at["orca_session_id:s-pi"])
+        self.assertEqual([at[f"orca_session_id:s-{i}"] for i in range(len(stamps))], [None] * len(stamps))
+
+    def test_workers_left_after_the_budget_are_not_queried(self) -> None:
+        for wid in ("w1", "w2", "w3", "w4"):
+            self.add_worker(wid, ade="orca")
+        self.ps(self.workspace(self.proj, orca_agent("s-pi", "pi")))
+        self.reply("orchestration worker-show", hang=True)
+        with mock.patch("sa.board.ORCA_QUERY_SEC", 3.0):
+            text, orca = self.board()
+        self.assertEqual([s["session"] for s in orca["unregistered"]], ["orca_session_id:s-pi"])
+        self.assertRegex(text, r"w1.*逾時，上限")
+        for wid in ("w2", "w3", "w4"):
+            self.assertRegex(text, rf"{wid}.*沒有查詢（逾時預算用完）")
+        calls = (self.bin / "calls.log").read_text(encoding="utf-8")
+        self.assertEqual(calls.count("worker-show"), 1)
+
     def test_partial_answers_are_marked(self) -> None:
         self.ps(self.workspace(Path(self.tmp.name) / "other", orca_agent("s-other")))
         text, orca = self.board()
