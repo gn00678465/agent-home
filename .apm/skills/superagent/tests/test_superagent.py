@@ -54,6 +54,10 @@ class Base(unittest.TestCase):
         hc_send = mock.patch("sa.adaptors.hc_adaptor.HcAdaptor.send", return_value={"sent": False, "stderr": "hc send disabled in tests"})
         hc_send.start()
         self.addCleanup(hc_send.stop)
+        # `board` asks Orca; tests never reach this machine's real one. BoardOrca puts the query back over a fake orca.
+        self.orca_off = mock.patch("sa.board._orca_json", side_effect=RuntimeError("orca disabled in tests"), create=True)
+        self.orca_off.start()
+        self.addCleanup(self.orca_off.stop)
         self.run_cli("init", "--use-defaults")
         self.run_cli("stage-new", "--stage", "s1", "--goal", "g", "--base", "HEAD")
         self.repo = Repo(self.proj)
@@ -1343,6 +1347,162 @@ class LocalDoneCheck(Base):
             0,
         )
         self.assertEqual(self.repo.load_members()["workers"]["brief-w"]["status"], "ready")
+
+
+FAKE_ORCA = """
+import json, pathlib, subprocess, sys
+here = pathlib.Path(__file__).parent
+with (here / "calls.log").open("a", encoding="utf-8") as fh:
+    fh.write(" ".join(sys.argv[1:]) + "\\n")
+sys.stdout.reconfigure(encoding="utf-8")
+reply = json.loads((here / "reply.json").read_text(encoding="utf-8")).get(" ".join(sys.argv[1:3]), {"exit": 1, "out": ""})
+if reply.get("hang"):
+    subprocess.run([sys.executable, "-c", "import time; time.sleep(20)"])  # a grandchild that keeps the pipes open
+print(reply["out"])
+sys.exit(reply.get("exit", 0))
+"""
+
+
+def orca_agent(sid: str, agent: str = "claude", **fields: object) -> dict:
+    return {"paneKey": f"pane-{sid}", "address": f"orca_session_id:{sid}", "orcaSessionId": sid, "agentType": agent,
+            "state": "done", "conversationName": f"title {sid}", "updatedAt": 1797732579334, **fields}
+
+
+class BoardOrca(Base):
+    """`board` lists the sessions Orca holds for the project that superagent never registered."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.orca_off.stop()
+        self.bin = Path(self.tmp.name) / "bin"
+        self.bin.mkdir()
+        (self.bin / "fake.py").write_text(FAKE_ORCA, encoding="utf-8")
+        exe = self.bin / ("orca.cmd" if os.name == "nt" else "orca")
+        exe.write_text(f'@"{sys.executable}" "{self.bin / "fake.py"}" %*\n' if os.name == "nt"
+                       else f'#!/bin/sh\nexec "{sys.executable}" "{self.bin / "fake.py"}" "$@"\n', encoding="utf-8")
+        exe.chmod(0o755)
+        self.use_orca(str(exe))
+        self.replies: dict[str, dict] = {}
+
+    def use_orca(self, command: str) -> None:
+        env = mock.patch.dict(os.environ, {"ORCA_CLI_COMMAND": command})
+        env.start()
+        self.addCleanup(env.stop)
+
+    def workspace(self, path: Path | str, *agents: dict, repo: str = "r1", kind: str = "git") -> dict:
+        return {"workspaceKind": kind, "repoId": repo, "path": str(path), "agents": list(agents)}
+
+    def ps(self, *rows: dict, **result: object) -> None:
+        self.reply("worktree ps", json.dumps({"ok": True, "result": {"worktrees": list(rows), "truncated": False, **result}}))
+
+    def reply(self, command: str, out: str = "", **how: object) -> None:
+        self.replies[command] = {"out": out, **how}
+        (self.bin / "reply.json").write_text(json.dumps(self.replies), encoding="utf-8")
+
+    def board(self, *extra: str, code: int = 0) -> tuple[str, dict]:
+        out = Path(self.tmp.name) / "board.json"
+        out.unlink(missing_ok=True)
+        text = io.StringIO()
+        with contextlib.redirect_stdout(text), contextlib.redirect_stderr(text):
+            self.assertEqual(self.run_cli("board", "--output", str(out), *extra), code)
+        return text.getvalue(), json.loads(out.read_text(encoding="utf-8")).get("orca", {}) if out.exists() else {}
+
+    def test_unregistered_session_is_listed(self) -> None:
+        self.ps(self.workspace(self.proj, orca_agent("s-pi", "pi", conversationName="確認 ego lite\n使用方式")))
+        text, orca = self.board("--all")
+        self.assertRegex(text, r"沒登記.*1 個")
+        self.assertRegex(text, r"pi \| done \| .*確認 ego lite 使用方式.*orca_session_id:s-pi")
+        self.assertEqual([s["session"] for s in orca["unregistered"]], ["orca_session_id:s-pi"])
+
+    def test_listed_even_when_the_project_was_never_initialized(self) -> None:
+        self.repo.config.unlink()
+        self.repo.members.unlink()
+        self.ps(self.workspace(self.proj, orca_agent("s-pi", "pi")))
+        text, _ = self.board(code=1)
+        self.assertIn("orca_session_id:s-pi", text)
+        self.assertIn("Missing config", text)
+
+    def test_scope_is_the_project_and_its_worktrees(self) -> None:
+        other = Path(self.tmp.name) / "other"
+        self.ps(self.workspace(self.proj, orca_agent("s-main")), self.workspace(other / "wt", orca_agent("s-wt")),
+                self.workspace(other, orca_agent("s-other"), repo="r2"))
+        self.assertEqual({s["session"] for s in self.board()[1]["unregistered"]},
+                         {"orca_session_id:s-main", "orca_session_id:s-wt"})
+        # Every folder workspace of one Orca group shares a repoId, so only the path ties it to the project.
+        self.ps(self.workspace(self.proj, orca_agent("s-main"), kind="folder-workspace"),
+                self.workspace(other, orca_agent("s-other"), kind="folder-workspace"))
+        self.assertEqual([s["session"] for s in self.board()[1]["unregistered"]], ["orca_session_id:s-main"])
+
+    def test_registered_router_and_worker_are_left_out(self) -> None:
+        self.add_worker("w1", ade="orca")
+        self.add_worker("w2", ade="orca")
+        with self.repo.lock():
+            m = self.repo.load_members()
+            m["router"].update(ade="orca", ref="term_router")
+            m["workers"]["w1"]["backend_ref"] = "ctx_1"
+            m["workers"]["w2"]["status"] = "closed"
+            self.repo.save_members(m)
+        self.ps(self.workspace(self.proj, orca_agent("s-router", address="term_router"), orca_agent("s-w1")))
+        self.reply("orchestration worker-show",
+                   json.dumps({"ok": True, "result": {"dispatch": {"assigneePaneKey": "pane-s-w1"}}}))
+        text, orca = self.board()
+        self.assertEqual((orca["error"], orca["unregistered"], orca["notes"]), (None, [], []))
+        self.assertRegex(text, r"沒登記.*0 個")
+        self.assertIn("2 個", text)  # what Orca did list, so a zero can be told from an empty answer
+        # A worker that cannot be matched may be in the list; say so instead of passing it off as unregistered.
+        self.reply("orchestration worker-show", "", exit=1)
+        text, orca = self.board()
+        self.assertEqual([s["session"] for s in orca["unregistered"]], ["orca_session_id:s-w1"])
+        self.assertRegex(text, r"w1.*可能也列在")
+        with self.repo.lock():
+            m = self.repo.load_members()
+            m["router"]["ref"] = "structworker_1"
+            self.repo.save_members(m)
+        self.assertRegex(self.board()[0], r"Router.*可能也列在")
+        calls = {" ".join(ln.split()[:2]) for ln in (self.bin / "calls.log").read_text(encoding="utf-8").splitlines()}
+        self.assertEqual(calls, {"worktree ps", "orchestration worker-show"})  # read-only queries only
+
+    def assert_unknown(self, reason: str) -> None:
+        text, orca = self.board("--all")
+        self.assertRegex(text, rf"無法查詢 Orca（.*{reason}.*）")
+        self.assertNotRegex(text, r"沒登記.*\d+ 個")
+        self.assertIsNone(orca["unregistered"])
+        self.assertRegex(orca["error"], reason)
+        self.assertIn("'own-demo' | board #0", text)  # the registry part still prints
+
+    def test_failed_query_is_reported_as_unknown(self) -> None:
+        self.reply("worktree ps", json.dumps({"ok": False, "error": {"message": "runtime is not reachable"}}), exit=1)
+        self.assert_unknown("runtime is not reachable")
+        self.reply("worktree ps", "", exit=3)
+        self.assert_unknown("結束碼 3")
+        for out in ("not json", "[]", '{"ok": true, "result": {}}', '{"ok": true, "result": {"worktrees": [{"path": "x"}]}}'):
+            self.reply("worktree ps", out)
+            self.assert_unknown("格式")
+
+    def test_missing_cli_is_reported_as_unknown(self) -> None:
+        self.use_orca(str(self.bin / "no-such-orca"))
+        self.assert_unknown("no-such-orca")
+        os.environ.pop("ORCA_CLI_COMMAND")
+        with mock.patch("sa.adaptors.orca_adaptor.shutil.which", return_value=None):
+            self.assert_unknown("找不到 orca")
+
+    def test_hung_query_times_out_and_is_reported_as_unknown(self) -> None:
+        self.reply("worktree ps", hang=True)
+        with mock.patch("sa.board.ORCA_QUERY_SEC", 1.5, create=True):
+            t0 = time.monotonic()
+            self.assert_unknown("逾時")
+        self.assertLess(time.monotonic() - t0, 12)
+
+    def test_partial_answers_are_marked(self) -> None:
+        self.ps(self.workspace(Path(self.tmp.name) / "other", orca_agent("s-other")))
+        text, orca = self.board()
+        self.assertRegex(text, r"Orca 沒有登記這個專案路徑")
+        self.assertNotRegex(text, r"沒登記.*\d+ 個")
+        self.assertIsNone(orca["unregistered"])
+        self.ps(self.workspace(self.proj), truncated=True, hostScope={"hostIds": ["local"], "omittedHostIds": ["ssh:box"]})
+        text, orca = self.board()
+        self.assertIn("清單不完整", text)
+        self.assertIn("ssh:box", text)
 
 
 class BoardView(Base):

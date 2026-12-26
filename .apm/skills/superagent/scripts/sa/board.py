@@ -2,14 +2,27 @@
 
 from __future__ import annotations
 
+import contextlib
+import json
+import os
 import re
+import subprocess
+import sys
+import tempfile
+import time
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
 from .adaptors import ADAPTORS
+from .adaptors.orca_adaptor import OrcaAdaptor
 from .ade import notify
 from .constants import ROUTER, WATCHER
 from .store import SCRIPT, Repo, home_env_argv, iso_str, runner_argv, stage_phase, utc_now
+
+
+# Budget for all of one `board` call's Orca queries together.
+ORCA_QUERY_SEC = 10.0
 
 
 class EscalationRequiredError(Exception):
@@ -383,3 +396,119 @@ def worker_instructions(repo: Repo, wid: str, role: str, brief: Path, report: Pa
         f"   ```\n   {post_ack}\n   ```\n\n"
         f"6. 被通知有新訊息時，先執行 `read` 再繼續。不要直接對使用者說話；交接都經過這些指令。\n"
     )
+
+
+def _orca_json(args: list[str], deadline: float) -> dict[str, Any]:
+    """The `result` of one read-only Orca query. Raises RuntimeError with the reason when there is no usable answer."""
+    adaptor = ADAPTORS["orca"]
+    assert isinstance(adaptor, OrcaAdaptor)
+    exe = adaptor.bin()
+    if not exe:
+        raise RuntimeError("找不到 orca 指令")
+    # Not run_cmd: after its timeout it still waits for the pipes to close, and orca's child process can hold them open.
+    with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
+        try:
+            proc = subprocess.Popen([exe, *args, "--json", "--environment", "local"], stdin=subprocess.DEVNULL,
+                                    stdout=out, stderr=err, start_new_session=True)
+        except OSError as exc:
+            raise RuntimeError(f"無法執行 {exe}：{exc}") from exc
+        try:
+            code = proc.wait(timeout=max(0.1, deadline - time.monotonic()))
+        except subprocess.TimeoutExpired:
+            _kill_tree(proc)
+            raise RuntimeError(f"`orca {' '.join(args[:2])}` 逾時，上限 {ORCA_QUERY_SEC:g} 秒") from None
+        texts = []
+        for fh in (out, err):
+            fh.seek(0)
+            texts.append(fh.read().decode("utf-8", errors="replace").strip())
+    try:
+        doc = json.loads(texts[0])
+    except json.JSONDecodeError:
+        doc = None
+    if code or (isinstance(doc, dict) and doc.get("ok") is False):
+        error = doc.get("error") if isinstance(doc, dict) else None
+        why = (error.get("message") if isinstance(error, dict) else None) or texts[1] or texts[0]
+        raise RuntimeError(f"結束碼 {code}：{' '.join(str(why).split())[:200] or '沒有錯誤訊息'}")
+    if not isinstance(doc, dict) or not isinstance(doc.get("result"), dict):
+        raise RuntimeError(f"`orca {' '.join(args[:2])}` 的輸出格式不符")
+    return doc["result"]
+
+
+def _kill_tree(proc: subprocess.Popen[bytes]) -> None:
+    with contextlib.suppress(OSError, subprocess.TimeoutExpired):
+        if sys.platform == "win32":
+            subprocess.run(["taskkill", "/T", "/F", "/PID", str(proc.pid)], stdin=subprocess.DEVNULL,
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=5.0)
+        else:
+            os.killpg(proc.pid, 9)
+    proc.kill()
+
+
+def _path_key(path: str | Path) -> str:
+    return os.path.normcase(os.path.realpath(path))
+
+
+def _orca_workspaces(project: Path, deadline: float) -> tuple[list[dict[str, Any]], list[str]]:
+    """Orca's rows for the project and the other worktrees of the same repo, plus notes on what the answer leaves out."""
+    result = _orca_json(["worktree", "ps", "--limit", "1000"], deadline)
+    rows = result.get("worktrees")
+    if not isinstance(rows, list) or not all(isinstance(r, dict) and r.get("path") and isinstance(r.get("agents"), list)
+                                             for r in rows):
+        raise RuntimeError("`orca worktree ps` 的輸出格式不符")
+    notes = ["Orca 只回傳部分 workspace，清單不完整"] if result.get("truncated") else []
+    omitted = (result.get("hostScope") or {}).get("omittedHostIds")
+    if omitted:
+        notes.append(f"沒有查到這些主機：{', '.join(map(str, omitted))}")
+    mine = [r for r in rows if _path_key(r["path"]) == _path_key(project)]
+    # Folder workspaces of one Orca group share a repoId, so only a git repoId means "same project".
+    repos = {r.get("repoId") for r in mine if r.get("workspaceKind") == "git"}
+    return [r for r in rows if r in mine or r.get("repoId") in repos], notes
+
+
+def orca_sessions(repo: Repo) -> tuple[dict[str, Any], list[str]]:
+    """Sessions Orca holds for this project that superagent did not register, as (payload, printed lines).
+
+    `unregistered` is None whenever Orca gave no answer for the project: unknown must never read as zero.
+    """
+    deadline = time.monotonic() + ORCA_QUERY_SEC
+    payload: dict[str, Any] = {"error": None, "unregistered": None, "notes": []}
+    try:
+        rows, notes = _orca_workspaces(repo.project, deadline)
+    except RuntimeError as exc:
+        payload["error"] = str(exc)
+        return payload, [f"無法查詢 Orca（{exc}）。這個專案在 Orca 上有沒有其他 session 不明，不能當成沒有。"]
+    if not rows:
+        payload["error"] = "Orca 沒有登記這個專案路徑"
+        return payload, [f"Orca 沒有登記這個專案路徑（{repo.project}），查不到它的 session，不能當成沒有。",
+                         *(f"  注意：{n}" for n in notes)]
+    # Loaded after the query, so a worker dispatched in between is not mistaken for an unregistered session.
+    members = repo.load_members()
+    router = members.get("router") or {}
+    known = {router.get("ref")} if router.get("ade") == "orca" else set()
+    if any(str(ref).startswith("structworker_") for ref in known):
+        # An Orca chat's handle appears nowhere in `worktree ps`.
+        notes.append("Router 是 Orca chat，對不出是哪個 session，它可能也列在這裡")
+    for w in (members.get("workers") or {}).values():
+        if w.get("ade") != "orca" or w.get("status") == "closed" or not w.get("backend_ref"):
+            continue
+        try:
+            show = _orca_json(["orchestration", "worker-show", "--dispatch", str(w["backend_ref"]), "--full"], deadline)
+            known.add((show.get("dispatch") or {})["assigneePaneKey"])
+        except (RuntimeError, KeyError) as exc:
+            notes.append(f"對不出已登記的 worker {w.get('id')} 是哪個 session（{exc}），它可能也列在這裡")
+    agents = [(r, a) for r in rows for a in r["agents"]]
+    found = []
+    for r, a in agents:
+        if known & {a.get("address"), a.get("paneKey")} - {None}:
+            continue
+        stamp = a.get("updatedAt")
+        title = " ".join(str(a.get("conversationName") or a.get("taskTitle") or "").split())
+        found.append({"agent": a.get("agentType") or "?", "state": a.get("state") or "?", "title": title[:80] or "（沒有標題）",
+                      "path": r["path"], "session": a.get("address") or f"orca_session_id:{a.get('orcaSessionId')}",
+                      "updated_at": iso_str(datetime.fromtimestamp(stamp / 1000, timezone.utc)) if stamp else None})
+    payload.update(unregistered=found, notes=notes)
+    lines = [f"Orca 上這個專案有 {len(agents)} 個 session，沒登記在 superagent 的有 {len(found)} 個"
+             + ("（done 是這一輪做完，session 還在）：" if found else "。")]
+    lines += [f"  {s['agent']} | {s['state']} | 更新 {s['updated_at'] or '-'} | {s['title']} | {s['path']} | {s['session']}"
+              for s in found]
+    return payload, lines + [f"  注意：{n}" for n in notes]
