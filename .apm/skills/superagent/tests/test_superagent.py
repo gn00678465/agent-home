@@ -1368,6 +1368,9 @@ def orca_agent(sid: str, agent: str = "claude", **fields: object) -> dict:
             "state": "done", "conversationName": f"title {sid}", "updatedAt": 1797732579334, **fields}
 
 
+LOCAL_ONLY = {"hostIds": ["local"], "omittedHostIds": []}
+
+
 class BoardOrca(Base):
     """`board` lists the sessions Orca holds for the project that superagent never registered."""
 
@@ -1395,11 +1398,13 @@ class BoardOrca(Base):
         return {"workspaceKind": kind, "repoId": repo, "path": str(path), "agents": list(agents)}
 
     def ps(self, *rows: dict, **result: object) -> None:
-        self.reply("worktree ps", json.dumps({"ok": True, "result": {"worktrees": list(rows), "truncated": False, **result}}))
+        self.reply("worktree ps", json.dumps({"ok": True, "result": {"worktrees": list(rows), "truncated": False,
+                                                                    "hostScope": LOCAL_ONLY, **result}}))
 
     def listing(self, kind: str, *rows: object, **result: object) -> None:
         """`orca agent list` or `orca terminal list`; both name a workspace only by its worktreeId."""
-        self.reply(f"{kind} list", json.dumps({"ok": True, "result": {f"{kind}s": list(rows), "truncated": False, **result}}))
+        self.reply(f"{kind} list", json.dumps({"ok": True, "result": {f"{kind}s": list(rows), "truncated": False,
+                                                                       "hostScope": LOCAL_ONLY, **result}}))
 
     def reply(self, command: str, out: str = "", **how: object) -> None:
         self.replies[command] = {"out": out, **how}
@@ -1416,7 +1421,7 @@ class BoardOrca(Base):
     def test_unregistered_session_is_listed(self) -> None:
         self.ps(self.workspace(self.proj, orca_agent("s-pi", "pi", conversationName="確認 ego lite\n使用方式")))
         text, orca = self.board("--all")
-        self.assertRegex(text, r"沒登記.*1 個")
+        self.assertIn("1 個沒對上 superagent 的登記", text)
         self.assertRegex(text, r"pi \| done \| .*確認 ego lite 使用方式.*orca_session_id:s-pi")
         self.assertEqual([s["session"] for s in orca["unregistered"]], ["orca_session_id:s-pi"])
 
@@ -1458,8 +1463,8 @@ class BoardOrca(Base):
                    json.dumps({"ok": True, "result": {"dispatch": {"assigneePaneKey": "pane-s-w1"}}}))
         text, orca = self.board()
         self.assertEqual((orca["error"], orca["unregistered"], orca["notes"]), (None, [], []))
-        self.assertRegex(text, r"沒登記.*0 個")
-        self.assertIn("2 個", text)  # what Orca did list, so a zero can be told from an empty answer
+        self.assertIn("0 個沒對上", text)
+        self.assertIn("看到 2 個", text)  # what Orca did list, so a zero can be told from an empty answer
         # A worker that cannot be matched may be in the list; say so instead of passing it off as unregistered.
         self.reply("orchestration worker-show", "", exit=1)
         text, orca = self.board()
@@ -1477,7 +1482,7 @@ class BoardOrca(Base):
     def assert_unknown(self, reason: str) -> None:
         text, orca = self.board("--all")
         self.assertRegex(text, rf"無法查詢 Orca（.*{reason}.*）")
-        self.assertNotRegex(text, r"沒登記.*\d+ 個")
+        self.assertNotRegex(text, r"看到 \d+ 個|\d+ 個沒對上")
         self.assertIsNone(orca["unregistered"])
         self.assertRegex(orca["error"], reason)
         self.assertIn("'own-demo' | board #0", text)  # the registry part still prints
@@ -1523,7 +1528,7 @@ class BoardOrca(Base):
                          {"term_1": "online", "chat": "online", "reattached": "online", "exited": "disconnected",
                           "exited-mid-turn": "disconnected", "idle-chat": "unknown", "unverifiable": "unknown",
                           "unlisted": "unknown"})
-        self.assertRegex(text, r"沒登記.*8 個.*在線 3、斷線 2、狀態不明 3")
+        self.assertRegex(text, r"看到 8 個.*在線 3、斷線 2、狀態不明 3")
         self.assertRegex(text, r"claude \| done \| 斷線 \| .*orca_session_id:exited\n")
         self.assertNotIn("session 還在", text)
         self.assertRegex(text, r"狀態不明：.*不能當成還在")
@@ -1540,7 +1545,7 @@ class BoardOrca(Base):
         text, orca = self.board("--all")
         self.assertIn("'own-demo' | board #0", text)
         self.assertRegex(text, r"注意：.*2 筆.*格式不符")
-        self.assertRegex(text, r"沒登記.*7 個")
+        self.assertRegex(text, r"看到 7 個")
         at = {s["session"]: s["updated_at"] for s in orca["unregistered"]}
         self.assertTrue(at["orca_session_id:s-pi"])
         self.assertEqual([at[f"orca_session_id:s-{i}"] for i in range(len(stamps))], [None] * len(stamps))
@@ -1580,9 +1585,8 @@ class BoardOrca(Base):
                          {"orca_session_id:s-main": ("unknown", str(self.proj)),
                           "orca_session_id:s-hidden": ("online", "D:/wt/hidden"),
                           "orca_session_id:s-gone": ("disconnected", "D:/wt/hidden")})
-        self.assertRegex(text, r"有 3 個 session，沒登記.*3 個")
+        self.assertRegex(text, r"看到 3 個 session（在線 1、斷線 1、狀態不明 1），其中 3 個沒對上")
         self.assertRegex(text, r"claude \| working \| 在線 \| .*title s-hidden.*D:/wt/hidden")
-        self.assertTrue(orca["complete"])
         # The Router's own ref is a terminal handle, which `agent list` does not carry.
         with self.repo.lock():
             m = self.repo.load_members()
@@ -1595,28 +1599,47 @@ class BoardOrca(Base):
         self.listing("agent", self.listed_agent("s-here", f"r1::{self.proj}"))
         self.assertEqual([s["session"] for s in self.board()[1]["unregistered"]], ["orca_session_id:s-here"])
 
-    def test_zero_is_not_certain_when_the_list_may_be_short(self) -> None:
-        def assert_short(reason: str) -> None:
+    def test_only_what_orca_showed_is_counted(self) -> None:
+        def assert_seen(count: int | None) -> None:
             text, orca = self.board()
-            self.assertRegex(text, r"至少有 0 個 session.*清單可能不完整")
+            self.assertEqual(re.findall(r"Orca 上看到 (\d+) 個 session", text), [] if count is None else [str(count)])
+            self.assertNotRegex(text, r"專案(至少)?有 \d+ 個|至少有|總共|共 ?\d+ 個")
+            self.assertIn("沒查：hc 管理的終端機、直接開的終端機或 IDE、其他機器。看不到不代表沒有。", text)
+            self.assertEqual(orca["not_checked"], ["hc 管理的終端機", "直接開的終端機或 IDE", "其他機器"])
+
+        self.ps(self.workspace(self.proj))
+        assert_seen(0)
+        self.ps(self.workspace(self.proj, orca_agent("s-pi", "pi")))
+        assert_seen(1)
+        # Without a repoId the session in the other worktree cannot be tied to the project.
+        self.ps({**self.workspace(self.proj), "repoId": None}, self.workspace("D:/wt", orca_agent("s-wt")))
+        assert_seen(0)
+        self.ps(self.workspace("D:/other"))
+        assert_seen(None)
+        self.reply("worktree ps", "", exit=1)
+        assert_seen(None)
+
+    def test_failed_listing_and_unrecognized_terminal_are_explained(self) -> None:
+        def assert_noted(reason: str) -> None:
+            text, _ = self.board()
+            self.assertIn("看到 0 個 session", text)
             self.assertRegex(text, rf"注意：.*{reason}")
-            self.assertFalse(orca["complete"])
             self.assertIn("'own-demo' | board #0", text)
 
         self.ps(self.workspace(self.proj))
-        self.assertRegex(self.board()[0], r"專案有 0 個 session")
+        self.assertNotIn("注意：", self.board()[0])
         for kind in ("agent", "terminal"):
             self.reply(f"{kind} list", "", exit=4)
-            assert_short("結束碼 4")
+            assert_noted("結束碼 4")
             self.reply(f"{kind} list", '{"ok": true, "result": {}}')
-            assert_short("格式不符")
+            assert_noted("格式不符")
             self.listing(kind, None, {"paneKey": "x"})
-            assert_short("2 筆.*格式不符")
+            assert_noted("2 筆.*格式不符")
             self.listing(kind)
         # An agent that never reported, such as one stopped at an update prompt, is only a terminal to Orca.
         self.listing("terminal", self.listed_terminal("codex", f"r1::{self.proj}", title="Codex - action required"),
                      self.listed_terminal("closed", f"r1::{self.proj}", "exited"), self.listed_terminal("far", "r2::D:/other"))
-        assert_short("1 個終端機.*沒有認出")
+        assert_noted("1 個終端機.*沒有認出")
         text, orca = self.board()
         self.assertRegex(text, r"Codex - action required \| .*term_codex")
         self.assertEqual([t["session"] for t in orca["terminals"]], ["term_codex"])
@@ -1625,15 +1648,23 @@ class BoardOrca(Base):
             m = self.repo.load_members()
             m["watcher"] = {"ade": "orca", "ref": "term_codex"}
             self.repo.save_members(m)
-        self.assertRegex(self.board()[0], r"專案有 0 個 session")
+        self.assertNotIn("注意：", self.board()[0])
 
-    def test_malformed_host_scope_does_not_stop_the_board(self) -> None:
-        for scope in (["local"], "local", 3, {"omittedHostIds": 3}, {"omittedHostIds": "ssh:box"}):
+    def test_terminal_both_live_and_exited_is_unknown(self) -> None:
+        self.ps(self.workspace(self.proj, orca_agent("s-pi", "pi", paneKey="tab:leaf", hasLivePty=True)))
+        self.listing("terminal", self.listed_terminal("tab", f"r1::{self.proj}", "exited"))
+        text, orca = self.board()
+        self.assertEqual([s["liveness"] for s in orca["unregistered"]], ["unknown"])
+        self.assertIn("在線 0、斷線 0、狀態不明 1", text)
+
+    def test_empty_or_malformed_host_scope_is_unknown(self) -> None:
+        for scope in (None, {}, [], "", ["local"], "local", 3, {"omittedHostIds": None}, {"omittedHostIds": ""},
+                      {"omittedHostIds": 3}, {"omittedHostIds": "ssh:box"}, {"omittedHostIds": [None]}):
             with self.subTest(scope=scope):
                 self.ps(self.workspace(self.proj, orca_agent("s-pi", "pi")), hostScope=scope)
                 text, orca = self.board()
                 self.assertEqual([s["session"] for s in orca["unregistered"]], ["orca_session_id:s-pi"])
-                self.assertRegex(text, r"注意：.*主機.*可能不完整")
+                self.assertRegex(text, "注意：Orca 的查詢範圍不明")
                 self.assertIn("'own-demo' | board #0", text)
 
     def test_worker_orca_cannot_place_is_marked(self) -> None:
@@ -1651,11 +1682,11 @@ class BoardOrca(Base):
         self.ps(self.workspace(Path(self.tmp.name) / "other", orca_agent("s-other")))
         text, orca = self.board()
         self.assertRegex(text, r"Orca 沒有登記這個專案路徑")
-        self.assertNotRegex(text, r"沒登記.*\d+ 個")
+        self.assertNotRegex(text, r"看到 \d+ 個|\d+ 個沒對上")
         self.assertIsNone(orca["unregistered"])
         self.ps(self.workspace(self.proj), truncated=True, hostScope={"hostIds": ["local"], "omittedHostIds": ["ssh:box"]})
         text, orca = self.board()
-        self.assertIn("清單不完整", text)
+        self.assertIn("只回傳部分資料", text)
         self.assertIn("ssh:box", text)
 
 
