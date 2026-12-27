@@ -117,15 +117,19 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--worker", required=True)
 
     sp = add("verify-gate", cmd_verify_gate, "Check report marker, placeholders, log exit codes, commit, scope and acceptance")
-    sp.add_argument("--stage", required=True)
+    sp.add_argument("--vault-only", action="store_true",
+                    help="Instead check that --report's file: links stay inside the note vault at --project; "
+                         "takes no stage option and records nothing")
+    sp.add_argument("--stage", help="Required without --vault-only")
     sp.add_argument("--report", required=True)
-    sp.add_argument("--marker", required=True)
+    sp.add_argument("--marker", help="Required without --vault-only")
     sp.add_argument("--commit")
     sp.add_argument("--logs-dir")
     sp.add_argument("--round", type=int, help="Check this round's logs (default: the stage's current round)")
     sp.add_argument("--allow-empty-logs", action="store_true")
     sp.add_argument("--owner-ack", action="append", metavar="PATH=REASON",
                     help="Owner exception for one file outside the brief's scope block; repeat per file")
+    sp.set_defaults(usage_error=sp.error)
 
     sp = add("next-round", cmd_next_round, "Open the next fix round after a failed review; refuse past max_review_rounds")
     sp.add_argument("--stage", required=True)
