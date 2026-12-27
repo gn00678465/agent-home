@@ -577,12 +577,6 @@ def orca_sessions(repo: Repo) -> tuple[dict[str, Any], list[str]]:
     known = {m.get("ref") for m in (router, watcher) if m.get("ade") == "orca"} - {None}
     by_pane = {_pane(t): t for _, t in terminals}
     panes = {_text(a.get("paneKey")) for _, a in agents}
-    loose = [{"title": " ".join(str(t.get("title") or "").split())[:80] or "（沒有標題）", "path": path,
-              "session": _text(t.get("handle"))}
-             for path, t in terminals
-             if path and t.get("verdict") != "exited" and _pane(t) not in panes and _text(t.get("handle")) not in known]
-    if loose:
-        notes.append(f"還有 {len(loose)} 個終端機，Orca 沒有認出裡面是不是 agent。可能只是 shell，也可能是還沒回報的 agent")
     if str(router.get("ref")).startswith("structworker_") and router.get("ade") == "orca":
         # An Orca chat's handle appears nowhere in `worktree ps`.
         notes.append("Router 是 Orca chat，對不出是哪個 session，它可能也列在這裡")
@@ -593,6 +587,13 @@ def orca_sessions(repo: Repo) -> tuple[dict[str, Any], list[str]]:
             known.add(_orca_worker_pane(str(w["backend_ref"]), deadline))
         except RuntimeError as exc:
             notes.append(f"對不出已登記的 worker {w.get('id')} 是哪個 session：{exc}。它可能也列在這裡")
+    loose = [{"title": " ".join(str(t.get("title") or "").split())[:80] or "（沒有標題）", "path": path,
+              "session": _text(t.get("handle"))}
+             for path, t in terminals
+             if path and t.get("verdict") != "exited" and _pane(t) not in panes
+             and not known & {_pane(t), _text(t.get("handle"))}]
+    if loose:
+        notes.append(f"還有 {len(loose)} 個終端機，Orca 沒有認出裡面是不是 agent。可能只是 shell，也可能是還沒回報的 agent")
     liveness = [_orca_liveness(a, by_pane.get(str(a.get("paneKey")), {}).get("verdict")) for _, a in agents]
     found = []
     for (path, a), live in zip(agents, liveness):

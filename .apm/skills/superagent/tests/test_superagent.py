@@ -1645,6 +1645,16 @@ class BoardOrca(Base):
                 self.assertEqual([s["session"] for s in orca["unregistered"]], ["orca_session_id:s-pi"])
                 self.assertRegex(text, "注意：Orca 的查詢範圍不明")
 
+    def test_registered_worker_orca_has_not_recognized_is_not_an_unrecognized_terminal(self) -> None:
+        self.add_worker("w1", ade="orca")
+        self.ps(self.workspace(self.proj))
+        self.listing("terminal", self.listed_terminal("w1", f"r1::{self.proj}"), self.listed_terminal("sh", f"r1::{self.proj}"))
+        self.reply("orchestration worker-show",
+                   json.dumps({"ok": True, "result": {"dispatch": {"assigneePaneKey": "w1:leaf"}}}))
+        text, orca = self.board()
+        self.assertEqual([t["session"] for t in orca["terminals"]], ["term_sh"])
+        self.assertRegex(text, "還有 1 個終端機")
+
     def test_worker_orca_cannot_place_is_marked(self) -> None:
         self.add_worker("w1", ade="orca")
         self.ps(self.workspace(self.proj, orca_agent("s-w1")))
