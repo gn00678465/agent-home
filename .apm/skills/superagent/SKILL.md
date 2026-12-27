@@ -65,7 +65,7 @@ Router 守則：
 | `watch [--auto-nudge] [--loop]` / `watch-start` | 巡檢與背景啟動；詳見 [watchdog_protocol.md](references/watchdog_protocol.md) |
 | `hook-stop --as <worker>` | worker CLI 的 Stop hook 呼叫，Router 不必手動執行 |
 | `diagnose --worker <id>` | 單一 worker 的畫面、日誌、子行程樹 |
-| `verify-gate --stage <s> --report <f> --marker <m> [--commit] [--round N] [--owner-ack <路徑>=<理由>]…` | 檢查完成標記、佔位符、本輪日誌 `exit=`、commit、未解 `objection`、待確認 `ruling`；帶 `--commit` 時另擋未處理的 `VERDICT: FAIL`、brief `scope` 區塊外的改動，以及 `--user-visible` 階段缺真實環境驗收紀錄。見「5. 收尾」 |
+| `verify-gate --stage <s> --report <f> --marker <m> [--commit] [--round N] [--owner-ack <路徑>=<理由>]…` | 檢查完成標記、佔位符、本輪日誌 `exit=`、commit、未解 `objection`、待確認 `ruling`；帶 `--commit` 時另擋未處理的 `VERDICT: FAIL`、brief `scope` 區塊外的改動，以及 `--user-visible` 階段缺真實環境驗收紀錄。見「5. 收尾」。`--vault-only --project <筆記庫根目錄> --report <f>` 改為只檢查報告的 `file:` 連結是否都在筆記庫內，不能和其他選項混用，也不留紀錄 |
 | `next-round --stage <s> --ruling <ruling_r<n>.md> [--owner-ack <理由>]` | 審查沒過時開下一輪修正並自動把 `ruling` 寫上 board；已到 `max_review_rounds`（預設 2，既有專案依 `config.json`）時回 exit 2 和 `ROUND_LIMIT`，帶 `--owner-ack` 才開啟單輪 Rule Exception（綁定 Stage／Attempt／Round、記入 `round_history`、不影響 Attempt） |
 | `board [--stage <s>] [--all]` | 單一專案 **Stage Status**。每個未歸檔階段一行：狀態、輪次、gate、worker 數、未解異議；`--stage` 加列 worker 與角色，`--all` 加列已歸檔階段 |
 | `reset-stage --stage <s> --reason <r>` / `--owner-ack <裁定>` | 記一次從 base 重做（遞增 `attempt`，隔離舊異議與舊裁定）；達上限就停下交給 Owner |
@@ -174,7 +174,7 @@ worker 執行 `post --kind done` 時，會先在本地檢查完成標記與佔�
 
 Router 停在對話框時，hc 會拒收推送。提問框（hc 回報 `blocked`、`kind: question`）開超過 `state_stall_sec` 又有沒送到的 post 時，watch 補推前會先按 Esc 取消提問，Router 會看到提問被拒，可以改用文字再問；權限框不碰。Router 正在 working 時，post 當下不推，免得通知排到回合結束才出現。Claude Code 閒置但背景有 Monitor 等工作時也回報 working，所以最舊的未通知 post 等滿 `state_stall_sec` 後，watch 就不管狀態直接推。`hc send` 結束碼 0 但回報 `started: false`（例如貼進 ctrl+o 對話紀錄檢視）也算沒送到。這幾種都不前進 `last_notified_seq`。watch 每輪比對 board 與 `last_notified_seq`，找出還沒通知到的未讀 post，在下一輪補推一則附未讀數的提醒；watch 只在沒有 `active`、`ready` worker，且（Router 有推送通道時）沒有尚未通知到的未讀 post 時休眠，三者在同一次加鎖讀取中確認。watch 的警報依階段分則發送，每則帶 `stage`。細節見 [watchdog_protocol.md](references/watchdog_protocol.md)。
 
-- 收到 `done`：跑 `verify-gate`，沒過就退回補齊。
+- 收到 `done`：跑 `verify-gate`；交付物是筆記庫時，先跑 `verify-gate --vault-only --project <筆記庫根目錄> --report <筆記庫內的最後報告>`。沒過就退回補齊。
 - 收到 `ask`：決定後用 `post --as router --to <worker> --kind answer --reply-to <seq>` 回覆，worker 會收到推送。
 - 收到 `objection`：未獲對應回覆前，`verify-gate` 一律不通過。首次異議由 Router 附證據用 `post --as router --to <worker> --kind answer|ruling --reply-to <seq>` 回覆；若出現**再異議**（worker 對 Router 回覆 `objection` 的 `answer`／`ruling` 再提 `objection`）或**兩名以上不同 worker 反對同一則 `ruling`**，Router 無法自行關閉（回 exit 2 和 `ESCALATION_REQUIRED`），必須升級交給 Owner 裁定，再以 `post --as router --to <worker> --kind ruling --reply-to <seq> --owner-ack "<裁定>"` 解鎖。
 - 收到 `alert`：照 watchdog_protocol.md 的表格處理。

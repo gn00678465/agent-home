@@ -6,6 +6,7 @@ import argparse
 import contextlib
 import ctypes
 import hashlib
+import html
 import json
 import os
 import re
@@ -13,6 +14,7 @@ import sys
 from datetime import datetime
 from pathlib import Path
 from typing import Any
+from urllib.parse import unquote, urlsplit
 
 from .board import evaluate_objections, evaluate_ruling_acks, post_message
 from .constants import (DEFAULT_KINDS, DEFAULT_MAX_REVIEW_ROUNDS, DEFAULT_MAX_STAGE_RESETS, PLACEHOLDER_RE,
@@ -713,7 +715,76 @@ def archive_logs(sdir: Path) -> str | None:
     return str(dest)
 
 
+FENCE_RE = re.compile(r"[ \t>]*(?:(?:[-*+]|\d+[.)])[ \t]+)*(`{3,}(?=[^`]*$)|~{3,})(.*)")
+CODE_SPAN_RE = re.compile(r"(?<![\\`])(`+)(?!`).+?(?<!`)\1(?!`)")
+# An inline link's destination, `<...>` or bare with one level of balanced parentheses, or an autolink. One on the next
+# line or in a reference definition must start with file:, so prose there cannot swallow a link that follows it.
+FILE_LINK_RE = re.compile(
+    r"(?:\]\([^\S\n]*|(?:\]\([^\S\n]*\n|^[ \t>]*(?:(?:[-*+]|\d+[.)])[ \t]+)*\[(?!\^)(?:\\.|[^\[\]\\\n])*\]:[^\S\n]*\n?)"
+    r"[ \t>]*(?=<?file:))(?:<([^<>\n]*)>|((?:\\.|[^\s()\\]|\((?:\\.|[^\s()\\])*\))+))|<(file:[^<>\s]*)>", re.I | re.M)
+
+
+def file_uri_path(uri: str) -> Path | None:
+    """The resolved local path a file: URI names, or None when that cannot be decided."""
+    try:
+        parts = urlsplit(uri)
+        path = unquote(parts.path, errors="strict")
+        if os.name == "nt":
+            path = path[1:] if re.match(r"/[A-Za-z]:[\\/]", path) else ""
+        # A host or a UNC path is refused before resolve(), which would open a connection to that machine.
+        if parts.netloc.lower() not in ("", "localhost") or not path or path.startswith("//"):
+            return None
+        return Path(path).resolve()
+    except (OSError, ValueError):
+        return None
+
+
+def links_leaving_vault(text: str, root: Path) -> list[dict[str, Any]]:
+    """file: links outside code whose target is not under root; an undecidable target counts as outside."""
+    kept, fence = [], ""
+    for line in text.splitlines():
+        mark = FENCE_RE.match(line)
+        kept.append("" if fence or mark else CODE_SPAN_RE.sub("`", line))
+        if not fence:
+            fence = mark[1] if mark else ""
+        elif mark and mark[1].startswith(fence) and not mark[2].strip():
+            fence = ""
+    found, prose, m = [], "\n".join(kept), None
+    # Resume inside the last destination: a bare one runs to the next space, over any link glued to it.
+    while m := FILE_LINK_RE.search(prose, m.start(m.lastindex) if m else 0):
+        target = html.unescape(re.sub(r"\\([!-/:-@\[-`{-~])", r"\1", m[m.lastindex]))
+        if not target.lower().startswith("file:"):
+            continue
+        path = file_uri_path(target)
+        if path is None or not path.is_relative_to(root):
+            line_no = prose.count("\n", 0, m.start(m.lastindex)) + 1
+            found.append({"line": line_no, "target": target, "resolved": path and str(path)})
+    return found
+
+
+def verify_vault(args: argparse.Namespace) -> int:
+    root, report = Path(args.project).resolve(strict=True), Path(args.report).resolve(strict=True)
+    if not root.is_dir() or not report.is_relative_to(root):
+        raise ValueError(f"report {report} is not inside the vault directory {root}")
+    outside = links_leaving_vault(report.read_text(encoding="utf-8-sig"), root)
+    lines = [f"Verify-gate for vault {root}: {'FAIL' if outside else 'PASS'}"]
+    lines += [f"      line {x['line']}: {x['target']} ({'outside the vault' if x['resolved'] else 'cannot be resolved'})" for x in outside]
+    lines.append("  Checks only this report's file: links. Not recorded; stage-close does not accept it.")
+    return emit(args, {"pass": not outside, "vault": str(root), "report": str(report), "outside_links": outside}, lines,
+                exit_code=1 if outside else 0)
+
+
 def cmd_verify_gate(args: argparse.Namespace) -> int:
+    stage_options = {"--stage": args.stage, "--marker": args.marker, "--commit": args.commit, "--logs-dir": args.logs_dir,
+                     "--round": args.round, "--allow-empty-logs": args.allow_empty_logs or None, "--owner-ack": args.owner_ack}
+    if args.vault_only:
+        given = [name for name, value in stage_options.items() if value is not None]
+        if given:
+            args.usage_error(f"not allowed with --vault-only: {', '.join(given)}")
+        return verify_vault(args)
+    missing = [name for name in ("--stage", "--marker") if stage_options[name] is None]
+    if missing:
+        args.usage_error(f"the following arguments are required: {', '.join(missing)}")
     repo = Repo(args.project)
     report = Path(args.report).resolve()
     state = repo.load_state()
