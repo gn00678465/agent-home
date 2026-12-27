@@ -2419,6 +2419,12 @@ class VaultGate(Base):
         self.assertEqual(code, 1, text)
         self.assertEqual(re.findall(r"line (\d+): ", text), ["4", "6"], text)
 
+    def test_link_glued_to_an_inside_reference_definition_fails(self) -> None:
+        inside, out = self.uri(self.vault), self.uri(self.outside)
+        code, text = self.gate(f"來源：\n[證據]: {inside}/a.md、[截圖]({out}/b.png)\n")
+        self.assertEqual(code, 1, text)
+        self.assertEqual(re.findall(r"line (\d+): (\S+)", text), [("2", f"{out}/b.png")], text)
+
     def test_junction_leaving_the_vault_fails(self) -> None:
         link = self.vault / "evidence"
         if os.name == "nt":

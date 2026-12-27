@@ -749,8 +749,9 @@ def links_leaving_vault(text: str, root: Path) -> list[dict[str, Any]]:
             fence = mark[1] if mark else ""
         elif mark and mark[1].startswith(fence) and not mark[2].strip():
             fence = ""
-    found, prose = [], "\n".join(kept)
-    for m in FILE_LINK_RE.finditer(prose):
+    found, prose, m = [], "\n".join(kept), None
+    # Resume inside the last destination: a bare one runs to the next space, over any link glued to it.
+    while m := FILE_LINK_RE.search(prose, m.start(m.lastindex) if m else 0):
         target = html.unescape(re.sub(r"\\([!-/:-@\[-`{-~])", r"\1", m[m.lastindex]))
         if not target.lower().startswith("file:"):
             continue
