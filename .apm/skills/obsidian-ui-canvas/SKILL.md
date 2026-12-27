@@ -17,13 +17,13 @@ UI-Review/
 │   ├── feedback.md
 │   └── prototypes/
 ├── 02-main/              # Layer 2: primary content view
-├── 03-<detail>/          # Layer 3: detail / pre-playback view
-└── 04-player/            # Layer 4: optional downstream view (e.g., player OSD)
+├── 03-<detail>/          # Layer 3: detail view
+└── 04-<secondary>/       # Layer 4: optional downstream view (e.g., settings / modal)
 ```
 For single-page tasks, use `<task-slug>/` with `board.canvas`, `feedback.md`, and `prototypes/`.
 
 ## Core Rules
-- **Reserve `A / B / C` for Phase 1 variants only** (`① A / ① B / ① C`). Name layers by role (`Layer 1 · Foundation`, `Layer 3 · Pre-Playback`), iterations by `v2` / `v3`, and omit redundant tags like `（完整版）`.
+- **Reserve `A / B / C` for Phase 1 variants only** (`① A / ① B / ① C`). Name layers by role (`Layer 1 · Foundation`, `Layer 3 · Detail`), iterations by `v2` / `v3`, and omit redundant tags like `（完整版）`.
 - **Full-page synthesis**: `v<N>.html` must render the complete page context with changes highlighted—never an isolated diff snippet.
 - **Minimal overview**: `總覽.canvas` keeps only one latest preview card per page; history and slices live in each layer's `board.canvas`.
 - **Extract real interactions from live references**: When referencing an interactive web page or app, open it in a browser and actually trigger each state (hover, dropdowns, popovers, modals, click flows) to extract real features, DOM, and computed styles—never guess.
