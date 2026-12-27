@@ -15,7 +15,6 @@ from pathlib import Path
 from typing import Any
 
 from .adaptors import ADAPTORS
-from .adaptors.orca_adaptor import OrcaAdaptor
 from .ade import notify
 from .constants import ROUTER, WATCHER
 from .store import SCRIPT, Repo, home_env_argv, iso_str, runner_argv, stage_phase, utc_now
@@ -402,9 +401,7 @@ def worker_instructions(repo: Repo, wid: str, role: str, brief: Path, report: Pa
 
 def _orca_json(args: list[str], deadline: float) -> dict[str, Any]:
     """The `result` of one read-only Orca query. Raises RuntimeError with the reason when there is no usable answer."""
-    adaptor = ADAPTORS["orca"]
-    assert isinstance(adaptor, OrcaAdaptor)
-    exe = adaptor.bin()
+    exe = ADAPTORS["orca"].bin()
     if not exe:
         raise RuntimeError("找不到 orca 指令")
     # Even a query killed at once costs about a second on Windows, once per registered worker.
@@ -533,14 +530,13 @@ def _orca_time(ms: Any) -> str | None:
         return None
 
 
-def _orca_liveness(agent: dict[str, Any], verdicts: dict[str, Any]) -> str:
+def _orca_liveness(agent: dict[str, Any], verdict: Any) -> str:
     """The agent's LIVENESS key. Only Orca's own evidence counts, either way; the rest is unknown.
 
     `worktree ps` flags what is running: a connected terminal, or a chat whose process Orca holds. A missing flag or
     address does not prove the opposite, so a terminal is disconnected only when `terminal list` says it exited. When the
     two contradict each other, neither counts.
     """
-    verdict = verdicts.get(str(agent.get("paneKey")))
     if agent.get("hasLivePty") is True or agent.get("structuredHostOwned") is True:
         return "unknown" if verdict == "exited" else "online"
     return {"live": "online", "exited": "disconnected"}.get(str(verdict), "unknown")
@@ -579,7 +575,7 @@ def orca_sessions(repo: Repo) -> tuple[dict[str, Any], list[str]]:
     members = repo.load_members()
     router, watcher = members.get("router") or {}, members.get("watcher") or {}
     known = {m.get("ref") for m in (router, watcher) if m.get("ade") == "orca"} - {None}
-    handles = {_pane(t): _text(t.get("handle")) for _, t in terminals}
+    by_pane = {_pane(t): t for _, t in terminals}
     panes = {_text(a.get("paneKey")) for _, a in agents}
     loose = [{"title": " ".join(str(t.get("title") or "").split())[:80] or "（沒有標題）", "path": path,
               "session": _text(t.get("handle"))}
@@ -597,12 +593,11 @@ def orca_sessions(repo: Repo) -> tuple[dict[str, Any], list[str]]:
             known.add(_orca_worker_pane(str(w["backend_ref"]), deadline))
         except RuntimeError as exc:
             notes.append(f"對不出已登記的 worker {w.get('id')} 是哪個 session：{exc}。它可能也列在這裡")
-    verdicts = {_pane(t): t.get("verdict") for _, t in terminals}
-    liveness = [_orca_liveness(a, verdicts) for _, a in agents]
+    liveness = [_orca_liveness(a, by_pane.get(str(a.get("paneKey")), {}).get("verdict")) for _, a in agents]
     found = []
     for (path, a), live in zip(agents, liveness):
         pane = _text(a.get("paneKey"))
-        if known & {_text(a.get("address")), pane, handles.get(str(pane))}:
+        if known & {_text(a.get("address")), pane, _text(by_pane.get(str(pane), {}).get("handle"))}:
             continue
         sid = f"orca_session_id:{a['orcaSessionId']}" if a.get("orcaSessionId") else None
         title = " ".join(str(a.get("conversationName") or a.get("taskTitle") or "").split())
