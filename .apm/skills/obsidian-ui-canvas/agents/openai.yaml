@@ -1,0 +1,7 @@
+interface:
+  display_name: "Obsidian UI Canvas"
+  short_description: "4-phase interactive UI prototype review workflow in Obsidian Canvas"
+  default_prompt: "Use $obsidian-ui-canvas to review UI prototypes on an Obsidian Canvas board."
+
+policy:
+  allow_implicit_invocation: true
