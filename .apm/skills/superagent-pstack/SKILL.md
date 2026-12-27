@@ -63,6 +63,12 @@ disable-model-invocation: true
 test/**
 ```
 
+- CI 負責的檢查：`verify-gate --commit` 查同一個 commit 的 CI，下面的 job 都要成功（專案沒有 CI 才寫 `none: <理由>`）。怎麼選見 `superagent/SKILL.md` §2。
+
+```ci
+<job 名稱>
+```
+
 - 設計稿必驗狀態（僅 `--user-visible` 階段，留空即 FAIL；無設計稿寫 `none: <理由>`）：
 
 ```states
@@ -71,7 +77,7 @@ test/**
 
 - User-Visible Acceptance（僅 `--user-visible` 階段）：Worker 可協助部署與真實環境截圖並回報 Router；由 Router 核對 `served_commit` 後依 `superagent/SKILL.md` §5 寫入 `stages/<stage>/acceptance.json`。
 - 禁止與紅線：不合併 main、不 force push、不跨範圍改檔、不碰資料庫遷移或對外發佈
-- 驗收指令（必過 exit=0）：`<指令>`。輸出寫到 <logs 絕對路徑> 下的 `.log`，每份最後一行單獨寫 `exit=<結束碼>`；第 n 輪修正的檔名加 `r<n>_` 前綴。
+- 驗收指令（必過 exit=0）：`<這次改到的測試，以及 CI 沒有的檢查>`。CI 會跑的整套檢查不在本機重跑；重的指令用 `superagent.py heavy --project <專案> -- <指令>` 執行。輸出寫到 <logs 絕對路徑> 下的 `.log`，每份最後一行單獨寫 `exit=<結束碼>`；第 n 輪修正的檔名加 `r<n>_` 前綴。
 - pstack 讀取：全部 pstack skill 設為 disable-model-invocation: true，勿等自動觸發。開工前先定位本機最新版 pstack 根目錄（優先選含 `skills/poteto-mode/worker.md` 的版本，如 `~/.codex/plugins/cache/...` 或 `~/.claude/plugins/cache/...`），直接 Read 以下檔案：<依第 1 節填入清單>（TS 檔補讀 `typescript-best-practices/SKILL.md`）。找不到則依本合約執行並在報告註明 `pstack: unavailable`。
 - Worker 邊界：
   1. 禁用 `pstack` 內的 `swarm`、`autonomous-run`（`/loop`）、`opening-a-pr`、`shipping` 與 `pull-request`；禁止透過 `hc`／Orca 派工或另建 worktree。
@@ -83,7 +89,7 @@ test/**
 - **角色設定與派工**：
   - 一般階段直接以 `stage-new --stage <s> --goal <g> --with-default-roles` 一次註冊 `impl`（`write`：`hc + claude opus high`）與 `review`（`review`：`hc + codex gpt-6.3-astra medium`）。這兩組是固定角色；superagent 內建的 review 預設不同，`config.json` 的 `kinds` 要是這兩組（`init` 回 `CONFIG_MISSING` 時選指定；已有設定檔不一致就改回；既有 stage 的角色不跟著 `kinds` 更新，續派前用 `set-role` 改回）。首次或 `config.json` `kinds` 的 `ade`/`cli`/`model`/`effort` 變更時回 exit 3（`ROLE_CONFIRM_REQUIRED`），經 Owner 確認一次補 `--confirm` 後，後續階段設定未變動即直接沿用免重問。自訂角色仍用 `set-role --confirm`。
   - **`effort` 鎖定**：工作途中不調整 `effort`，避免快取失效。
-  - 以 `dispatch --stage <s> --role <r> --marker DONE_<STAGE_ID> --create-worktree-branch feat/<stage>` 啟動（是否帶 `--create-worktree-branch` 依 agent-home `AGENTS.md`「工作規則」第 1 條；同時併發預設 2–4 個、上限 6 個）；預設自動建立在 `<目標專案>/.worktree/<stage>` 並寫入目標專案 `.git/info/exclude`。worker 指令優先使用 `python3`（`>= 3.10`），不符才退回 `uv run --no-cache`。
+  - 以 `dispatch --stage <s> --role <r> --marker DONE_<STAGE_ID> --create-worktree-branch feat/<stage>` 啟動（是否帶 `--create-worktree-branch` 依 agent-home `AGENTS.md`「工作規則」第 1 條；同時併發預設 2 個、上限 3 個）；預設自動建立在 `<目標專案>/.worktree/<stage>` 並寫入目標專案 `.git/info/exclude`。worker 指令優先使用 `python3`（`>= 3.10`），不符才退回 `uv run --no-cache`。
   - 所有交接一律透過 `board.jsonl`，由 Router 透過 `read --as router` 彙整拍板。
 
 ## 3. 執行監控、時間盒與修正迴圈
@@ -101,7 +107,7 @@ test/**
   - 只保留實測可復現並附日誌的問題，未驗證的臆測直接移除；
   - 輸出含 `VERDICT: PASS` 或 `VERDICT: FAIL` 的 `report-<角色>.md`。
 - `review` 角色不共用實作的 `brief.md`（它的末行標記是 `DONE_<STAGE_ID>`）。`dispatch --stage <s> --role <r> --worktree <目標專案>/.worktree/<stage>` 未傳 `--brief` 時會自動產生唯讀 `stages/<stage>/brief-review.md`（自動注入基準分支 `git show <base>:REVIEW.md` 與第 2 輪起 Diff-Only，套用預設標記 `VERDICT: PASS|VERDICT: FAIL`）；派工進實作的同一個工作目錄（實作在主目錄時不帶 `--worktree`），不加 `--create-worktree-branch`。`--user-visible` 有設計稿的階段另先部署後沿用 `review` 角色派黑盒 `ui-review`（`--name ui-r<n>-<s> --brief stages/<s>/brief-ui-review.md --report stages/<s>/report-ui-review-r<n>.md`，同輪重派如 `ui-r2b-<s>`，每輪全量重驗所有 `states`）。
-- 宣告完成前必過 `verify-gate --stage <s> --report <f> --marker <m> --commit <SHA>`，確認完成標記、無佔位符、本輪日誌皆 `exit=0`、已正確 commit、無未解 `objection` 或 `VERDICT: FAIL`、改動都在 brief 的 `scope` 區塊內，且使用者看得到的階段有對上這個 commit 的 `acceptance.json`。
+- 宣告完成前必過 `verify-gate --stage <s> --report <f> --marker <m> --commit <SHA>`，確認完成標記、無佔位符、本輪日誌皆 `exit=0`、已正確 commit、無未解 `objection` 或 `VERDICT: FAIL`、改動都在 brief 的 `scope` 區塊內、`ci` 區塊的 job 在這個 commit 上都成功，且使用者看得到的階段有對上這個 commit 的 `acceptance.json`。
 
 ## 5. 錯誤沉澱與高風險形式化驗證
 

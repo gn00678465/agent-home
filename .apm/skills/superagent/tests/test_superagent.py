@@ -70,7 +70,12 @@ class Base(unittest.TestCase):
         self.tmp.cleanup()
 
     def run_cli(self, *argv: str) -> int:
-        return main([argv[0], "--project", str(self.proj), *argv[1:]])
+        rc = main([argv[0], "--project", str(self.proj), *argv[1:]])
+        if argv[0] == "stage-new" and rc == 0:
+            # The demo project has no CI, and the gate rejects a brief that leaves the skeleton's `ci` block empty.
+            brief = Repo(self.proj).stage_dir(argv[argv.index("--stage") + 1]) / "brief.md"
+            brief.write_text(brief.read_text(encoding="utf-8").replace("```ci\n```", "```ci\nnone: demo\n```"), encoding="utf-8")
+        return rc
 
     def head_sha(self) -> str:
         """The project's HEAD, committing an empty one first if the repo has none; s1's base is HEAD, so the diff is empty."""

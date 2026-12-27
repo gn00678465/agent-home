@@ -77,7 +77,7 @@
 *Avoid*：放行、確認、繞過規則
 
 **Red-Line Approval（紅線授權）**：
-**Owner** 對不可逆、對外或花費成本的高風險動作所給的明確許可，包括合併主分支、強制推送（含 `--force-with-lease`）、在 `agent-home` 執行 `git commit`、資料庫遷移、刪除正式資料、付費操作，以及建立 PR、Issue 或其他對外發佈。已授權開立的 PR，後續以一般推送更新同一分支不需重新授權（強制推送除外）。
+**Owner** 對不可逆、對外或花費成本的高風險動作所給的明確許可，包括合併主分支、強制推送（含 `--force-with-lease`）、在 `agent-home` 執行 `git commit`、資料庫遷移、刪除正式資料、付費操作，以及建立 PR、Issue 或其他對外發佈。已授權開立的 PR，後續以一般推送更新同一分支不需重新授權；推送 **Stage** 的功能分支讓 CI 跑、不開 PR，也不需授權。強制推送都不適用。
 *Avoid*：放行、核准、確認
 
 ## 迴圈、閘門與爭議
@@ -91,7 +91,7 @@
 *Avoid*：重試、Retry、重來
 
 **Verify Gate（驗證閘門）**：
-**Stage** 宣告完成或合併前必過的自動化檢核，確認完成標記、驗證紀錄、**File Scope**、未解 **Objection** 與 **User-Visible Acceptance**。
+**Stage** 宣告完成或合併前必過的自動化檢核，確認完成標記、驗證紀錄、**File Scope**、同一個 commit 的 CI 結果、未解 **Objection** 與 **User-Visible Acceptance**。
 *Avoid*：檢查、CI、測試
 
 **Ruling（裁定）**：

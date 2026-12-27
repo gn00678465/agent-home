@@ -27,7 +27,7 @@ Router 守則：
 
 1. 不自己寫程式、跑長測試。Router 對齊 Objective／Mandate、核對 brief、派工、讀證據、裁定。
 2. 省 Owner 的注意力。工程細節自己裁定並寫進 Ruling；僅在明確確認點（`set-role --confirm`、Pre-Work Review 裁切）、**Rule Exception**、產品語意空白、無法安全自動恢復的阻塞、**Red-Line Approval** 與最終驗收時詢問 Owner，而且濃縮成一個有選項的問題。
-   - **Red-Line Approval 清單**：合併主分支、`git push --force`（含 `--force-with-lease`）、在 `agent-home` 執行 `git commit`、資料庫遷移、刪除正式資料、花錢或對外發佈（PR、Issue、外部推播）；已授權開立的 PR，後續以一般推送更新同一分支免重授權（強制推送除外）。
+   - **Red-Line Approval 清單**：合併主分支、`git push --force`（含 `--force-with-lease`）、在 `agent-home` 執行 `git commit`、資料庫遷移、刪除正式資料、花錢或對外發佈（PR、Issue、外部推播）；已授權開立的 PR，後續以一般推送更新同一分支免重授權（強制推送除外）。推送 Stage 的功能分支讓 CI 跑（不開 PR）不需授權。
 3. Worker 不直接對 Owner 說話，只透過 `post` 交接。
 4. 以證據為準。交付或合併前一定要跑 `verify-gate`。
 
@@ -51,7 +51,7 @@ Router 守則：
 
 ## 指令
 
-共 18 個子命令。除了 `overview`，一律以 `python3 <skill>/scripts/superagent.py <子命令> --project <目標專案>`（需 Python >= 3.10；不符時改用 `uv run --no-cache`）執行。加 `--output <檔案>` 會另外寫出完整 JSON；stdout 只印摘要。這個路徑不能在 superagent store（`<home>/.superagent/`）之內，否則子命令不會執行，什麼都不寫，結束碼為 1。給 worker 與 watcher 的指令優先產生 `python3`（>= 3.10），否則退回 `uv run --no-cache`；腳本只用標準函式庫。
+共 19 個子命令。除了 `overview`，一律以 `python3 <skill>/scripts/superagent.py <子命令> --project <目標專案>`（需 Python >= 3.10；不符時改用 `uv run --no-cache`）執行。加 `--output <檔案>` 會另外寫出完整 JSON；stdout 只印摘要。這個路徑不能在 superagent store（`<home>/.superagent/`）之內，否則子命令不會執行，什麼都不寫，結束碼為 1。給 worker 與 watcher 的指令優先產生 `python3`（>= 3.10），否則退回 `uv run --no-cache`；腳本只用標準函式庫。
 
 | 子命令 | 用途 |
 |---|---|
@@ -65,7 +65,8 @@ Router 守則：
 | `watch [--auto-nudge] [--loop]` / `watch-start` | 巡檢與背景啟動；詳見 [watchdog_protocol.md](references/watchdog_protocol.md) |
 | `hook-stop --as <worker>` | worker CLI 的 Stop hook 呼叫，Router 不必手動執行 |
 | `diagnose --worker <id>` | 單一 worker 的畫面、日誌、子行程樹 |
-| `verify-gate --stage <s> --report <f> --marker <m> [--commit] [--round N] [--owner-ack <路徑>=<理由>]…` | 檢查完成標記、佔位符、本輪日誌 `exit=`、commit、未解 `objection`、待確認 `ruling`；帶 `--commit` 時另擋未處理的 `VERDICT: FAIL`、brief `scope` 區塊外的改動，以及 `--user-visible` 階段缺真實環境驗收紀錄。見「5. 收尾」 |
+| `verify-gate --stage <s> --report <f> --marker <m> [--commit] [--round N] [--owner-ack <路徑>=<理由>]…` | 檢查完成標記、佔位符、本輪日誌 `exit=`、commit、未解 `objection`、待確認 `ruling`；帶 `--commit` 時另擋未處理的 `VERDICT: FAIL`、brief `scope` 區塊外的改動、`ci` 區塊列的 CI job 沒有在這個 commit 上成功，以及 `--user-visible` 階段缺真實環境驗收紀錄。見「5. 收尾」 |
+| `heavy [--wait-timeout <秒>] -- <指令>` | 執行一個重的指令（編譯、測試套件、靜態檢查）。整台機器一次只跑一個，可用記憶體低於 6 GB 時先等；等超過上限（預設 2400 秒）回 exit 75，指令沒有執行。鎖由作業系統持有，持有者結束就解開，不用手動清。每次的等待和執行秒數記在 `.superagent/heavy.jsonl` |
 | `next-round --stage <s> --ruling <ruling_r<n>.md> [--owner-ack <理由>]` | 審查沒過時開下一輪修正並自動把 `ruling` 寫上 board；已到 `max_review_rounds`（預設 2，既有專案依 `config.json`）時回 exit 2 和 `ROUND_LIMIT`，帶 `--owner-ack` 才開啟單輪 Rule Exception（綁定 Stage／Attempt／Round、記入 `round_history`、不影響 Attempt） |
 | `board [--stage <s>] [--all]` | 單一專案 **Stage Status**。每個未歸檔階段一行：狀態、輪次、gate、worker 數、未解異議；`--stage` 加列 worker 與角色，`--all` 加列已歸檔階段 |
 | `reset-stage --stage <s> --reason <r>` / `--owner-ack <裁定>` | 記一次從 base 重做（遞增 `attempt`，隔離舊異議與舊裁定）；達上限就停下交給 Owner |
@@ -137,6 +138,13 @@ test/**
 ```
 ````
 
+CI 負責的檢查寫在 brief 的 `ci` 區塊：一行一個 GitHub CI 的 job 名稱。原則是**同一個 commit 的同一項檢查只跑一次**：
+
+- 寫 brief 前，先讀專案的 CI 設定，確認每個 job 實際跑什麼。CI 會跑的整套測試和靜態檢查，本機不再重跑。
+- 本機跑兩種：這次改到的測試，以及 CI 沒有的檢查。CI 少了某個平台、少了某個平台的資料競爭檢查，或沒有實機比對、改壞測試，那一項就留在本機，逐項寫進 brief 的驗證指令。
+- 專案沒有 CI，或 origin 不在 GitHub 時，單獨寫一行 `none: <理由>`，全部檢查照舊在本機跑。
+- 本機每個重的指令都用 `heavy` 執行，一次只包一個指令，跑完就讓出。
+
 Owner 會在真實環境看到結果的階段（介面、部署、CLI 行為），`stage-new` 時加 `--user-visible`；開了才發現的，用 `mark-user-visible` 補標。**User-Visible Acceptance** 格式見「5. 收尾」。
 
 - **Pre-Work Review（可選，減法審查）**：派工前可對 Objective、Mandate 或架構提案跑 `subtractive-engineering`（其內部呼叫唯讀 `subtractive-brake`）攔截疊床架屋與過寬範圍。因 `subtractive-engineering` 設為 `disable-model-invocation: true`，由 Router 直接讀取其 `SKILL.md` 執行（或由 Owner 手動執行），產出裁切建議後**停下待 Owner 確認再派工**。範圍小且已收斂的 Stage 可直接跳過。此步驟僅屬開工前審查，勿與 `review-forge`（Standalone Review）或 `superagent` Loop Review 混淆。
@@ -174,7 +182,9 @@ worker 執行 `post --kind done` 時，會先在本地檢查完成標記與佔�
 
 Router 停在對話框時，hc 會拒收推送。提問框（hc 回報 `blocked`、`kind: question`）開超過 `state_stall_sec` 又有沒送到的 post 時，watch 補推前會先按 Esc 取消提問，Router 會看到提問被拒，可以改用文字再問；權限框不碰。Router 正在 working 時，post 當下不推，免得通知排到回合結束才出現。Claude Code 閒置但背景有 Monitor 等工作時也回報 working，所以最舊的未通知 post 等滿 `state_stall_sec` 後，watch 就不管狀態直接推。`hc send` 結束碼 0 但回報 `started: false`（例如貼進 ctrl+o 對話紀錄檢視）也算沒送到。這幾種都不前進 `last_notified_seq`。watch 每輪比對 board 與 `last_notified_seq`，找出還沒通知到的未讀 post，在下一輪補推一則附未讀數的提醒；watch 只在沒有 `active`、`ready` worker，且（Router 有推送通道時）沒有尚未通知到的未讀 post 時休眠，三者在同一次加鎖讀取中確認。watch 的警報依階段分則發送，每則帶 `stage`。細節見 [watchdog_protocol.md](references/watchdog_protocol.md)。
 
-- 收到 `done`：跑 `verify-gate`，沒過就退回補齊。
+- 程式一提交（worker 用 `note` 或 `done` 回報 commit），Router 核對後就推送功能分支，讓 CI 和審查同時跑，不開 PR。worker 不等 CI，名額直接給下一件工作。
+- 收到 `done`：跑不帶 `--commit` 的 `verify-gate`，沒過就退回補齊。帶 `--commit` 的留到 CI 跑完、審查通過後。
+- CI 失敗：和審查意見一起寫進同一份 `ruling_r<n>.md`，同一輪修完，不另開一輪。
 - 收到 `ask`：決定後用 `post --as router --to <worker> --kind answer --reply-to <seq>` 回覆，worker 會收到推送。
 - 收到 `objection`：未獲對應回覆前，`verify-gate` 一律不通過。首次異議由 Router 附證據用 `post --as router --to <worker> --kind answer|ruling --reply-to <seq>` 回覆；若出現**再異議**（worker 對 Router 回覆 `objection` 的 `answer`／`ruling` 再提 `objection`）或**兩名以上不同 worker 反對同一則 `ruling`**，Router 無法自行關閉（回 exit 2 和 `ESCALATION_REQUIRED`），必須升級交給 Owner 裁定，再以 `post --as router --to <worker> --kind ruling --reply-to <seq> --owner-ack "<裁定>"` 解鎖。
 - 收到 `alert`：照 watchdog_protocol.md 的表格處理。
@@ -225,9 +235,10 @@ Router 停在對話框時，hc 會拒收推送。提問框（hc 回報 `blocked`
 
 只有帶 `--commit` 的 gate 會寫進 `state.json` 的 `last_gate`，`stage-close` 只認這筆。不帶 `--commit` 的 gate 照樣可跑，結果只印出來，不會蓋掉帶 commit 的結果。gate 執行期間若 stage 的 `user_visible`、`attempt`、`base`、`brief.md` 內容或派工狀態（`dispatch_seq`／進行中的 `dispatch`）變了，這次結果不記錄，回 `stage_unchanged` 失敗，重跑即可。
 
-帶 `--commit` 時多兩道檢查，沒過就把原因逐行印在該項 `FAIL` 底下：
+帶 `--commit` 時多三道檢查，沒過就把原因逐行印在該項 `FAIL` 底下：
 
 - `scope`：比對 `git diff --no-renames <stage base>...<commit>` 的每個檔案和 brief 的 `scope` 區塊。範圍外的檔案逐一列名後失敗；brief 沒有 `scope` 區塊也失敗，訊息附區塊寫法。改名的檔案新舊路徑都要在範圍內。例外只能由 Owner 逐檔核准，每個檔案帶一次 `--owner-ack '<路徑>=<理由>'`；核准內容記進 gate 輸出的 `owner_acks` 和 `state.json` 的 `last_gate.scope_owner_acks`。stage 目錄下的 `brief_r<n>.md` 若帶 `scope` 區塊，gate 不採用，只在 `scope` 項底下提示「不生效」，判定不變。
+- `ci`：用 `gh` 查這個 commit 的 CI。`ci` 區塊列的 job 都要成功；沒跑、還在跑、失敗、取消、略過、查不到，都算沒過。沒列的 job 失敗也算沒過，但可以略過。區塊留空就失敗。沒有這個區塊的舊階段照舊放行，輸出會註明 CI 結果未確認。
 - `user_visible_acceptance`：只對標了使用者看得到的階段。`stages/<s>/acceptance.json` 必須存在，格式如下：
 
 ```json
@@ -305,5 +316,7 @@ Router 停在對話框時，hc 會拒收推送。提問框（hc 回報 `blocked`
 - 回覆 `objection` 沒帶 `--reply-to <seq>`，導致 `verify-gate` 仍判 `unresolved_objections` 失敗；或是想駁回 `VERDICT: FAIL` 直接合併卻沒對原 reviewer 發 `ruling` 確認，被 `verify-gate --commit` 擋下。
 - 沒有先在這個階段 `set-role` 就派工，`dispatch` 回 `ROLE_UNDEFINED`；缺 model／effort 回 `ROLE_UNPINNED`；覆寫已確認角色的 `ade`/`cli`/`model`/`effort` 回 `ROLE_OVERRIDE_FORBIDDEN`（請走 `set-role --confirm`）。派工預留進行中時 `next-round`/`reset-stage` 回 `DISPATCH_IN_FLIGHT`，途中階段異動則派工中止回 `DISPATCH_STALE`；派工失敗後已清掉的 `last_gate` 不還原，須重跑 `verify-gate`。
 - Router 換了 terminal 卻沒再跑 `init`。推送會送到舊的端點。
+- brief 的 `ci` 區塊寫了 `none:`，專案其實有 CI。整套檢查會在本機重跑，worker 的名額被等鎖占掉。
+- 直接跑重的指令，沒有經過 `heavy`。同時跑幾套完整測試會耗盡記憶體。
 - brief 只用散文寫允許範圍，沒有 `scope` 區塊。`verify-gate --commit` 回 `scope` 失敗。
 - 修正輪換了 commit 卻沿用舊的 `acceptance.json`。`served_commit` 對不上，`verify-gate --commit` 擋下，要重新部署再驗收。

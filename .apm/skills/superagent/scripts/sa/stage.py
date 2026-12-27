@@ -28,6 +28,11 @@ STATES_BLOCK_RE = re.compile(r"^```states[ \t]*\n(.*?)^```", re.M | re.S)
 STATES_NONE_RE = re.compile(r"^none(?:\s*[:：]\s*(.*))?$", re.I)
 STATES_RULE = ("`verify-gate --commit` 拿 `acceptance.json` 的 `states` 比對下面的 `states` 區塊：一行一個必驗設計稿狀態名稱，"
                "`#` 開頭是註解；區塊留空即 FAIL。無設計稿的 CLI／部署階段單獨寫一行 `none: <理由>`（不可與其他狀態混列）。")
+CI_BLOCK_RE = re.compile(r"^```ci[ \t]*\n(.*?)^```", re.M | re.S)
+CI_RULE = ("`verify-gate --commit` 向 GitHub 查同一個 commit 的 CI：下面的 `ci` 區塊一行一個 job 名稱，`#` 開頭是註解，"
+           "列出的 job 都要成功；區塊留空即 FAIL。這些 job 會跑的檢查，本機不再整套重跑，只跑這次改到的測試和 CI 沒有的檢查。"
+           "專案沒有 CI 時單獨寫一行 `none: <理由>`，全部檢查照舊在本機跑。")
+GITHUB_SLUG_RE = re.compile(r"(?:^|[@/])github\.com(?::\d+/|[:/])([\w.-]+/[\w.-]+?)(?:\.git)?/?$")
 FIX_ROUND_SCOPE_RULE = ("修正輪的 `brief_r<n>.md` 不能放寬或改變範圍：scope 只認 `brief.md` 的區塊，"
                         "`brief_r<n>.md` 裡的 `scope` 區塊不生效；範圍外的檔案只能逐檔 `--owner-ack`。")
 FIX_ROUND_STATES_RULE = ("修正輪的 `brief_r<n>.md` 不能刪改必驗狀態：states 只認 `brief.md` 的區塊，"
@@ -219,6 +224,7 @@ def cmd_stage_new(args: argparse.Namespace) -> int:
                 f"## Mandate（目標與邊界）\n- **目標**：{args.goal}\n- **起點（base）**：`{base_ref}`\n"
                 f"- **專案目錄**：`{repo.project}`\n- **日誌目錄**：`{logs}`（每份 `.log` 最後一行必須寫 `exit=<結束碼>`；第 n 輪修正的日誌檔名加 `r<n>_` 前綴）\n\n"
                 f"## 允許改動範圍\n{SCOPE_RULE}\n\n```scope\n```\n\n"
+                f"## CI 負責的檢查\n{CI_RULE}\n\n```ci\n```\n\n"
                 f"{states_section}"
                 f"## 不變量與邊界條件\n- （由 Router / Brief Worker 補齊 `INV-xx` 不變量與禁止碰觸範圍）\n\n"
                 # One brief serves several roles, so the report path lives in each worker's prompt, not here.
@@ -233,11 +239,12 @@ def cmd_stage_new(args: argparse.Namespace) -> int:
             "round": 1,
             "attempt": 1,
             **{k: prior[k] for k in ("reset_count", "reset_history", "round", "round_history", "attempt", "roles",
-                                     "user_visible", "states_required", "dispatch_seq", "dispatch_counts", "pending_dispatches")
+                                     "user_visible", "states_required", "ci_required", "dispatch_seq", "dispatch_counts", "pending_dispatches")
                if k in prior},
             **({"roles": stage_roles} if stage_roles is not None else {}),
             **({"user_visible": True} if args.user_visible else {}),
             **({"states_required": True} if is_user_visible and wrote_brief else {}),
+            **({"ci_required": True} if wrote_brief else {}),
             "stage": stage, "goal": args.goal, "base": base_ref, "status": "briefing",
             "stage_dir": str(sdir), "logs_dir": str(logs), "brief_path": str(brief),
             "created_at": iso_str(utc_now()),
@@ -321,6 +328,47 @@ def check_scope(repo: Repo, rec: dict[str, Any], commit: str, acks: dict[str, st
                      "Revert these files, widen the brief's scope block, or pass --owner-ack '<path>=<reason>' per file."]}
 
 
+def parse_none_or_names(blocks: list[str], what: str) -> tuple[list[str], str | None, str | None]:
+    """Lines of a brief block as (names, none_reason, error); exactly one of the three is set."""
+    lines = [ln.strip() for b in blocks for ln in b.splitlines() if ln.strip() and not ln.strip().startswith("#")]
+    if not lines:
+        return [], None, f"{what} block is missing or empty (list names or `none: <理由>`)"
+    if any(STATES_NONE_RE.fullmatch(ln) for ln in lines):
+        m = STATES_NONE_RE.fullmatch(lines[0]) if len(lines) == 1 else None
+        reason = (m.group(1) or "").strip() if m else ""
+        return ([], reason, None) if reason else ([], None, f"{what} `none: <理由>` needs a reason and cannot mix with names")
+    return list(dict.fromkeys(lines)), None, None
+
+
+def check_ci(repo: Repo, rec: dict[str, Any], commit: str) -> dict[str, Any]:
+    """The CI jobs that replace local checks must have succeeded on this very commit; anything unknown fails."""
+    brief = Path(rec.get("brief_path") or repo.stage_dir(rec["stage"]) / "brief.md")
+    blocks = CI_BLOCK_RE.findall(brief.read_text(encoding="utf-8", errors="replace") if brief.is_file() else "")
+    out: dict[str, Any] = {"name": "ci", "pass": False, "brief": str(brief), "commit": commit}
+    if not blocks and not rec.get("ci_required"):
+        return {**out, "pass": True, "notes": ["未宣告 CI 負責的檢查（舊階段的 brief.md 沒有 ci 區塊），CI 結果未確認"]}
+    jobs, none_reason, error = parse_none_or_names(blocks, "```ci")
+    if none_reason:
+        return {**out, "pass": True, "notes": [f"未確認 CI（none: {none_reason}），全部檢查須在本機跑"]}
+    if error:
+        return {**out, "error": error, "hint": [f"{brief}: {error}", CI_RULE]}
+    url = run_cmd(["git", "-C", str(repo.project), "remote", "get-url", "origin"], timeout=5.0)["stdout"].strip()
+    slug, sha = GITHUB_SLUG_RE.search(url), resolve_commit(repo, commit)
+    if not slug or not sha:
+        return {**out, "hint": [f"cannot look up CI: origin {url!r} is not on github.com" if sha else f"unknown commit {commit}"]}
+    res = run_cmd(["gh", "api", "--paginate", f"repos/{slug.group(1)}/commits/{sha}/check-runs?per_page=100&filter=latest",
+                   "--jq", ".check_runs[] | [.name, .status, .conclusion] | @json"], timeout=60.0)
+    if not res["ok"]:
+        return {**out, "hint": [f"cannot read CI results of {sha}: {res['stderr'].strip() or res['stdout'].strip()}"]}
+    runs = [json.loads(ln) for ln in res["stdout"].splitlines() if ln.strip()]
+    names = {r[0] for r in runs}
+    # A job the brief does not list may skip itself (path filters, release-only jobs); a listed one stands in for a local check.
+    bad = [f"{n}: {c or s}" for n, s, c in runs if c != "success" and (n in jobs or c not in ("skipped", "neutral"))]
+    bad += [f"{j}: no run on this commit" for j in jobs if j not in names]
+    return {**out, "pass": not bad, "sha": sha, "jobs": jobs, "runs": len(runs), "failures": bad,
+            "hint": [f"CI on {sha}:", *(f"  {b}" for b in bad), "Push the commit, wait for CI or fix it, then rerun verify-gate."]}
+
+
 def gate_snapshot(rec: dict[str, Any]) -> tuple[Any, ...]:
     brief = Path(rec.get("brief_path") or "")
     digest = hashlib.sha256(brief.read_bytes()).hexdigest() if brief.is_file() else None
@@ -367,21 +415,10 @@ def parse_brief_states(brief_text: str, *, required: bool) -> tuple[str, list[st
         if required:
             return "error", [], "brief.md is missing a ```states block (declare required states or `none: <理由>`)"
         return "legacy", [], None
-    lines = [ln.strip() for b in blocks for ln in b.splitlines() if ln.strip() and not ln.strip().startswith("#")]
-    if not lines:
-        return "error", [], "brief.md ```states block is empty (declare required states or `none: <理由>`)"
-    none_lines = [ln for ln in lines if STATES_NONE_RE.fullmatch(ln)]
-    if none_lines:
-        m = STATES_NONE_RE.fullmatch(lines[0]) if len(lines) == 1 else None
-        reason = (m.group(1) or "").strip() if m else ""
-        if len(lines) == 1 and reason:
-            return "none", [], reason
-        return "error", [], "brief.md ```states `none: <理由>` must include a non-empty reason and cannot mix with other states"
-    seen: list[str] = []
-    for ln in lines:
-        if ln not in seen:
-            seen.append(ln)
-    return "states", seen, None
+    states, none_reason, error = parse_none_or_names(blocks, "brief.md ```states")
+    if error:
+        return "error", [], error
+    return ("none", [], none_reason) if none_reason else ("states", states, None)
 
 
 def is_ui_review_worker(worker: dict[str, Any], sdir: Path, stage: str, attempt: int, rnd: int) -> bool:
@@ -759,6 +796,7 @@ def cmd_verify_gate(args: argparse.Namespace) -> int:
         checks.append({"name": "unaddressed_fail_reviews", **fail_rev})
         scope = check_scope(repo, stage_rec, args.commit, scope_acks)
         checks.append(scope)
+        checks.append(check_ci(repo, stage_rec, args.commit))
         if stage_rec.get("user_visible"):
             checks.append(check_acceptance(repo, args.stage, args.commit, stage_rec=stage_rec,
                                            members=members, attempt=attempt, rnd=rnd))
