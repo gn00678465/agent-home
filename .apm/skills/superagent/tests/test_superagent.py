@@ -1498,11 +1498,22 @@ class BoardOrca(Base):
                 self.assert_unknown("結束碼 4")
                 self.reply(command, "not json")
                 self.assert_unknown("格式不符")
+                self.reply(command, '{"ok": true, "result": {}}')
+                self.assert_unknown("格式不符")
                 self.reply(command, hang=True)
                 with mock.patch("sa.board.ORCA_QUERY_SEC", 3.0):
                     self.assert_unknown("逾時")
                 self.reply(command, **before[command])
         self.assertIsNone(self.board()[1]["error"])
+
+    def test_malformed_worker_show_is_reported_as_unknown(self) -> None:
+        self.add_worker("w1", ade="orca")
+        self.ps(self.workspace(self.proj, orca_agent("s-w1")))
+        for result in ({}, {"dispatch": None}, {"dispatch": ["x"]}, {"dispatch": {"assigneePaneKey": ["x"]}}):
+            with self.subTest(result=result):
+                self.reply("orchestration worker-show", json.dumps({"ok": True, "result": result}))
+                self.assert_unknown("w1.*worker-show.*格式不符")
+                self.assertIsNone(self.board()[1]["unverified"])
 
     def test_missing_cli_is_reported_as_unknown(self) -> None:
         self.use_orca(str(self.bin / "no-such-orca"))
@@ -1693,7 +1704,7 @@ class BoardOrca(Base):
     def test_worker_orca_cannot_place_is_marked(self) -> None:
         self.add_worker("w1", ade="orca")
         self.ps(self.workspace(self.proj, orca_agent("s-w1")))
-        for ref, dispatch in (("ctx_1", ["x"]), ("ctx_1", {}), ("ctx_1", {"assigneePaneKey": ["x"]}), (None, {})):
+        for ref, dispatch in (("ctx_1", {}), ("ctx_1", {"assigneePaneKey": None}), (None, {})):
             with self.subTest(ref=ref, dispatch=dispatch):
                 with self.repo.lock():
                     m = self.repo.load_members()

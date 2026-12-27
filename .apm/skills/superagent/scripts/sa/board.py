@@ -543,8 +543,11 @@ def _orca_liveness(agent: dict[str, Any], verdict: Any) -> str:
 
 
 def _orca_worker_pane(ref: str, deadline: float) -> str | None:
+    """The pane Orca gave the worker, or None when it names none. A malformed answer raises RuntimeError."""
     dispatch = _orca_json(["orchestration", "worker-show", "--dispatch", ref, "--full"], deadline).get("dispatch")
-    return _text(dispatch.get("assigneePaneKey")) if isinstance(dispatch, dict) else None
+    if not isinstance(dispatch, dict) or not isinstance(dispatch.get("assigneePaneKey"), (str, type(None))):
+        raise RuntimeError("`orca orchestration worker-show` 的輸出格式不符")
+    return _text(dispatch.get("assigneePaneKey"))
 
 
 def orca_sessions(repo: Repo) -> tuple[dict[str, Any], list[str]]:
