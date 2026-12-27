@@ -1,23 +1,21 @@
-# Phase 0: Setup, Controls & Base Immutability
+# Phase 0: Setup, Layering & Base Immutability
 
-## Required Plugins & CSS Snippet
+## Vault Checks (Run First)
+- `.obsidian/core-plugins.json`: confirm `"canvas": true`.
+- `.obsidian/community-plugins.json` & `.obsidian/plugins/`: confirm **installed and enabled**, and report any missing plugin:
+  - **Advanced Canvas** (`advanced-canvas`): review toolbar menu (`assets/canvas-review.css` → `.obsidian/snippets/canvas-review.css`, keep one `value: null` option).
+  - **Embed HTML (`mnaoumov`)** (`embed-html`): isolated iframe rendering via `![[...|WxH]]`. Never paste raw HTML into Markdown/Canvas nodes.
+  - **Canvas Authoring** (`canvas-authoring`): child-card branching and borderless annotations.
+- `.obsidian/appearance.json`: confirm `"canvas-review"` is in `enabledCssSnippets`.
 
-- **`json-canvas` skill**: Requires the official `json-canvas` skill. If it is not installed, give the user this command to run in the repo whose `apm.yml` manages their skills, then stop: `apm-go install obsidianmd/obsidian-skills/plugins/obsidian#1.2.4 --skill json-canvas`.
-- **Vault location**: The canvas lives under `<Vault>/UI-Review/<task-slug>/`. If the vault path is unknown, ask the user first; never place it inside the project repo.
-- **Advanced Canvas**: Custom toolbar review menu (`assets/canvas-review.css` → `<Vault>/.obsidian/snippets/canvas-review.css`, enable in **Settings → Appearance → CSS snippets**). Keep one `value: null` option as the unmarked default, or Advanced Canvas rejects the snippet.
-- **Embed HTML (`mnaoumov`)**: Renders prototypes in isolated iframes (scripts run by default; `|WxH` parsed natively). Never write raw HTML directly into Markdown/Canvas nodes—Obsidian's `td { overflow: hidden }` clips dropdowns.
-- **Canvas Authoring**: Child-card branching and borderless annotations.
+## Controls (Share on First Board)
+- **藍點**：拖曳到空白處 → `Add annotation` 建立便利貼。
+- **綠點**：點一下長出子卡片；拖曳畫無箭頭關聯線。
+- **審查按鈕**：選取卡片後切換採納／棄用／保留／批註貼，標完等 2 秒再通知 Agent。
 
-## User Quick-Start Controls (Share on First Board)
-
-- **藍點（Obsidian 內建）**：拖曳到空白處放開 → 選 `Add annotation` 建立便利貼。
-- **綠點（Canvas Authoring）**：點一下長出連好線的子卡片；拖曳畫無箭頭關聯線。
-- **審查按鈕**：選取卡片後，於上方工具列「審查」切換採納／棄用／保留／批註貼，標完等 2 秒再通知 Agent。
-
-## Base, Viewports & Requirement Changes
-
-- **HTML and card sizing**: Before building `base`, read the HTML, sizing, and card format rules in `references/phase-1-html-and-cards.md`; they apply to `base` cards too.
-- **Viewport scope check**: Before building `base`, confirm target devices if unspecified: Desktop (`1440px`), Mobile (`390px`), or Both (stack `base-desktop.html` and `base-mobile.html` vertically; never cram both into one fixed-width iframe).
-- **Multi-state & immutability**: Stack sibling screen states (`prototypes/base-<state>.html`) vertically below `base.html`. Write `base` files **once** in Phase 0; never overwrite or regenerate them.
-- **Full premise invalidation** (e.g., RBAC → PBAC): Freeze/archive the old `<task-slug>/`, start a new `<task-slug>/` from Phase 0, and scan `UI-Review/` (`rg -l`) for stale terms to locate impacted pages.
-- **Partial upstream impact** (e.g., Log page referencing deprecated fields): Stay in the existing `<task-slug>/`, add an upstream-change sticky note scoping affected areas, and run Phase 1 (if visual options are open) or synthesize `v<N>.html` directly (if pure field/copy swap).
+## Layering, Previews & Immutability
+- **Strict layers**: Separate `01-foundation` (`base-foundation.html` → `base-layout.html` → shared `base-topbar.html`, `base-sidebar.html`), `02-main`, `03-<detail>`, and optional downstream layers. Connect shared slots from `layout` using edge `label: "slot: <name>"`.
+- **Live reference extraction**: When an interactive reference site or app exists, actually operate it in a browser and capture DOM, computed CSS, and screenshots of every interactive state (hover, dropdowns, popovers, modals, filters) before drafting `base`.
+- **Overview previews**: Render a headless Chrome/Edge PNG into `UI-Review/previews/` and embed it in each `總覽.canvas` card with `狀態 / 畫布 / 內容 / 路由`. On Windows PowerShell, use `Start-Process -Wait` with a temporary `--user-data-dir` and `--no-sandbox` so screenshots flush reliably.
+- **Viewports**: Confirm Desktop (`1440px`), Mobile (`390px`), or Both (stack separate files vertically).
+- **Immutability**: Write `base` files once in Phase 0; never overwrite them. On premise invalidation, archive the old folder and restart; on partial upstream impact, add a scoped sticky note.

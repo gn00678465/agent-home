@@ -30,6 +30,7 @@ options:
   position: absolute;
   top: 8px;
   right: 10px;
+  z-index: 2;
   padding: 2px 8px;
   border-radius: 999px;
   background: #16a34a;
@@ -48,6 +49,7 @@ options:
   content: "";
   position: absolute;
   inset: 0;
+  z-index: 2;
   pointer-events: none;
   background:
     linear-gradient(to top right, transparent 49.4%, #dc2626 49.6%, #dc2626 50.4%, transparent 50.6%),
