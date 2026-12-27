@@ -1383,6 +1383,8 @@ class BoardOrca(Base):
         exe.chmod(0o755)
         self.use_orca(str(exe))
         self.replies: dict[str, dict] = {}
+        self.listing("agent")
+        self.listing("terminal")
 
     def use_orca(self, command: str) -> None:
         env = mock.patch.dict(os.environ, {"ORCA_CLI_COMMAND": command})
@@ -1394,6 +1396,10 @@ class BoardOrca(Base):
 
     def ps(self, *rows: dict, **result: object) -> None:
         self.reply("worktree ps", json.dumps({"ok": True, "result": {"worktrees": list(rows), "truncated": False, **result}}))
+
+    def listing(self, kind: str, *rows: object, **result: object) -> None:
+        """`orca agent list` or `orca terminal list`; both name a workspace only by its worktreeId."""
+        self.reply(f"{kind} list", json.dumps({"ok": True, "result": {f"{kind}s": list(rows), "truncated": False, **result}}))
 
     def reply(self, command: str, out: str = "", **how: object) -> None:
         self.replies[command] = {"out": out, **how}
@@ -1465,7 +1471,8 @@ class BoardOrca(Base):
             self.repo.save_members(m)
         self.assertRegex(self.board()[0], r"Router.*可能也列在")
         calls = {" ".join(ln.split()[:2]) for ln in (self.bin / "calls.log").read_text(encoding="utf-8").splitlines()}
-        self.assertEqual(calls, {"worktree ps", "orchestration worker-show"})  # read-only queries only
+        # read-only queries only
+        self.assertEqual(calls, {"worktree ps", "agent list", "terminal list", "orchestration worker-show"})
 
     def assert_unknown(self, reason: str) -> None:
         text, orca = self.board("--all")
@@ -1551,6 +1558,94 @@ class BoardOrca(Base):
             self.assertRegex(text, rf"{wid}.*沒有查詢（逾時預算用完）")
         calls = (self.bin / "calls.log").read_text(encoding="utf-8")
         self.assertEqual(calls.count("worker-show"), 1)
+
+    def listed_agent(self, sid: str, worktree: str, **fields: object) -> dict:
+        return {"orcaSessionId": sid, "kind": "terminal", "agent": "claude", "state": "working", "worktreeId": worktree,
+                "paneKey": f"{sid}:leaf", "title": f"title {sid}", "updatedAt": 1797732579334, **fields}
+
+    def listed_terminal(self, tab: str, worktree: str, verdict: str = "live", **fields: object) -> dict:
+        return {"tabId": tab, "leafId": "leaf", "handle": f"term_{tab}", "worktreeId": worktree, "verdict": verdict,
+                "title": f"title {tab}", **fields}
+
+    def test_session_in_a_worktree_orca_hides_is_listed(self) -> None:
+        # Orca leaves a worktree made with plain git out of `worktree ps` when the repo hides those.
+        self.ps(self.workspace(self.proj, orca_agent("s-main")))
+        self.listing("agent", self.listed_agent("s-hidden", "r1::D:/wt/hidden"), self.listed_agent("s-gone", "r1::D:/wt/hidden"),
+                     self.listed_agent("s-main", f"r1::{self.proj}", paneKey="pane-s-main"),
+                     self.listed_agent("s-other", "r2::D:/other"), self.listed_agent("s-bot", "folder:x"))
+        self.listing("terminal", self.listed_terminal("s-hidden", "r1::D:/wt/hidden"),
+                     self.listed_terminal("s-gone", "r1::D:/wt/hidden", "exited"))
+        text, orca = self.board()
+        self.assertEqual({s["session"]: (s["liveness"], s["path"]) for s in orca["unregistered"]},
+                         {"orca_session_id:s-main": ("unknown", str(self.proj)),
+                          "orca_session_id:s-hidden": ("online", "D:/wt/hidden"),
+                          "orca_session_id:s-gone": ("disconnected", "D:/wt/hidden")})
+        self.assertRegex(text, r"有 3 個 session，沒登記.*3 個")
+        self.assertRegex(text, r"claude \| working \| 在線 \| .*title s-hidden.*D:/wt/hidden")
+        self.assertTrue(orca["complete"])
+        # The Router's own ref is a terminal handle, which `agent list` does not carry.
+        with self.repo.lock():
+            m = self.repo.load_members()
+            m["router"].update(ade="orca", ref="term_s-hidden")
+            self.repo.save_members(m)
+        self.assertNotIn("orca_session_id:s-hidden", {s["session"] for s in self.board()[1]["unregistered"]})
+
+    def test_project_that_is_itself_a_hidden_worktree(self) -> None:
+        self.ps(self.workspace("D:/main"))
+        self.listing("agent", self.listed_agent("s-here", f"r1::{self.proj}"))
+        self.assertEqual([s["session"] for s in self.board()[1]["unregistered"]], ["orca_session_id:s-here"])
+
+    def test_zero_is_not_certain_when_the_list_may_be_short(self) -> None:
+        def assert_short(reason: str) -> None:
+            text, orca = self.board()
+            self.assertRegex(text, r"至少有 0 個 session.*清單可能不完整")
+            self.assertRegex(text, rf"注意：.*{reason}")
+            self.assertFalse(orca["complete"])
+            self.assertIn("'own-demo' | board #0", text)
+
+        self.ps(self.workspace(self.proj))
+        self.assertRegex(self.board()[0], r"專案有 0 個 session")
+        for kind in ("agent", "terminal"):
+            self.reply(f"{kind} list", "", exit=4)
+            assert_short("結束碼 4")
+            self.reply(f"{kind} list", '{"ok": true, "result": {}}')
+            assert_short("格式不符")
+            self.listing(kind, None, {"paneKey": "x"})
+            assert_short("2 筆.*格式不符")
+            self.listing(kind)
+        # An agent that never reported, such as one stopped at an update prompt, is only a terminal to Orca.
+        self.listing("terminal", self.listed_terminal("codex", f"r1::{self.proj}", title="Codex - action required"),
+                     self.listed_terminal("closed", f"r1::{self.proj}", "exited"), self.listed_terminal("far", "r2::D:/other"))
+        assert_short("1 個終端機.*沒有認出")
+        text, orca = self.board()
+        self.assertRegex(text, r"Codex - action required \| .*term_codex")
+        self.assertEqual([t["session"] for t in orca["terminals"]], ["term_codex"])
+        # superagent's own watcher is no agent.
+        with self.repo.lock():
+            m = self.repo.load_members()
+            m["watcher"] = {"ade": "orca", "ref": "term_codex"}
+            self.repo.save_members(m)
+        self.assertRegex(self.board()[0], r"專案有 0 個 session")
+
+    def test_malformed_host_scope_does_not_stop_the_board(self) -> None:
+        for scope in (["local"], "local", 3, {"omittedHostIds": 3}, {"omittedHostIds": "ssh:box"}):
+            with self.subTest(scope=scope):
+                self.ps(self.workspace(self.proj, orca_agent("s-pi", "pi")), hostScope=scope)
+                text, orca = self.board()
+                self.assertEqual([s["session"] for s in orca["unregistered"]], ["orca_session_id:s-pi"])
+                self.assertRegex(text, r"注意：.*主機.*可能不完整")
+                self.assertIn("'own-demo' | board #0", text)
+
+    def test_worker_orca_cannot_place_is_marked(self) -> None:
+        self.add_worker("w1", ade="orca")
+        self.ps(self.workspace(self.proj, orca_agent("s-w1")))
+        for dispatch in (["x"], "x", None, {}, {"assigneePaneKey": None}, {"assigneePaneKey": ["x"]}):
+            with self.subTest(dispatch=dispatch):
+                self.reply("orchestration worker-show", json.dumps({"ok": True, "result": {"dispatch": dispatch}}))
+                text, orca = self.board()
+                self.assertEqual([s["session"] for s in orca["unregistered"]], ["orca_session_id:s-w1"])
+                self.assertRegex(text, r"注意：對不出已登記的 worker w1 是哪個 session.*可能也列在")
+                self.assertIn("'own-demo' | board #0", text)
 
     def test_partial_answers_are_marked(self) -> None:
         self.ps(self.workspace(Path(self.tmp.name) / "other", orca_agent("s-other")))
