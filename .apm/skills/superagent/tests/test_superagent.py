@@ -2391,7 +2391,6 @@ class VaultGate(Base):
             with self.subTest(link=link):
                 code, text = self.gate(f"# r\n\n{link}\n")
                 self.assertEqual(code, 1, text)
-                self.assertIn("vault_links: FAIL", text)
                 self.assertRegex(text, r"line 3: (?i:file):")
 
     def test_links_inside_the_vault_and_other_links_pass(self) -> None:
@@ -2399,16 +2398,26 @@ class VaultGate(Base):
         code, text = self.gate(f"[a]({inside}/plan/b%20c.md#h) <{inside}/x.md> [b](../problems/p.md) [c](../../notes-evidence/a.md)\n"
                                f"[d](https://example.com/file:///x) [e]({inside}/plan/../x(1).md) [f]({inside}/%252e%252e/x.md)\n")
         self.assertEqual(code, 0, text)
-        self.assertIn("vault_links: ok", text)
 
     def test_links_in_code_are_skipped_but_not_the_ones_after_it(self) -> None:
         link = f"[x]({self.uri(self.outside)}/a.md)"
-        code, text = self.gate(f"```md\n{link}\n~~~\n{link}\n```\n\n- ~~~~\n  {link}\n  ~~~\n  {link}\n  ~~~~\n`{link}` ``{link}``\n")
-        self.assertEqual(code, 0, text)
-        code, text = self.gate(f"```md\n{link}\n```\n[`code`]({self.uri(self.outside)}/a.md)\n")
+        code, text = self.gate(f"```md\n{link}\n~~~\n{link}\n```\n\n- ~~~~\n  {link}\n  ~~~\n  {link}\n  ~~~~\n`{link}` ``{link}``\n"
+                               f"[`code`]({self.uri(self.outside)}/a.md)\n")
         self.assertEqual(code, 1, text)
-        self.assertIn("line 4: ", text)
-        self.assertNotIn("line 2: ", text)
+        self.assertEqual(re.findall(r"line (\d+): ", text), ["13"], text)
+
+    def test_reference_definition_leaving_the_vault_fails(self) -> None:
+        inside, out = self.uri(self.vault), self.uri(self.outside)
+        code, text = self.gate(f"[a][r] [b][s]\n\n[r]: {inside}/a.md\n[s]: {out}/a.md 't'\n> - [`t`]: <{out}/a b.md>\n"
+                               f"`c` [u]: {out}/a.md\n[^1]: {out}/a.md\n")
+        self.assertEqual(code, 1, text)
+        self.assertEqual(re.findall(r"line (\d+): ", text), ["4", "5"], text)
+
+    def test_destination_on_the_next_line_leaving_the_vault_fails(self) -> None:
+        inside, out = self.uri(self.vault), self.uri(self.outside)
+        code, text = self.gate(f"[x](\n{inside}/a.md)\n[x](\n{out}/a.md)\n> [x](\n> <{out}/a b.md>)\n\n[x](\n\n{out}/a.md)\n")
+        self.assertEqual(code, 1, text)
+        self.assertEqual(re.findall(r"line (\d+): ", text), ["4", "6"], text)
 
     def test_junction_leaving_the_vault_fails(self) -> None:
         link = self.vault / "evidence"
@@ -2416,13 +2425,12 @@ class VaultGate(Base):
             subprocess.run(["cmd", "/c", "mklink", "/J", str(link), str(self.outside)], check=True, capture_output=True)
         else:
             link.symlink_to(self.outside, target_is_directory=True)
-        code, text = self.gate(f"[x]({self.vault.resolve().as_uri()}/evidence/a.md)\n")
+        code, text = self.gate(f"[x]({self.uri(self.vault)}/evidence/a.md)\n")
         self.assertEqual(code, 1, text)
         self.assertIn("line 1: ", text)
 
     def test_unusable_root_or_report_is_an_error(self) -> None:
-        self.assertEqual(self.gate("ok\n")[0], 0)
-        code, text = self.gate(vault=self.vault / "missing")
+        code, text = self.gate("ok\n", vault=self.vault / "missing")
         self.assertEqual((code, "Error" in text), (1, True), text)
         self.report.write_bytes(b"\xff\xfe\x00")
         code, text = self.gate()
@@ -2441,16 +2449,13 @@ class VaultGate(Base):
         with mock.patch("sa.store.run_cmd", side_effect=AssertionError("vault mode ran git")):
             self.assertEqual(self.gate("ok\n", vault=self.proj)[0], 0)
             self.assertEqual(self.gate(f"<{self.uri(self.outside)}>\n", vault=self.proj)[0], 1)
-        self.assertNotIn("last_gate", self.repo.load_state()["stages"]["s1"])
         self.assertEqual({p: p.read_bytes() for p in self.home.rglob("*") if p.is_file() and ".git" not in p.parts}, before)
 
     def test_the_two_modes_do_not_mix(self) -> None:
-        for extra in (["--stage", "s1"], ["--marker", "M"], ["--commit", "HEAD"], ["--logs-dir", "x"], ["--round", "1"],
-                      ["--allow-empty-logs"], ["--owner-ack", "a=b"]):
-            with self.subTest(extra=extra):
-                code, text = self.gate("ok\n", *extra)
-                self.assertEqual(code, 2, text)
-                self.assertIn(f"not allowed with --vault-only: {extra[0]}", text)
+        code, text = self.gate("ok\n", "--stage", "s1", "--marker", "M", "--commit", "HEAD", "--logs-dir", "x", "--round", "1",
+                               "--allow-empty-logs", "--owner-ack", "a=b")
+        self.assertEqual(code, 2, text)
+        self.assertIn("not allowed with --vault-only: --stage, --marker, --commit, --logs-dir, --round, --allow-empty-logs, --owner-ack", text)
         for given, missing in ((["--stage", "s1"], "--marker"), (["--marker", "M"], "--stage")):
             err = io.StringIO()
             with self.subTest(missing=missing), contextlib.redirect_stderr(err), self.assertRaises(SystemExit) as caught:

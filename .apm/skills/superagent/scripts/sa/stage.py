@@ -717,8 +717,11 @@ def archive_logs(sdir: Path) -> str | None:
 
 FENCE_RE = re.compile(r"[ \t>]*(?:(?:[-*+]|\d+[.)])[ \t]+)*(`{3,}(?=[^`]*$)|~{3,})(.*)")
 CODE_SPAN_RE = re.compile(r"(?<![\\`])(`+)(?!`).+?(?<!`)\1(?!`)")
-# An inline link's destination, `<...>` or bare with one level of balanced parentheses, or an autolink.
-FILE_LINK_RE = re.compile(r"\]\(\s*(?:<([^<>]*)>|((?:\\.|[^\s()\\]|\((?:\\.|[^\s()\\])*\))+))|<(file:[^<>\s]*)>", re.I)
+# An inline link's destination, `<...>` or bare with one level of balanced parentheses, or an autolink. One on the next
+# line or in a reference definition must start with file:, so prose there cannot swallow a link that follows it.
+FILE_LINK_RE = re.compile(
+    r"(?:\]\([^\S\n]*|(?:\]\([^\S\n]*\n|^[ \t>]*(?:(?:[-*+]|\d+[.)])[ \t]+)*\[(?!\^)(?:\\.|[^\[\]\\\n])*\]:[^\S\n]*\n?)"
+    r"[ \t>]*(?=<?file:))(?:<([^<>\n]*)>|((?:\\.|[^\s()\\]|\((?:\\.|[^\s()\\])*\))+))|<(file:[^<>\s]*)>", re.I | re.M)
 
 
 def file_uri_path(uri: str) -> Path | None:
@@ -738,23 +741,23 @@ def file_uri_path(uri: str) -> Path | None:
 
 def links_leaving_vault(text: str, root: Path) -> list[dict[str, Any]]:
     """file: links outside code whose target is not under root; an undecidable target counts as outside."""
-    found, fence = [], ""
-    for number, line in enumerate(text.splitlines(), 1):
+    kept, fence = [], ""
+    for line in text.splitlines():
         mark = FENCE_RE.match(line)
-        if fence:
-            if mark and mark[1].startswith(fence) and not mark[2].strip():
-                fence = ""
+        kept.append("" if fence or mark else CODE_SPAN_RE.sub("`", line))
+        if not fence:
+            fence = mark[1] if mark else ""
+        elif mark and mark[1].startswith(fence) and not mark[2].strip():
+            fence = ""
+    found, prose = [], "\n".join(kept)
+    for m in FILE_LINK_RE.finditer(prose):
+        target = html.unescape(re.sub(r"\\([!-/:-@\[-`{-~])", r"\1", m[m.lastindex]))
+        if not target.lower().startswith("file:"):
             continue
-        if mark:
-            fence = mark[1]
-            continue
-        for m in FILE_LINK_RE.finditer(CODE_SPAN_RE.sub("", line)):
-            target = html.unescape(re.sub(r"\\([!-/:-@\[-`{-~])", r"\1", m[1] or m[2] or m[3] or ""))
-            if not target.lower().startswith("file:"):
-                continue
-            path = file_uri_path(target)
-            if path is None or not path.is_relative_to(root):
-                found.append({"line": number, "target": target, "resolved": path and str(path)})
+        path = file_uri_path(target)
+        if path is None or not path.is_relative_to(root):
+            line_no = prose.count("\n", 0, m.start(m.lastindex)) + 1
+            found.append({"line": line_no, "target": target, "resolved": path and str(path)})
     return found
 
 
@@ -763,7 +766,7 @@ def verify_vault(args: argparse.Namespace) -> int:
     if not root.is_dir() or not report.is_relative_to(root):
         raise ValueError(f"report {report} is not inside the vault directory {root}")
     outside = links_leaving_vault(report.read_text(encoding="utf-8-sig"), root)
-    lines = [f"Verify-gate for vault {root}: {'FAIL' if outside else 'PASS'}", f"  - vault_links: {'FAIL' if outside else 'ok'}"]
+    lines = [f"Verify-gate for vault {root}: {'FAIL' if outside else 'PASS'}"]
     lines += [f"      line {x['line']}: {x['target']} ({'outside the vault' if x['resolved'] else 'cannot be resolved'})" for x in outside]
     lines.append("  Checks only this report's file: links. Not recorded; stage-close does not accept it.")
     return emit(args, {"pass": not outside, "vault": str(root), "report": str(report), "outside_links": outside}, lines,

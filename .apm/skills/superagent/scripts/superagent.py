@@ -119,7 +119,7 @@ def build_parser() -> argparse.ArgumentParser:
     sp = add("verify-gate", cmd_verify_gate, "Check report marker, placeholders, log exit codes, commit, scope and acceptance")
     sp.add_argument("--vault-only", action="store_true",
                     help="Instead check that --report's file: links stay inside the note vault at --project; "
-                         "takes no stage option and records nothing")
+                         "records nothing")
     sp.add_argument("--stage", help="Required without --vault-only")
     sp.add_argument("--report", required=True)
     sp.add_argument("--marker", help="Required without --vault-only")
