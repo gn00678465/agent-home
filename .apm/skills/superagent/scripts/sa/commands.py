@@ -15,8 +15,8 @@ from typing import Any
 
 from .adaptors import ADAPTORS, LaunchRequest, get_adaptor
 from .ade import detect_router, ensure_watcher, is_router_live
-from .board import (EscalationRequiredError, evaluate_objections, evaluate_ruling_acks, post_message, stage_rulings,
-                    worker_instructions)
+from .board import (EscalationRequiredError, evaluate_objections, evaluate_ruling_acks, orca_sessions, post_message,
+                    stage_rulings, worker_instructions)
 from .constants import (DEFAULT_KINDS, DEFAULT_MAX_DISPATCHES_PER_ROUND, DEFAULT_MAX_REVIEW_ROUNDS,
                         DEFAULT_MAX_STAGE_RESETS, DEFAULT_WATCHDOG, ROLE_NAME_RE, ROUND_LIMIT_STATUS, ROUTER)
 from .hooks import write_claude_settings
@@ -684,6 +684,9 @@ def gate_label(gate: dict[str, Any] | None) -> str:
 
 def cmd_board(args: argparse.Namespace) -> int:
     repo = Repo(args.project)
+    # Printed before the registry is read: a project without one still has to show the sessions Orca holds for it.
+    orca, orca_lines = orca_sessions(repo)
+    print("\n".join(orca_lines), flush=True)
     cfg = repo.load_config()
     members, state, posts = repo.load_members(), repo.load_state(), repo.read_board()
     closed_stages = {n: r for n, r in (state.get("stages") or {}).items() if r.get("closed")}
@@ -709,7 +712,8 @@ def cmd_board(args: argparse.Namespace) -> int:
                      "unresolved_objections": len(evaluate_objections(posts, name, attempt)["unresolved"]),
                      "pending_ruling_acks": len(evaluate_ruling_acks(posts, name, attempt)["pending"])})
     payload: dict[str, Any] = {"repo_key": repo.key, "dir": str(repo.dir), "active_stage": state.get("active_stage"),
-                               "router": router, "board_head": head, "router_unread": unread, "stages": rows}
+                               "router": router, "board_head": head, "router_unread": unread, "stages": rows,
+                               "orca": orca}
     lines = [f"'{repo.key}' | board #{head} | router unread={unread or 'none'}"]
     for r in rows:
         c = r["worker_counts"]
