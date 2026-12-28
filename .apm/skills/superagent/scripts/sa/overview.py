@@ -26,7 +26,7 @@ LIGHTS = {
     "idle": "⚪ 閒置",
 }
 REMOTE_RE = re.compile(r"\[remote:\s*([^\]]+?)\s*\]")
-ENTRY_RE = re.compile(r"(?:- )?([^\s(]+)\s*\(.*[)\]]:\s+(\S.*)")
+ENTRY_RE = re.compile(r"- ([^\s(]+) \(.+\)(?: \[[^\]]+\])+: (\S.*)")
 
 
 def _first_line(text: str | None, limit: int = 48) -> str:
@@ -72,20 +72,25 @@ def recent_rulings(posts: list[dict[str, Any]], stage: str, attempt: int, limit:
     ]
 
 
-def repo_index(home: Path) -> dict[str, dict[str, str]]:
-    """store key -> name and path from repos.local.md (`<name> (...) [...] [remote: <url>]: <path>`; a leading `- ` is optional)."""
+def repo_index(home: Path) -> tuple[dict[str, dict[str, str]], list[str]]:
+    """store key -> name and path from repos.local.md (`- <name> (...) [...] [remote: <url>]: <path>`), and the malformed lines."""
     listing = home / "repos.local.md"
     index: dict[str, dict[str, str]] = {}
+    warnings: list[str] = []
     if not listing.is_file():
-        return index
-    for line in listing.read_text(encoding="utf-8").splitlines():
-        entry = ENTRY_RE.match(line)
-        if not entry:
+        return index, warnings
+    for no, line in enumerate(listing.read_text(encoding="utf-8").splitlines(), 1):
+        if not line.strip() or line.startswith(("#", "@")):
             continue
-        path = Path(entry.group(2).strip()).expanduser()
+        entry = ENTRY_RE.fullmatch(line.rstrip())
+        if not entry:
+            warnings.append(f"⚠️ repos.local.md 第 {no} 行格式不符，已略過：{_first_line(line)}"
+                            "（應為 `- <名稱> (<說明>) [<標籤>]: <路徑>`）")
+            continue
+        name, path = entry.groups()
         remote = REMOTE_RE.search(line)
-        index[store_key(remote.group(1) if remote else None, path.name)] = {"name": entry.group(1), "path": str(path)}
-    return index
+        index[store_key(remote.group(1) if remote else None, Path(path).name)] = {"name": name, "path": path}
+    return index, warnings
 
 
 def git_summary(path: str | None) -> dict[str, Any]:
@@ -228,9 +233,9 @@ def project_row(store: Path, index: dict[str, dict[str, str]]) -> dict[str, Any]
 
 def collect(home: Path) -> dict[str, Any]:
     root = home / ".superagent"
-    index = repo_index(home)
+    index, warnings = repo_index(home)
     stores = sorted(d for d in root.iterdir() if (d / "state.json").is_file()) if root.is_dir() else []
-    return {"generated_at": iso_str(utc_now()), "home": str(home), "projects": [project_row(s, index) for s in stores]}
+    return {"generated_at": iso_str(utc_now()), "home": str(home), "warnings": warnings, "projects": [project_row(s, index) for s in stores]}
 
 
 def format_row(r: dict[str, Any]) -> str:
@@ -279,6 +284,8 @@ def cmd_overview(args: argparse.Namespace) -> int:
             lines = [ln for r in data["projects"] for ln in format_detail(r)] or [f"{home / '.superagent'} 沒有任何專案紀錄。"]
         else:
             lines = [format_row(r) for r in data["projects"]] or [f"{home / '.superagent'} 沒有任何專案紀錄。"]
+        if not args.json:
+            lines += data["warnings"]
         if args.watch is None:
             return emit(args, data, lines)
         if not args.json and sys.stdout.isatty():
