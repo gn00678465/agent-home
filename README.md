@@ -62,16 +62,20 @@
 1. 在每台機器的 `repos.local.md` 加一行，路徑寫該機器的實際位置：
 
    ```text
-   - <name> (<一句話職責>) [關鍵字: ...] [remote: <url>] [docs: <入口檔>] [reference: <路徑>]: <本機路徑>
+   - <name> (<一句話職責>) [關鍵字: ...] [remote: <url>] [docs: <入口檔>] [reference: <名稱>]: <本機路徑>
    ```
 
-   標籤至少一個，沒有的省略。`docs` 是放在 repo 外的文件入口檔，`reference` 是這個 repo 要參考的別人的 repo，兩者都寫絕對路徑。還沒對應到專案的參考資料自成一行：
+   標籤至少一個，沒有的省略。`docs` 是放在 repo 外的文件入口檔，寫絕對路徑。`reference` 是要參考的別人的 repo：repo 本身自成一行，其他條目用名稱指向它，有多個時重複寫標籤：
 
    ```text
-   - <name> (<說明>) [reference]: <本機路徑>
+   - hono (Web 框架) [reference]: /srv/reference/hono
+   - zod (型別驗證) [reference]: /srv/reference/zod
+   - my-api (後端服務) [reference: hono] [reference: zod]: /srv/my-api
    ```
 
-   格式不符、標籤不認得，或 `docs`、`reference` 的路徑不存在時，`superagent overview` 會列出警告。
+   只有一個條目用到時，也可以直接寫絕對路徑 `[reference: <路徑>]`。
+
+   格式不符、標籤不認得、`docs` 或 `[reference]` 條目的路徑不存在，或 `reference` 找不到同名條目也不是存在的路徑時，`superagent overview` 會列出警告。
 2. 想讓其他機器共用這個 repo，在 `repos.local.example.md` 加同一行，路徑改成 `~/Desktop/projects/<name>`，再 commit 並推送。
 
 條目超過約 20 個時，改成每個領域一個檔案（例如 `repos.local/billing.md`），`repos.local.md` 只用 `@` 引入這些檔案。`repos.local/` 含本機路徑，不進版控。

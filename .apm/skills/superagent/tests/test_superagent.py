@@ -2636,17 +2636,19 @@ class Overview(Base):
         entry = self.home / "a b 索引.md"
         entry.write_text("", encoding="utf-8")
         (self.home / "repos.local.md").write_text(
-            f"- good (說明) [remote: https://h/o/good.git] [docs: {entry}] [reference: {self.home}]: /srv/good\n"
-            "- refs (說明) [reference]: /srv/refs\n"
+            f"- good (說明) [remote: https://h/o/good.git] [docs: {entry}] [reference: {self.home}] [reference: refs]: /srv/good\n"
+            f"- refs (說明) [reference]: {self.home}\n"
             "- typo (說明) [doc: /srv/x]: /srv/typo\n"
-            "- gone (說明) [docs: /nonexistent/索引.md] [reference: /nonexistent/ref]: /srv/gone\n"
-            "- empty (說明) [docs]: /srv/empty\n", encoding="utf-8")
+            "- gone (說明) [docs: /nonexistent/索引.md] [reference: good]: /srv/gone\n"
+            "- empty (說明) [docs]: /srv/empty\n"
+            "- lost (說明) [reference]: /srv/lost\n", encoding="utf-8")
         index, warnings = repo_index(self.home)
         self.assertEqual({e["name"]: e["path"] for e in index.values()},
-                         {n: f"/srv/{n}" for n in ("good", "refs", "typo", "gone", "empty")})
-        self.assertEqual(len(warnings), 4)
+                         {"refs": str(self.home)} | {n: f"/srv/{n}" for n in ("good", "typo", "gone", "empty", "lost")})
+        self.assertEqual(len(warnings), 5)
         for warning, parts in zip(warnings, (("第 3 行", "不認得的標籤", "doc: /srv/x"), ("第 4 行", "docs 路徑不存在"),
-                                             ("第 4 行", "reference 路徑不存在"), ("第 5 行", "docs 沒有寫路徑"))):
+                                             ("第 4 行", "沒有同名的 [reference] 條目：good"), ("第 5 行", "docs 沒有寫路徑"),
+                                             ("第 6 行", "reference 路徑不存在：/srv/lost"))):
             for part in parts:
                 self.assertIn(part, warning)
 

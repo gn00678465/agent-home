@@ -80,7 +80,9 @@ def repo_index(home: Path) -> tuple[dict[str, dict[str, str]], list[str]]:
     warnings: list[str] = []
     if not listing.is_file():
         return index, warnings
-    for no, line in enumerate(listing.read_text(encoding="utf-8").splitlines(), 1):
+    lines = listing.read_text(encoding="utf-8").splitlines()
+    references = {m[1] for m in map(ENTRY_RE.fullmatch, map(str.rstrip, lines)) if m and "[reference]" in m[2]}
+    for no, line in enumerate(lines, 1):
         if not line.strip() or line.startswith(("#", "@")):
             continue
         entry = ENTRY_RE.fullmatch(line.rstrip())
@@ -95,8 +97,11 @@ def repo_index(home: Path) -> tuple[dict[str, dict[str, str]], list[str]]:
                 warnings.append(f"⚠️ repos.local.md 第 {no} 行有不認得的標籤：[{_first_line(tag)}]（可用：{'、'.join(TAG_KEYS)}）")
             elif key == "docs" and not value:
                 warnings.append(f"⚠️ repos.local.md 第 {no} 行的 docs 沒有寫路徑")
-            elif key in ("docs", "reference") and value and not Path(value).expanduser().exists():
-                warnings.append(f"⚠️ repos.local.md 第 {no} 行的 {key} 路徑不存在：{value}")
+            elif key == "reference" and value in references:
+                continue
+            elif key in ("docs", "reference") and not Path(value or path).expanduser().exists():
+                hint = "，也沒有同名的 [reference] 條目" if key == "reference" and value else ""
+                warnings.append(f"⚠️ repos.local.md 第 {no} 行的 {key} 路徑不存在{hint}：{value or path}")
         remote = REMOTE_RE.search(line)
         index[store_key(remote.group(1) if remote else None, Path(path).name)] = {"name": name, "path": path}
     return index, warnings
