@@ -26,6 +26,7 @@ LIGHTS = {
     "idle": "⚪ 閒置",
 }
 REMOTE_RE = re.compile(r"\[remote:\s*([^\]]+?)\s*\]")
+ENTRY_RE = re.compile(r"(?:- )?([^\s(]+)\s*\(.*[)\]]:\s+(\S.*)")
 
 
 def _first_line(text: str | None, limit: int = 48) -> str:
@@ -72,17 +73,18 @@ def recent_rulings(posts: list[dict[str, Any]], stage: str, attempt: int, limit:
 
 
 def repo_index(home: Path) -> dict[str, dict[str, str]]:
-    """store key -> name and path from repos.local.md (`- <name> (...) [...] [remote: <url>]: <path>`)."""
+    """store key -> name and path from repos.local.md (`<name> (...) [...] [remote: <url>]: <path>`; a leading `- ` is optional)."""
     listing = home / "repos.local.md"
     index: dict[str, dict[str, str]] = {}
     if not listing.is_file():
         return index
     for line in listing.read_text(encoding="utf-8").splitlines():
-        if not line.startswith("- ") or "]: " not in line:
+        entry = ENTRY_RE.match(line)
+        if not entry:
             continue
-        name, path = line[2:].split()[0], line.rsplit("]: ", 1)[1].strip()
+        path = Path(entry.group(2).strip()).expanduser()
         remote = REMOTE_RE.search(line)
-        index[store_key(remote.group(1) if remote else None, Path(path).name)] = {"name": name, "path": path}
+        index[store_key(remote.group(1) if remote else None, path.name)] = {"name": entry.group(1), "path": str(path)}
     return index
 
 

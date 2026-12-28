@@ -2617,6 +2617,18 @@ class Overview(Base):
         self.assertEqual(index["own-demo"], {"name": "Demo", "path": str(self.proj)})
         self.assertEqual(index["proj-other"]["name"], "NoRemote")
 
+    def test_repos_local_entry_without_dash_space_or_tags(self) -> None:
+        (self.home / "repos.local.md").write_text(
+            "# 格式：<name> (<一句話職責>) [remote: <url>]: <本機路徑>\n"
+            "plain(前端: 主專案): /srv/plain\n"
+            "tagged(說明，路徑在 vault：/x/y) [關鍵字: a] [remote: https://h/own/tagged.git]: /srv/renamed\n"
+            "- home (說明) [關鍵字: b]: ~/projects/home\n", encoding="utf-8")
+        self.assertEqual(repo_index(self.home), {
+            "plain": {"name": "plain", "path": "/srv/plain"},
+            "own-tagged": {"name": "tagged", "path": "/srv/renamed"},
+            "home": {"name": "home", "path": str(Path.home() / "projects/home")},
+        })
+
     def test_row_fields_and_idle(self) -> None:
         r = self.row()
         self.assertEqual((r["name"], r["branch"], r["worktrees"], r["stage"], r["round"], r["active_workers"], r["light"]),
