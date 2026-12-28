@@ -1,5 +1,5 @@
 # 複製成 repos.local.md 並把路徑改成這台機器的位置；沒有的 repo 不用列。
-# 格式：<name> (<一句話職責>) [關鍵字: ...] [remote: <url>]: <本機路徑>
+# 格式：- <name> (<一句話職責>) [關鍵字: ...] [remote: <url>]: <本機路徑>
 - StatusLine (Claude Code 的自訂狀態列，顯示模型、token、速率限制與 git 資訊) [關鍵字: statusline, 狀態列, token, rate limit] [remote: https://github.com/gn00678465/StatusLine.git]: ~/Desktop/projects/StatusLine
 - subs-tracker (Cloudflare Workers 訂閱管理系統，追蹤續約並提醒) [關鍵字: 訂閱, 續約, 提醒, Cloudflare Workers] [remote: https://github.com/gn00678465/subs-tracker.git]: ~/Desktop/projects/subs-tracker
 - handbrake-agent (用 GitHub Copilot SDK 給影片轉碼參數建議) [關鍵字: HandBrake, 轉碼, 影片, Copilot SDK] [remote: https://github.com/gn00678465/handbrake-agent.git]: ~/Desktop/projects/handbrake-agent
