@@ -8,7 +8,14 @@
 
 repo 清單、本機路徑與 remote 都在 `repos.local.md`（不進版控，範本是 `repos.local.example.md`）。各機器的系統與路徑不同，所以本檔不列 repo。
 
-每條格式：`- <name> (<一句話職責>) [關鍵字: ...] [remote: <url>]: <本機路徑>`。用職責和關鍵字判斷任務屬於哪個 repo。
+每條格式：`- <name> (<一句話職責>) [關鍵字: ...] [remote: <url>] [docs: <資料夾>] [reference: <名稱>]: <本機路徑>`，標籤至少一個，沒有的省略；`reference` 有多個時重複寫。用職責和關鍵字判斷任務屬於哪個 repo。
+
+放在 repo 外的文件與參考資料：
+
+- 規劃或修改 repo 前，先列出該條目的 `docs` 資料夾：有索引檔（檔名含「索引」或 `index.md`）就先讀它，再挑相關檔案；沒有就依檔名和版本挑。不要讀完整個資料夾，略過標示 `archived` 的內容。
+- `reference` 是別人的 repo，只在需要參考別人的作法時讀，一律不修改。`docs` 要我明確要求才修改。
+- 參考的 repo 自成一行：`- <name> (<說明>) [reference]: <本機路徑>`，其他條目用 `[reference: <name>]` 指向它。這種條目不是工作目標，不適用下方判定規則。
+- 路徑不存在時告訴我，不要掃描硬碟。
 
 新增 repo 的步驟見 README.md「新增 repo」。先讀它再動手。
 條目超過 20 個時，改成每個領域一個檔案（如 `repos.local/billing.md`），`repos.local.md` 只用 `@` 引入這些檔案。
