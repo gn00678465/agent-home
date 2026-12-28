@@ -5,7 +5,7 @@ description: Run a 4-phase interactive UI prototype review workflow in Obsidian 
 
 # Obsidian UI Canvas Workflow
 
-Read each reference only when entering its phase.
+Read all three references before drawing; the HTML, card, board, and self-check rules apply in every phase.
 
 ## Folder Layout
 ```text
@@ -26,7 +26,9 @@ For one page built up in layers, use `01-foundation/`, `02-main/`, `03-<detail>/
 - **Live references**: open the referenced page or app in a browser and trigger every state (hover, dropdown, popover, modal, click flow). Take DOM, computed styles, and screenshots from it; never guess.
 
 ## Four-Phase Loop
-1. **Phase 0 — Base Review** (`references/phase-0-setup-and-base.md`): check the vault, map the flow, build `base`, then stop for review.
+Each page moves through the phases on its own; one page can have variants while another is at `v2`.
+
+1. **Phase 0 — Base Review** (`references/phase-0-setup-and-base.md`): check the vault, map the flow, build `base` for every page, then stop for review.
 2. **Phase 1 — Targeted Variants** (`references/phase-1-html-and-cards.md`): turn sticky notes into single-decision variant groups.
 3. **Phase 2 — User Review**: the user marks cards via **審查**, adds notes, or replies in chat. Wait ~2s after marking so Obsidian saves.
 4. **Phase 3 — Synthesize & Merge** (`references/phase-3-board-and-verify.md`): build `v<N>.html`, merge the board, sync the flow map, verify.

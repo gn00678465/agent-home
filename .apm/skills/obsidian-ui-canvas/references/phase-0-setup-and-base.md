@@ -12,13 +12,14 @@ Report anything missing before drawing:
 - **審查按鈕**：選取卡片後切換採納／棄用／保留／批註貼，標完等 2 秒再通知 Agent。
 
 ## Flow Map (`總覽.canvas`)
-1. List pages, entry points, and access rules from the spec or running app. Ask when a transition is unknown.
-2. Add one card per page and one edge per user action, labeled with the action or condition (`按「登入」`, `未登入開啟需登入的頁面`). Put shared navigation and its access rules in one text card.
-3. Draw pages in flow order. An action that stays on the page becomes a `base-<state>.html`, linked on that page's board.
-4. Fill each card with a 1440×900 headless Chrome/Edge PNG from `previews/` and `狀態 / 畫布 / 內容 / 路由`. On Windows PowerShell, use `Start-Process -Wait` with a temporary `--user-data-dir` and `--no-sandbox`.
+1. List pages, entry points, and access rules from the spec or running app. Draw no edge for an unknown transition; list it as a question at handoff.
+2. Add one card per page and one edge per user action, labeled with the action or condition (`按「登入」`, `未登入開啟需登入的頁面`). Put shared navigation and its access rules in one text card, with an edge to each page that has no other entry.
+3. Cards cover edges, so leave gaps wider than the edge labels (about 16px per CJK character).
+4. Draw pages in flow order. An action, role, or entry condition that changes what the same page shows becomes a `base-<state>.html`, linked on that page's board.
+5. Fill each card with a 1440×900 headless Chrome/Edge PNG from `previews/` and `狀態 / 畫布 / 內容 / 路由`, with `color` `"3"` (審核中). On Windows PowerShell, use `Start-Process -Wait` with a temporary `--user-data-dir` and `--no-sandbox`.
 
 ## Base
-- Follow the HTML and card rules in `phase-1-html-and-cards.md`.
+- Create `feedback.md` for each page with its open questions under `## 未確認項目`.
 - Confirm viewports: Desktop (`1440px`), Mobile (`390px`), or both as separate files stacked vertically.
 - In layered layouts, connect shared slots from `layout` with edge label `slot: <name>`.
-- If a requirement change invalidates the whole page, archive its folder and restart. If it affects part of the page, add a scoped sticky note; skip variants when only wording or fields change.
+- If a requirement change invalidates the whole page, archive its folder and restart. If it affects part of the page, add a scoped sticky note.
