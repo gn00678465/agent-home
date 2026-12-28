@@ -62,10 +62,10 @@
 1. 在每台機器的 `repos.local.md` 加一行，路徑寫該機器的實際位置：
 
    ```text
-   - <name> (<一句話職責>) [關鍵字: ...] [remote: <url>] [docs: <入口檔>] [reference: <名稱>]: <本機路徑>
+   - <name> (<一句話職責>) [關鍵字: ...] [remote: <url>] [docs: <資料夾>] [reference: <名稱>]: <本機路徑>
    ```
 
-   標籤至少一個，沒有的省略。`docs` 是放在 repo 外的文件入口檔，寫絕對路徑。`reference` 是要參考的別人的 repo：repo 本身自成一行，其他條目用名稱指向它，有多個時重複寫標籤：
+   標籤至少一個，沒有的省略。`docs` 是放在 repo 外的文件資料夾，寫絕對路徑。`reference` 是要參考的別人的 repo：repo 本身自成一行，其他條目用名稱指向它，有多個時重複寫標籤：
 
    ```text
    - hono (Web 框架) [reference]: /srv/reference/hono
