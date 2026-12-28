@@ -71,7 +71,7 @@ ROUND_LIMIT_STATUS = "round_limit"
 # Max dispatches per (stage, attempt, round, role) before requiring Owner --owner-ack (prevents autonomous dispatch loops).
 DEFAULT_MAX_DISPATCHES_PER_ROUND = 3
 
-# One heavy command at a time per machine, started only with this much memory free: running several at once took a machine down.
+# One heavy command at a time per store, started only with this much memory free: several test suites at once can exhaust it.
 HEAVY_MIN_FREE_MB = 6144
 HEAVY_POLL_SEC = 1.0
 

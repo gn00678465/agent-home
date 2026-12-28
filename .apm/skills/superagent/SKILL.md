@@ -66,7 +66,7 @@ Router 守則：
 | `hook-stop --as <worker>` | worker CLI 的 Stop hook 呼叫，Router 不必手動執行 |
 | `diagnose --worker <id>` | 單一 worker 的畫面、日誌、子行程樹 |
 | `verify-gate --stage <s> --report <f> --marker <m> [--commit] [--round N] [--owner-ack <路徑>=<理由>]…` | 檢查完成標記、佔位符、本輪日誌 `exit=`、commit、未解 `objection`、待確認 `ruling`；帶 `--commit` 時另擋未處理的 `VERDICT: FAIL`、brief `scope` 區塊外的改動、`ci` 區塊列的 CI job 沒有在這個 commit 上成功，以及 `--user-visible` 階段缺真實環境驗收紀錄。見「5. 收尾」 |
-| `heavy [--wait-timeout <秒>] -- <指令>` | 執行一個重的指令（編譯、測試套件、靜態檢查）。整台機器一次只跑一個，可用記憶體低於 6 GB 時先等；等超過上限（預設 2400 秒）回 exit 75，指令沒有執行。鎖由作業系統持有，持有者結束就解開，不用手動清。每次的等待和執行秒數記在 `.superagent/heavy.jsonl` |
+| `heavy [--wait-timeout <秒>] -- <指令>` | 執行一個重的指令（編譯、測試套件、靜態檢查）。同一個 store（`<home>/.superagent/`）派工的所有專案共用一把鎖，一次只跑一個；可用記憶體低於 6 GB 時先等；等超過上限（預設 2400 秒）回 exit 75，指令沒有執行。鎖由作業系統持有，持有者結束就解開，不用手動清。每次的等待和執行秒數記在 `.superagent/heavy.jsonl` |
 | `next-round --stage <s> --ruling <ruling_r<n>.md> [--owner-ack <理由>]` | 審查沒過時開下一輪修正並自動把 `ruling` 寫上 board；已到 `max_review_rounds`（預設 2，既有專案依 `config.json`）時回 exit 2 和 `ROUND_LIMIT`，帶 `--owner-ack` 才開啟單輪 Rule Exception（綁定 Stage／Attempt／Round、記入 `round_history`、不影響 Attempt） |
 | `board [--stage <s>] [--all]` | 單一專案 **Stage Status**。每個未歸檔階段一行：狀態、輪次、gate、worker 數、未解異議；`--stage` 加列 worker 與角色，`--all` 加列已歸檔階段 |
 | `reset-stage --stage <s> --reason <r>` / `--owner-ack <裁定>` | 記一次從 base 重做（遞增 `attempt`，隔離舊異議與舊裁定）；達上限就停下交給 Owner |
@@ -317,6 +317,6 @@ Router 停在對話框時，hc 會拒收推送。提問框（hc 回報 `blocked`
 - 沒有先在這個階段 `set-role` 就派工，`dispatch` 回 `ROLE_UNDEFINED`；缺 model／effort 回 `ROLE_UNPINNED`；覆寫已確認角色的 `ade`/`cli`/`model`/`effort` 回 `ROLE_OVERRIDE_FORBIDDEN`（請走 `set-role --confirm`）。派工預留進行中時 `next-round`/`reset-stage` 回 `DISPATCH_IN_FLIGHT`，途中階段異動則派工中止回 `DISPATCH_STALE`；派工失敗後已清掉的 `last_gate` 不還原，須重跑 `verify-gate`。
 - Router 換了 terminal 卻沒再跑 `init`。推送會送到舊的端點。
 - brief 的 `ci` 區塊寫了 `none:`，專案其實有 CI。整套檢查會在本機重跑，worker 的名額被等鎖占掉。
-- 直接跑重的指令，沒有經過 `heavy`。同時跑幾套完整測試會耗盡記憶體。
+- 直接跑重的指令，沒有經過 `heavy`。同時跑幾套完整測試可能耗盡記憶體。
 - brief 只用散文寫允許範圍，沒有 `scope` 區塊。`verify-gate --commit` 回 `scope` 失敗。
 - 修正輪換了 commit 卻沿用舊的 `acceptance.json`。`served_commit` 對不上，`verify-gate --commit` 擋下，要重新部署再驗收。

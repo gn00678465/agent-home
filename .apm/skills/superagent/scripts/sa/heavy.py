@@ -1,4 +1,8 @@
-"""Run one heavy command (build, test suite, static analysis) at a time on this machine."""
+"""Run one heavy command (build, test suite, static analysis) at a time for every project of this store.
+
+The lock lives in the store, not the user profile: Codex's Windows sandbox runs as another user, so a per-user file
+would give its workers a second lock.
+"""
 
 from __future__ import annotations
 

@@ -165,7 +165,7 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--remove-worktree", action="store_true")
     sp.add_argument("--skip-backend", action="store_true")
 
-    sp = add("heavy", cmd_heavy, "Run one build/test command at a time on this machine, waiting for the lock and free memory")
+    sp = add("heavy", cmd_heavy, "Run one build/test command at a time across this store's projects, waiting for the lock and free memory")
     sp.add_argument("--wait-timeout", type=float, default=2400.0, metavar="SECONDS", help="Give up waiting (exit 75; default 2400)")
     sp.add_argument("argv", nargs=argparse.REMAINDER, metavar="-- COMMAND", help="The command to run")
 
