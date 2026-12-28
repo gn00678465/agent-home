@@ -1,0 +1,9 @@
+{
+  "id": "canvas-review-save",
+  "name": "Canvas Review Save",
+  "version": "1.0.0",
+  "minAppVersion": "1.13.0",
+  "description": "Writes Advanced Canvas style changes (審查 marks) to the .canvas file.",
+  "author": "agent-home",
+  "isDesktopOnly": false
+}
