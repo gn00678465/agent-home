@@ -62,8 +62,16 @@
 1. 在每台機器的 `repos.local.md` 加一行，路徑寫該機器的實際位置：
 
    ```text
-   - <name> (<一句話職責>) [關鍵字: ...] [remote: <url>]: <本機路徑>
+   - <name> (<一句話職責>) [關鍵字: ...] [remote: <url>] [docs: <入口檔>] [reference: <路徑>]: <本機路徑>
    ```
+
+   標籤至少一個，沒有的省略。`docs` 是放在 repo 外的文件入口檔，`reference` 是這個 repo 要參考的別人的 repo，兩者都寫絕對路徑。還沒對應到專案的參考資料自成一行：
+
+   ```text
+   - <name> (<說明>) [reference]: <本機路徑>
+   ```
+
+   格式不符、標籤不認得，或 `docs`、`reference` 的路徑不存在時，`superagent overview` 會列出警告。
 2. 想讓其他機器共用這個 repo，在 `repos.local.example.md` 加同一行，路徑改成 `~/Desktop/projects/<name>`，再 commit 並推送。
 
 條目超過約 20 個時，改成每個領域一個檔案（例如 `repos.local/billing.md`），`repos.local.md` 只用 `@` 引入這些檔案。`repos.local/` 含本機路徑，不進版控。
