@@ -225,6 +225,24 @@ deployments:
   content_hash: sha256:5182866fe590ddaddc060ac5dd82f7767a2e2acda1ac7ff19a0a6cb140a8c785
 - kind: project-relative
   target: claude
+  value: .claude/skills/obsidian-ui-canvas/assets/canvas-review-save/main.js
+  runtime: null
+  scope: project
+  owners:
+  - .
+  active_owner: .
+  content_hash: sha256:3acdc3b69f91a9197edfde29d22ddfc81836905f8ec97585ce88965cadce1c9d
+- kind: project-relative
+  target: claude
+  value: .claude/skills/obsidian-ui-canvas/assets/canvas-review-save/manifest.json
+  runtime: null
+  scope: project
+  owners:
+  - .
+  active_owner: .
+  content_hash: sha256:84f3f780310a1a8528877e5c539a76e8c132503c8c84f4e76f91ed89f59dac3a
+- kind: project-relative
+  target: claude
   value: .claude/skills/obsidian-ui-canvas/assets/canvas-review.css
   runtime: null
   scope: project
@@ -240,7 +258,7 @@ deployments:
   owners:
   - .
   active_owner: .
-  content_hash: sha256:ecf861fed6efeb922b934962347ed1330d06266b115cfceea976b7e42a9bd7cb
+  content_hash: sha256:3c0f9f7d56c616e1f02e4dc709497502556bea0ab4cbbf6d2800bfdfcaf0f9b8
 - kind: project-relative
   target: claude
   value: .claude/skills/obsidian-ui-canvas/references/phase-1-html-and-cards.md
@@ -258,7 +276,7 @@ deployments:
   owners:
   - .
   active_owner: .
-  content_hash: sha256:0c9d2a73441474a03560aadbea734e68b0a98cae454169af7e4a7192a4b39b48
+  content_hash: sha256:fa9e5e3e1a308be3f8178555f922ce87a46c208eecba91f1cdf55d26ad313a53
 - kind: project-relative
   target: claude
   value: .claude/skills/pull-request
@@ -1152,6 +1170,24 @@ deployments:
   content_hash: sha256:5182866fe590ddaddc060ac5dd82f7767a2e2acda1ac7ff19a0a6cb140a8c785
 - kind: project-relative
   target: codex
+  value: .agents/skills/obsidian-ui-canvas/assets/canvas-review-save/main.js
+  runtime: null
+  scope: project
+  owners:
+  - .
+  active_owner: .
+  content_hash: sha256:3acdc3b69f91a9197edfde29d22ddfc81836905f8ec97585ce88965cadce1c9d
+- kind: project-relative
+  target: codex
+  value: .agents/skills/obsidian-ui-canvas/assets/canvas-review-save/manifest.json
+  runtime: null
+  scope: project
+  owners:
+  - .
+  active_owner: .
+  content_hash: sha256:84f3f780310a1a8528877e5c539a76e8c132503c8c84f4e76f91ed89f59dac3a
+- kind: project-relative
+  target: codex
   value: .agents/skills/obsidian-ui-canvas/assets/canvas-review.css
   runtime: null
   scope: project
@@ -1167,7 +1203,7 @@ deployments:
   owners:
   - .
   active_owner: .
-  content_hash: sha256:ecf861fed6efeb922b934962347ed1330d06266b115cfceea976b7e42a9bd7cb
+  content_hash: sha256:3c0f9f7d56c616e1f02e4dc709497502556bea0ab4cbbf6d2800bfdfcaf0f9b8
 - kind: project-relative
   target: codex
   value: .agents/skills/obsidian-ui-canvas/references/phase-1-html-and-cards.md
@@ -1185,7 +1221,7 @@ deployments:
   owners:
   - .
   active_owner: .
-  content_hash: sha256:0c9d2a73441474a03560aadbea734e68b0a98cae454169af7e4a7192a4b39b48
+  content_hash: sha256:fa9e5e3e1a308be3f8178555f922ce87a46c208eecba91f1cdf55d26ad313a53
 - kind: project-relative
   target: codex
   value: .agents/skills/pull-request
@@ -1916,6 +1952,8 @@ local_deployed_files:
 - .agents/skills/obsidian-ui-canvas
 - .agents/skills/obsidian-ui-canvas/SKILL.md
 - .agents/skills/obsidian-ui-canvas/agents/openai.yaml
+- .agents/skills/obsidian-ui-canvas/assets/canvas-review-save/main.js
+- .agents/skills/obsidian-ui-canvas/assets/canvas-review-save/manifest.json
 - .agents/skills/obsidian-ui-canvas/assets/canvas-review.css
 - .agents/skills/obsidian-ui-canvas/references/phase-0-setup-and-base.md
 - .agents/skills/obsidian-ui-canvas/references/phase-1-html-and-cards.md
@@ -2017,6 +2055,8 @@ local_deployed_files:
 - .claude/skills/obsidian-ui-canvas
 - .claude/skills/obsidian-ui-canvas/SKILL.md
 - .claude/skills/obsidian-ui-canvas/agents/openai.yaml
+- .claude/skills/obsidian-ui-canvas/assets/canvas-review-save/main.js
+- .claude/skills/obsidian-ui-canvas/assets/canvas-review-save/manifest.json
 - .claude/skills/obsidian-ui-canvas/assets/canvas-review.css
 - .claude/skills/obsidian-ui-canvas/references/phase-0-setup-and-base.md
 - .claude/skills/obsidian-ui-canvas/references/phase-1-html-and-cards.md
@@ -2115,10 +2155,12 @@ local_deployed_file_hashes:
   .agents/skills/issue-template/references/task.md: sha256:b5080e7b799517b6d64ca3060b399ddf4f4be18d244526809d4ec0dfdf54a248
   .agents/skills/obsidian-ui-canvas/SKILL.md: sha256:0854fac5de7a7cb434b2620b4a6601e55f664f347bb0ff8667a206bbedb112c8
   .agents/skills/obsidian-ui-canvas/agents/openai.yaml: sha256:5182866fe590ddaddc060ac5dd82f7767a2e2acda1ac7ff19a0a6cb140a8c785
+  .agents/skills/obsidian-ui-canvas/assets/canvas-review-save/main.js: sha256:3acdc3b69f91a9197edfde29d22ddfc81836905f8ec97585ce88965cadce1c9d
+  .agents/skills/obsidian-ui-canvas/assets/canvas-review-save/manifest.json: sha256:84f3f780310a1a8528877e5c539a76e8c132503c8c84f4e76f91ed89f59dac3a
   .agents/skills/obsidian-ui-canvas/assets/canvas-review.css: sha256:2dc18e88e2eee14a290ad1bf68ea85e0c95dd2c33541b93683f0e0ed36102b87
-  .agents/skills/obsidian-ui-canvas/references/phase-0-setup-and-base.md: sha256:ecf861fed6efeb922b934962347ed1330d06266b115cfceea976b7e42a9bd7cb
+  .agents/skills/obsidian-ui-canvas/references/phase-0-setup-and-base.md: sha256:3c0f9f7d56c616e1f02e4dc709497502556bea0ab4cbbf6d2800bfdfcaf0f9b8
   .agents/skills/obsidian-ui-canvas/references/phase-1-html-and-cards.md: sha256:0eea67131c501f9466128941359af077e608603815e4780edac74568aeb3f732
-  .agents/skills/obsidian-ui-canvas/references/phase-3-board-and-verify.md: sha256:0c9d2a73441474a03560aadbea734e68b0a98cae454169af7e4a7192a4b39b48
+  .agents/skills/obsidian-ui-canvas/references/phase-3-board-and-verify.md: sha256:fa9e5e3e1a308be3f8178555f922ce87a46c208eecba91f1cdf55d26ad313a53
   .agents/skills/pull-request/SKILL.md: sha256:fd06c81679614909ba759d22f85108b506f5027e06a898c0b3f37fc2cb0efa9c
   .agents/skills/pull-request/evals/evals.json: sha256:b09cbadd33e803f5d1cedca425f8b67773437a64a6bb70d1eb6b305ed24cb72a
   .agents/skills/pull-request/references/gh-pr-commands.md: sha256:ba4e434b94b5fb54f27667f775ae98ef0a67fdac2c14b524c3aa320baa4a0932
@@ -2205,10 +2247,12 @@ local_deployed_file_hashes:
   .claude/skills/issue-template/references/task.md: sha256:b5080e7b799517b6d64ca3060b399ddf4f4be18d244526809d4ec0dfdf54a248
   .claude/skills/obsidian-ui-canvas/SKILL.md: sha256:0854fac5de7a7cb434b2620b4a6601e55f664f347bb0ff8667a206bbedb112c8
   .claude/skills/obsidian-ui-canvas/agents/openai.yaml: sha256:5182866fe590ddaddc060ac5dd82f7767a2e2acda1ac7ff19a0a6cb140a8c785
+  .claude/skills/obsidian-ui-canvas/assets/canvas-review-save/main.js: sha256:3acdc3b69f91a9197edfde29d22ddfc81836905f8ec97585ce88965cadce1c9d
+  .claude/skills/obsidian-ui-canvas/assets/canvas-review-save/manifest.json: sha256:84f3f780310a1a8528877e5c539a76e8c132503c8c84f4e76f91ed89f59dac3a
   .claude/skills/obsidian-ui-canvas/assets/canvas-review.css: sha256:2dc18e88e2eee14a290ad1bf68ea85e0c95dd2c33541b93683f0e0ed36102b87
-  .claude/skills/obsidian-ui-canvas/references/phase-0-setup-and-base.md: sha256:ecf861fed6efeb922b934962347ed1330d06266b115cfceea976b7e42a9bd7cb
+  .claude/skills/obsidian-ui-canvas/references/phase-0-setup-and-base.md: sha256:3c0f9f7d56c616e1f02e4dc709497502556bea0ab4cbbf6d2800bfdfcaf0f9b8
   .claude/skills/obsidian-ui-canvas/references/phase-1-html-and-cards.md: sha256:0eea67131c501f9466128941359af077e608603815e4780edac74568aeb3f732
-  .claude/skills/obsidian-ui-canvas/references/phase-3-board-and-verify.md: sha256:0c9d2a73441474a03560aadbea734e68b0a98cae454169af7e4a7192a4b39b48
+  .claude/skills/obsidian-ui-canvas/references/phase-3-board-and-verify.md: sha256:fa9e5e3e1a308be3f8178555f922ce87a46c208eecba91f1cdf55d26ad313a53
   .claude/skills/pull-request/SKILL.md: sha256:fd06c81679614909ba759d22f85108b506f5027e06a898c0b3f37fc2cb0efa9c
   .claude/skills/pull-request/evals/evals.json: sha256:b09cbadd33e803f5d1cedca425f8b67773437a64a6bb70d1eb6b305ed24cb72a
   .claude/skills/pull-request/references/gh-pr-commands.md: sha256:ba4e434b94b5fb54f27667f775ae98ef0a67fdac2c14b524c3aa320baa4a0932

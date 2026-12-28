@@ -5,6 +5,7 @@ Report anything missing before drawing:
 - `.obsidian/core-plugins.json`: `"canvas": true`.
 - `.obsidian/community-plugins.json` and `.obsidian/plugins/`: `advanced-canvas` (審查 menu), `embed-html` by mnaoumov (HTML embeds), `canvas-authoring` (child cards), each installed and enabled.
 - `.obsidian/snippets/canvas-review.css`: copy from `assets/` if absent, keep its `value: null` option, and list `"canvas-review"` in `enabledCssSnippets` of `.obsidian/appearance.json`.
+- `.obsidian/plugins/canvas-review-save/`: copy from `assets/` if absent, add `"canvas-review-save"` to `community-plugins.json`, and ask the user to reload Obsidian. Without it, 審查 marks show on screen but are not written to the `.canvas` file.
 
 ## Controls (Share on First Board)
 - **藍點**：拖曳到空白處 → `Add annotation` 建立便利貼。

@@ -5,7 +5,7 @@
 - Chat overrides the board: backfill the board, tag `(來源：對話)` in `feedback.md`, and report any conflict at handoff.
 - Record each round in `feedback.md` as `## Round N`: every decision, its source, and the note's target region.
 - Match a sticky note to its target by `卡片內相對座標 → 文字關鍵字 → 連線目標`.
-- **Gate**: if a variant group has no `approved` card and chat did not say to keep the current version, stop and ask. An unmarked `v<N>` stays 審核中.
+- **Gate**: if a variant group has no `approved` card and chat did not say to keep the current version, stop and ask. An unmarked `v<N>` stays 審核中. If the user says they marked cards but the file has no marks, check that `canvas-review-save` is enabled, then ask them to mark again.
 - When the user accepts a page, mark its current cards `approved`.
 
 ## Synthesize
