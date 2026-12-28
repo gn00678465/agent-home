@@ -32,6 +32,13 @@
 test/**
 ```
 
+## CI 負責的檢查
+`verify-gate --commit` 查同一個 commit 的 CI，下面 `ci` 區塊列的 job 都要成功：一行一個 job 名稱。專案沒有 CI 時單獨寫一行 `none: <理由>`。
+
+```ci
+<job 名稱>
+```
+
 ## 設計稿必驗狀態（僅 `--user-visible` 階段）
 `verify-gate --commit` 拿 `acceptance.json` 的 `states` 比對下面的 `states` 區塊：一行一個必驗設計稿狀態名稱，`#` 開頭是註解；區塊留空即 FAIL。無設計稿的 CLI／部署階段單獨寫一行 `none: <理由>`（支援全形冒號，不可混列其他狀態）。
 
@@ -47,9 +54,9 @@ test/**
 | INV-02 | <邊界 2> | <不變量> | <對應 PBT / TLA+ 性質名稱> |
 
 ## 必要驗證與日誌規定
-所有測試與檢查輸出必須寫入 `<logs 絕對路徑>/`，且每份 `.log` 最後一行必須寫 `exit=<結束碼>`：
-1. 格式／靜態檢查：`<指令>` → `<logs>/lint.log`
-2. 單元與整合測試：`<指令>` → `<logs>/test.log`
+所有測試與檢查輸出必須寫入 `<logs 絕對路徑>/`，且每份 `.log` 最後一行必須寫 `exit=<結束碼>`。`ci` 區塊的 job 會跑的檢查，本機不整套重跑；重的指令一律用 `superagent.py heavy --project <專案> -- <指令>` 執行：
+1. 這次改到的測試：`<指令>` → `<logs>/test.log`
+2. CI 沒有的檢查（逐項列出；`ci` 區塊寫 `none` 時，列出全部靜態檢查與測試）：`<指令>` → `<logs>/<名稱>.log`
 3. 不變量性質測試（可選；有不變量需 PBT 時必填，確定性 seed、禁濫用 `assume` 與 `try-catch` 吞錯）：`<指令>` → `<logs>/pbt.log`
 4. 變異驗證（適用修正或 T2 關鍵邊界）：暫時還原修法確認新測試失敗 → `<logs>/mutation.log`，再還原回修法重跑通過。
 5. 實機證據（`--user-visible` 階段必填）：部署真實環境並產出截圖更新 `acceptance.json`（`.impeccable/review/` 不算驗收證據）。
@@ -86,7 +93,7 @@ IMPL DONE
    - 必補測試與變異驗證：<測試名稱與變異日誌路徑>
 
 ## 驗證與回報
-- 跑完完整驗證寫入 `<logs 絕對路徑>/r<n>_*.log`（結尾 `exit=<code>`）；`--user-visible` 階段有新 commit 必重部署並全量重拍截圖。
+- 照 `brief.md` 的驗證規定跑這輪改到的測試和 CI 沒有的檢查，寫入 `<logs 絕對路徑>/r<n>_*.log`（結尾 `exit=<code>`）；`--user-visible` 階段有新 commit 必重部署並全量重拍截圖。
 - 修正報告寫至：`<report 絕對路徑（dispatch 輸出的 Report:）>`
 - 遵守 `<agent-home 絕對路徑>/AGENTS.md`「工作規則」第 3、4 條。
 - 完成後於最後一行單獨寫上：
@@ -118,7 +125,8 @@ FIX R<n> DONE
    - **P2（應修）**：邊界條件錯誤、關鍵路徑缺測試、靜默失敗、非核心視覺／排版與設計稿不符、操作後無回饋、焦點遺失。**不得只因屬於 UI 就降級為 P3**。
    - **P3（建議／既有問題）**：風格改善、本批前已存在的問題（標註 `Pre-existing`，單獨分節，不列入 FAIL）。
 3. **第 2 輪起 Diff-Only 複審（限 Code Review）**：第 2 輪起僅審修復補丁與回歸，禁止對未改動碼新開 P2；只有新證據足以推翻原裁定時，才重提已駁回的問題。黑盒 `ui-review` 不套用 Diff-Only。
-4. 若工具系統提示建議使用外部索引工具（如 codebase-memory-mcp），本審查以直接讀取上述絕對路徑與 `git diff` 為準。
+4. **不重跑整套測試**：CI 會跑的整套檢查，結果看 CI。需要實跑時只跑和發現有關的指令；重的指令用 `superagent.py heavy --project <專案> -- <指令>` 執行。
+5. 若工具系統提示建議使用外部索引工具（如 codebase-memory-mcp），本審查以直接讀取上述絕對路徑與 `git diff` 為準。
 
 ## 輸出與完成標記
 - 報告寫至：`<review_report_<id>.md 絕對路徑>`

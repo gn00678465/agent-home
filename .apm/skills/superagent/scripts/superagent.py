@@ -19,6 +19,7 @@ from typing import Any
 from sa.adaptors import ADAPTORS
 from sa.commands import cmd_board, cmd_close_worker, cmd_dispatch, cmd_init, cmd_post, cmd_read, cmd_set_role
 from sa.constants import CLI_CHOICES, EFFORT_CHOICES, POST_KINDS, ROLE_KINDS
+from sa.heavy import cmd_heavy
 from sa.hooks import cmd_hook_stop
 from sa.overview import cmd_overview
 from sa.stage import (cmd_mark_user_visible, cmd_next_round, cmd_reset_stage, cmd_stage_close, cmd_stage_new,
@@ -116,7 +117,7 @@ def build_parser() -> argparse.ArgumentParser:
     sp = add("diagnose", cmd_diagnose, "Deep-inspect one worker (screen, logs, process tree)")
     sp.add_argument("--worker", required=True)
 
-    sp = add("verify-gate", cmd_verify_gate, "Check report marker, placeholders, log exit codes, commit, scope and acceptance")
+    sp = add("verify-gate", cmd_verify_gate, "Check report marker, placeholders, log exit codes, commit, scope, CI and acceptance")
     sp.add_argument("--stage", required=True)
     sp.add_argument("--report", required=True)
     sp.add_argument("--marker", required=True)
@@ -163,6 +164,10 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--worker", required=True)
     sp.add_argument("--remove-worktree", action="store_true")
     sp.add_argument("--skip-backend", action="store_true")
+
+    sp = add("heavy", cmd_heavy, "Run one build/test command at a time across this store's projects, waiting for the lock and free memory")
+    sp.add_argument("--wait-timeout", type=float, default=2400.0, metavar="SECONDS", help="Give up waiting (exit 75; default 2400)")
+    sp.add_argument("argv", nargs=argparse.REMAINDER, metavar="-- COMMAND", help="The command to run")
 
     # Spans every project's store, so it takes no --project.
     sp = sub.add_parser("overview", help="One line per project across all stores")
