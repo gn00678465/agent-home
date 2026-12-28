@@ -2613,9 +2613,24 @@ class Overview(Base):
             self.repo.save_members(m)
 
     def test_repos_local_entries_map_to_store_keys(self) -> None:
-        index = repo_index(self.home)
+        index, warnings = repo_index(self.home)
+        self.assertEqual(warnings, [])
         self.assertEqual(index["own-demo"], {"name": "Demo", "path": str(self.proj)})
         self.assertEqual(index["proj-other"]["name"], "NoRemote")
+
+    def test_malformed_repos_local_lines_are_reported(self) -> None:
+        (self.home / "repos.local.md").write_text(
+            "# 註解\n\n@repos.local/billing.md\n"
+            "- good (說明) [關鍵字: a]: /srv/good\n"
+            "nodash (說明) [關鍵字: a]: /srv/x\n"
+            "- nospace(說明) [關鍵字: a]: /srv/x\n"
+            "- notag (說明): /srv/x\n", encoding="utf-8")
+        index, warnings = repo_index(self.home)
+        self.assertEqual(list(index), ["good"])
+        self.assertEqual([w.split(" 行")[0].split()[-1] for w in warnings], ["5", "6", "7"])
+        with mock.patch("sa.overview.run_cmd", side_effect=self.git), mock.patch("sys.stdout", new_callable=io.StringIO) as out:
+            self.assertEqual(main(["overview"]), 0)
+        self.assertIn("第 5 行格式不符", out.getvalue())
 
     def test_row_fields_and_idle(self) -> None:
         r = self.row()

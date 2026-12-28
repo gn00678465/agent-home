@@ -8,7 +8,7 @@
 
 repo 清單、本機路徑與 remote 都在 `repos.local.md`（不進版控，範本是 `repos.local.example.md`）。各機器的系統與路徑不同，所以本檔不列 repo。
 
-每條格式：`<name> (<一句話職責>) [關鍵字: ...] [remote: <url>]: <本機路徑>`。用職責和關鍵字判斷任務屬於哪個 repo。
+每條格式：`- <name> (<一句話職責>) [關鍵字: ...] [remote: <url>]: <本機路徑>`。用職責和關鍵字判斷任務屬於哪個 repo。
 
 新增 repo 的步驟見 README.md「新增 repo」。先讀它再動手。
 條目超過 20 個時，改成每個領域一個檔案（如 `repos.local/billing.md`），`repos.local.md` 只用 `@` 引入這些檔案。
