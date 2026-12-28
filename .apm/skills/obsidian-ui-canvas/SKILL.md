@@ -1,36 +1,32 @@
 ---
 name: obsidian-ui-canvas
-description: Run a 4-phase interactive UI prototype review workflow in Obsidian Canvas using JSON Canvas, Advanced Canvas, Embed HTML, and Canvas Authoring. Starts from base review before generating targeted single-decision variants, safely merges board.canvas JSON, and synthesizes full-page iterations.
+description: Run a 4-phase interactive UI prototype review workflow in Obsidian Canvas using JSON Canvas, Advanced Canvas, Embed HTML, and Canvas Authoring. Maps page flow, starts from base review before generating targeted single-decision variants, safely merges board.canvas JSON, and synthesizes full-page iterations.
 ---
 
 # Obsidian UI Canvas Workflow
 
-Load each reference file only when entering its phase. If a separate `json-canvas` skill is installed, delegate schema checks to it; otherwise follow the minimum JSON Canvas 1.0 rules in `references/phase-3-board-and-verify.md`.
+Read each reference only when entering its phase.
 
 ## Folder Layout
 ```text
 UI-Review/
-├── 總覽.canvas            # One latest preview card per page (embedded PNG + 狀態/畫布/內容/路由)
-├── previews/             # Rendered PNG previews (headless Chrome/Edge)
-├── 01-foundation/        # Layer 1: foundation → layout → shared components (topbar, sidebar)
-│   ├── board.canvas
-│   ├── feedback.md
-│   └── prototypes/
-├── 02-main/              # Layer 2: primary content view
-├── 03-<detail>/          # Layer 3: detail view
-└── 04-<secondary>/       # Layer 4: optional downstream view (e.g., settings / modal)
+├── 總覽.canvas            # Flow map: one latest preview card per page, edges = user actions
+├── previews/<page>.png
+└── <page>/               # One folder per page
+    ├── board.canvas      # All versions, states, variants, notes
+    ├── feedback.md       # Decisions per round
+    └── prototypes/       # base.html, base-<state>.html, 01-<decision>/A.html, v<N>.html, v<N>-<state>.html
 ```
-For single-page tasks, use `<task-slug>/` with `board.canvas`, `feedback.md`, and `prototypes/`.
+For one page built up in layers, use `01-foundation/`, `02-main/`, `03-<detail>/` as the folders. Keep the layout a vault already uses. A single-page task needs no `總覽.canvas`.
 
 ## Core Rules
-- **Reserve `A / B / C` for Phase 1 variants only** (`① A / ① B / ① C`). Name layers by role (`Layer 1 · Foundation`, `Layer 3 · Detail`), iterations by `v2` / `v3`, and omit redundant tags like `（完整版）`.
-- **Full-page synthesis**: `v<N>.html` must render the complete page context with changes highlighted—never an isolated diff snippet.
-- **Minimal overview**: `總覽.canvas` keeps only one latest preview card per page; history and slices live in each layer's `board.canvas`.
-- **Extract real interactions from live references**: When referencing an interactive web page or app, open it in a browser and actually trigger each state (hover, dropdowns, popovers, modals, click flows) to extract real features, DOM, and computed styles—never guess.
-- **Self-verify before handoff**: Never ask the user to catch clipping or stacking bugs—inspect both default and open-overlay screenshots.
+- **Names**: `A / B / C` only for Phase 1 variants (`① A`); iterations are `v2`, `v3`; layers are named by role.
+- **Immutable files**: never overwrite `base` or an earlier `v<N>`.
+- **Flow drives pages**: `總覽.canvas` edges decide which pages and states exist and which neighbors a change affects.
+- **Live references**: open the referenced page or app in a browser and trigger every state (hover, dropdown, popover, modal, click flow). Take DOM, computed styles, and screenshots from it; never guess.
 
 ## Four-Phase Loop
-1. **Phase 0 — Base Review** *(read `references/phase-0-setup-and-base.md`)*: Check `.obsidian/` plugins and `canvas-review.css` first, build strict layered baselines, render PNG previews for `總覽.canvas`, and stop for review.
-2. **Phase 1 — Targeted Variants** *(read `references/phase-1-html-and-cards.md`)*: Turn sticky notes into single-decision variant groups without overlapping user nodes, and self-check before delivery.
-3. **Phase 2 — User Review**: User reviews cards, marks states via **審查**, adds notes, or replies in chat (wait ~2s after marking for Obsidian to flush).
-4. **Phase 3 — Synthesize & Merge** *(read `references/phase-3-board-and-verify.md`)*: Resolve notes, build full-page `v<N>.html`, safely merge `board.canvas`, archive notes, sync `總覽.canvas` in place, and run verification checks.
+1. **Phase 0 — Base Review** (`references/phase-0-setup-and-base.md`): check the vault, map the flow, build `base`, then stop for review.
+2. **Phase 1 — Targeted Variants** (`references/phase-1-html-and-cards.md`): turn sticky notes into single-decision variant groups.
+3. **Phase 2 — User Review**: the user marks cards via **審查**, adds notes, or replies in chat. Wait ~2s after marking so Obsidian saves.
+4. **Phase 3 — Synthesize & Merge** (`references/phase-3-board-and-verify.md`): build `v<N>.html`, merge the board, sync the flow map, verify.
