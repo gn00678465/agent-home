@@ -24,7 +24,7 @@ def detect_router() -> dict[str, Any]:
 
 
 def is_router_live(ade: str | None, ref: str | None) -> bool:
-    """Return True only when the recorded Router terminal is verifiably alive on its ADE."""
+    """Return True only when the recorded Router terminal or chat is verifiably alive on its ADE."""
     if not ade or not ref or ade == "none":
         return False
     if ade == "hc":
@@ -32,7 +32,7 @@ def is_router_live(ade: str | None, ref: str | None) -> bool:
         return bool(isinstance(adaptor, HcAdaptor) and adaptor.bin() and adaptor.is_live(ref))
     if ade == "orca":
         adaptor = ADAPTORS.get("orca")
-        return bool(isinstance(adaptor, OrcaAdaptor) and adaptor.terminal_live(ref))
+        return bool(isinstance(adaptor, OrcaAdaptor) and adaptor.router_live(ref))
     return False
 
 

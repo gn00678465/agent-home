@@ -16,6 +16,7 @@ from .base import Adaptor, LaunchPlan, LaunchRequest
 
 # Orca names the Antigravity CLI `antigravity`; the others match.
 ORCA_AGENT_IDS = {"claude": "claude", "codex": "codex", "agy": "antigravity"}
+SESSION = "orca_session_id:"
 LIVE_STATES = ("live", "ready", "active", "running", "working", "dispatched")
 
 
@@ -38,8 +39,10 @@ class OrcaAdaptor(Adaptor):
         return [self.bin() or "orca-ide", "orchestration", *args, "--environment", "local"]
 
     def detect_router(self) -> dict[str, Any] | None:
-        handle = os.environ.get("ORCA_TERMINAL_HANDLE")
-        return {"ade": self.name, "ref": handle} if handle else None
+        # A bot or other plain chat has no terminal handle, only its own session id.
+        session = os.environ.get("ORCA_AGENT_SESSION_ID")
+        ref = os.environ.get("ORCA_TERMINAL_HANDLE") or (session and SESSION + session)
+        return {"ade": self.name, "ref": ref} if ref else None
 
     def terminal_argv(self, title: str, command: str) -> list[str]:
         """A visible terminal that runs `command` and closes. It has its own handle, so the mail it sends is its own."""
@@ -56,6 +59,14 @@ class OrcaAdaptor(Adaptor):
         res = run_cmd([self.bin() or "orca", "terminal", "show", "--terminal", handle, "--json", "--environment", "local"],
                       timeout=15.0)
         return res["ok"] and bool((self._result(res["stdout"]).get("terminal") or {}).get("connected"))
+
+    def router_live(self, ref: str) -> bool:
+        if not ref.startswith(SESSION):
+            return self.terminal_live(ref)
+        # `terminal show` knows no chat; `agent list` keeps an idle one, which mail still wakes, and drops a closed one.
+        res = run_cmd([self.bin() or "orca", "agent", "list", "--json", "--environment", "local"], timeout=15.0)
+        return res["ok"] and any(SESSION + str(a.get("orcaSessionId")) == ref
+                                 for a in self._result(res["stdout"]).get("agents") or [])
 
     def validate(self, model: str | None, effort: str | None) -> str | None:
         return "ORCA_EFFORT_NEEDS_MODEL" if effort not in (None, "none") and not model else None
@@ -89,9 +100,11 @@ class OrcaAdaptor(Adaptor):
              dismiss_question_after: float | None = None) -> dict[str, Any]:
         if not self.bin():
             return {"sent": False, "reason": "orca CLI not found"}
-        # A worker ref is a dispatch id (ctx_…); the Router's ORCA_TERMINAL_HANDLE (term_… or structworker_…) goes as-is.
+        # A worker ref is a dispatch id (ctx_…); the Router's ORCA_TERMINAL_HANDLE (term_… or structworker_…) or chat
+        # session (orca_session_id:…) goes as-is. Orca refuses mail to a bot's chat without an explicit --type.
         to = f"dispatch:{ref}" if ref.startswith("ctx_") else ref
-        res = run_cmd(self._cmd("send") + ["--to", to, "--subject", "superagent", "--body", text, "--json"], timeout=30.0)
+        res = run_cmd(self._cmd("send") + ["--to", to, "--type", "status", "--subject", "superagent", "--body", text, "--json"],
+                      timeout=30.0)
         # Sent by a supervised worker, Orca files the mail as a note on the worker's task: exit 0, no mail, nobody
         # woken. Unsent leaves the post for watch, which mails from its own terminal.
         if self._result(res["stdout"]).get("recordedOnTask"):

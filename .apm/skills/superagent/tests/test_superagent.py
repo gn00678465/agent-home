@@ -23,7 +23,7 @@ sys.path.insert(0, str(SCRIPTS))
 
 from sa.adaptors import ADAPTORS, LaunchRequest, get_adaptor  # noqa: E402
 from sa.adaptors.hc_adaptor import HcAdaptor  # noqa: E402
-from sa.ade import ensure_watcher, notify, watcher_name  # noqa: E402
+from sa.ade import ensure_watcher, is_router_live, notify, watcher_name  # noqa: E402
 from sa.board import cli_cmd, notice_text, post_message  # noqa: E402
 from sa.hooks import stop_decision  # noqa: E402
 from sa.overview import collect, format_row, repo_index  # noqa: E402
@@ -31,7 +31,7 @@ from sa.screen import detect_interactive_block  # noqa: E402
 from sa.stage import check_scope, glob_regex  # noqa: E402
 from sa.store import (SCRIPT, Repo, default_home, iso_str, parse_iso, parse_remote_key, repo_key,  # noqa: E402
                       stage_phase)
-from sa.watch import watch_tick  # noqa: E402
+from sa.watch import watch_fast_tick, watch_tick  # noqa: E402
 from superagent import main  # noqa: E402
 
 
@@ -48,7 +48,8 @@ class Base(unittest.TestCase):
         for d in (self.home, self.proj):
             subprocess.run(["git", "-C", str(d), "init", "-q"], check=True)
         subprocess.run(["git", "-C", str(self.proj), "remote", "add", "origin", "git@github.com:own/demo.git"], check=True)
-        self.env = {k: os.environ.pop(k, None) for k in ("SUPERAGENT_HOME", "HC_TERMINAL_ID", "ORCA_TERMINAL_HANDLE")}
+        self.env = {k: os.environ.pop(k, None) for k in ("SUPERAGENT_HOME", "HC_TERMINAL_ID", "ORCA_TERMINAL_HANDLE",
+                                                             "ORCA_AGENT_SESSION_ID")}
         os.environ["SUPERAGENT_HOME"] = str(self.home)
         # A worker or router ref can name a live hc terminal on this machine (the Router's own); tests never type into one.
         hc_send = mock.patch("sa.adaptors.hc_adaptor.HcAdaptor.send", return_value={"sent": False, "stderr": "hc send disabled in tests"})
@@ -850,11 +851,45 @@ class Orca(Base):
 
     def test_send_addresses_router_handle_as_is(self) -> None:
         with mock.patch("sa.adaptors.orca_adaptor.run_cmd", return_value=ok(ORCA_SENT)) as run:
-            for ref, to in (("structworker_bee1", "structworker_bee1"), ("term_x", "term_x"), ("ctx_1", "dispatch:ctx_1")):
+            for ref, to in (("structworker_bee1", "structworker_bee1"), ("term_x", "term_x"), ("ctx_1", "dispatch:ctx_1"),
+                            ("orca_session_id:s1", "orca_session_id:s1")):
                 res = self.orca.send(ref, "hi")
                 argv = run.call_args.args[0]
                 self.assertEqual(argv[argv.index("--to") + 1], to)
+                # Orca refuses mail to a bot's chat that names no type.
+                self.assertEqual(argv[argv.index("--type") + 1], "status")
                 self.assertNotIn("new_ref", res)
+
+    def test_two_chats_on_two_projects_each_get_their_own_posts(self) -> None:
+        proj2 = Path(self.tmp.name) / "proj2"
+        proj2.mkdir()
+        repos = {"chat-1": self.repo, "chat-2": Repo(proj2)}
+        for sid, repo in repos.items():
+            with mock.patch.dict(os.environ, {"ORCA_AGENT_SESSION_ID": sid}):
+                self.assertEqual(main(["init", "--project", str(repo.project), "--use-defaults"]), 0)
+            with repo.lock():
+                m = repo.load_members()
+                m["workers"]["w1"] = {"id": "w1", "status": "active", "ade": "hc", "report_path": str(repo.dir / "none.md")}
+                repo.save_members(m)
+        for sid, repo in repos.items():
+            to = f"orca_session_id:{sid}"
+            with mock.patch("sa.adaptors.orca_adaptor.run_cmd", return_value=ok(ORCA_TASK_NOTE)):
+                self.assertFalse(post_message(repo, "w1", ["router"], "ask", "q")["notified"]["router"]["sent"])
+            with mock.patch("sa.adaptors.orca_adaptor.run_cmd", return_value=ok(ORCA_SENT)) as run:
+                self.assertTrue(watch_fast_tick(repo, Namespace(now=None, mock_probe=None))["pushed"])
+                post_message(repo, "w1", ["router"], "ask", "q2")
+            sent = [c.args[0] for c in run.call_args_list]
+            self.assertEqual([a[a.index("--to") + 1] for a in sent], [to, to])
+
+    def test_terminal_handle_wins_over_chat_session(self) -> None:
+        with mock.patch.dict(os.environ, {"ORCA_AGENT_SESSION_ID": "s1", "ORCA_TERMINAL_HANDLE": "structworker_1"}):
+            self.assertEqual(self.orca.detect_router(), {"ade": "orca", "ref": "structworker_1"})
+
+    def test_chat_router_is_live_while_orca_lists_it(self) -> None:
+        listed = ok(json.dumps({"ok": True, "result": {"agents": [{"orcaSessionId": "s1", "state": "done"}]}}))
+        with mock.patch("sa.adaptors.orca_adaptor.run_cmd", return_value=listed):
+            self.assertTrue(is_router_live("orca", "orca_session_id:s1"))
+            self.assertFalse(is_router_live("orca", "orca_session_id:s2"))
 
     def test_worker_send_filed_as_task_note_is_left_for_watch(self) -> None:
         self.add_worker("w1", ade="orca")
@@ -1633,6 +1668,10 @@ class BoardOrca(Base):
         self.assertNotIn("s-router", self.board()[0])
         self.listing("terminal", other)
         assert_split(["s-other"], ["s-router"])
+        # A chat Router is registered by its session id, which `agent list` does carry.
+        set_router("orca_session_id:s-router")
+        orca = self.board()[1]
+        self.assertEqual(([s["session"] for s in orca["unregistered"]], orca["unverified"]), (["orca_session_id:s-other"], []))
         # An Orca chat has no terminal, so a session that has one is not the Router.
         set_router("structworker_1")
         assert_split(["s-other"], ["s-router"])
