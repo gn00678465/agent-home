@@ -17,7 +17,7 @@
 
 | 方法／屬性 | 用途 | hc | orca | native |
 |---|---|---|---|---|
-| `detect_router()` | Router 是否跑在這個 ADE 上，回傳端點 | `HC_TERMINAL_ID` | `ORCA_TERMINAL_HANDLE` | 無 |
+| `detect_router()` | Router 是否跑在這個 ADE 上，回傳端點 | `HC_TERMINAL_ID` | `ORCA_TERMINAL_HANDLE`，沒有時用 `ORCA_AGENT_SESSION_ID` | 無 |
 | `validate(model, effort)` | 這個 ADE 不接受的組合 | 無 | 有 effort 沒 model | 無 |
 | `launch(LaunchRequest)` | 回傳要執行的指令，或給 Router 的 subagent prompt | `hc run …` | `worker-start …` | `native_spawn` |
 | `parse_ref(stdout, wid)` | 從啟動輸出取出 `backend_ref` | `address` | `result.dispatchId` | 無 |
@@ -31,12 +31,13 @@
 
 ## Router 端點
 
-`init` 依環境變數判斷 Router 在哪裡，寫進 `members.json` 的 `router`。Router 重開或換 terminal 後要再跑一次 `init` 更新端點。
+`init` 依環境變數判斷 Router 在哪裡，寫進 `members.json` 的 `router`。Router 重開、換 terminal 或換 chat 後要再跑一次 `init` 更新端點。同一個 bot 的每個 chat 有各自的 session ID，所以各自處理不同專案時，通知不會混在一起。
 
 | 環境 | 判斷依據 | 推送方式 | Router 收到的樣子 |
 |---|---|---|---|
 | hc | `HC_TERMINAL_ID` | `hc send <id> <text>` | 通知原文直接出現在對話中，內含 `read` 指令 |
-| Orca chat（structured session） | `ORCA_TERMINAL_HANDLE`（`structworker_<uuid>`） | `orchestration send --to structworker_<uuid>` | 通知原文直接出現在對話中，不用跑 `check`（已實測） |
+| Orca chat（bot 的 chat） | 沒有 `ORCA_TERMINAL_HANDLE`，只有 `ORCA_AGENT_SESSION_ID` | `orchestration send --to orca_session_id:<uuid> --type status` | 通知原文直接出現在對話中，不用跑 `check`（Orca 1.4.324 實測） |
+| Orca chat（受監管的 worker） | `ORCA_TERMINAL_HANDLE`（`structworker_<uuid>`） | `orchestration send --to structworker_<uuid>` | 通知原文直接出現在對話中，不用跑 `check`（已實測） |
 | Orca terminal | `ORCA_TERMINAL_HANDLE`（`term_<uuid>`） | `orchestration send --to term_<uuid>` | 只會出現一行提示：`You have 1 orchestration message. Run orca orchestration check --terminal term_…`。要跑 `check` 才看得到通知原文，再照原文跑 `read` |
 | 都沒有 | | 無推送 | Router 要定期跑 `read --as router`；沒裝 hc 時還要自己排程 `watch` |
 
@@ -45,7 +46,8 @@
 - Orca 的 `check` 不帶參數時，會把讀到的訊息標成已讀。只想看不標已讀，用 `check --peek`。
 - 不要用 Orca 的 `terminal send` 對 agent 發訊息，那是給 shell 用的。
 - 受監管的 Orca worker 自己執行 `orchestration send` 時，Orca 把它記成任務備註（回應帶 `recordedOnTask`），結束碼 0，但不寄信也不喚醒 Router（Orca 1.4.295 實測）。superagent 把這種回應算成沒送到，交給 `watch` 補推。
-- `orchestration send` 只接受 Orca terminal 裡的寄件者。不要把 Router 的 handle 當 `--from` 或 `ORCA_TERMINAL_HANDLE` 交給 worker，那會以 Router 的信箱名義行事。
+- 寄給 bot 的 chat 必須明確帶 `--type`，否則 Orca 拒收（Orca 1.4.324 實測），所以 superagent 一律帶 `--type status`。
+- `orchestration send` 只接受 Orca terminal 或 Orca chat 裡的寄件者。不要把 Router 的 handle 當 `--from` 或 `ORCA_TERMINAL_HANDLE` 交給 worker，那會以 Router 的信箱名義行事。
 
 ## hc
 

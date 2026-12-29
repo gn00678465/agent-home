@@ -517,7 +517,9 @@ def _orca_workspaces(project: Path, deadline: float) -> tuple[
 
     agents = [(r["path"], a) for r in rows for a in r["agents"]]
     seen = {_text(a.get(k)) for _, a in agents if isinstance(a, dict) for k in ("paneKey", "orcaSessionId")} - {None}
-    agents += [(path, {**a, "agentType": a.get("agent"), "conversationName": a.get("title")}) for a in listed
+    # `agent list` gives no address; without one a chat Router in a hidden worktree would not be recognised.
+    agents += [(path, {"address": f"orca_session_id:{a['orcaSessionId']}" if a.get("orcaSessionId") else None,
+                       **a, "agentType": a.get("agent"), "conversationName": a.get("title")}) for a in listed
                if (path := place(a)) and not seen & {_text(a.get("paneKey")), _text(a.get("orcaSessionId"))}]
     gaps = list(dict.fromkeys(_orca_gaps(result) + agent_gaps + terminal_gaps))
     return (agents if rows or repos else None), [(place(t), t) for t in terminals], gaps
@@ -583,7 +585,7 @@ def orca_sessions(repo: Repo) -> tuple[dict[str, Any], list[str]]:
     known = {m.get("ref") for m in (router, watcher) if m.get("ade") == "orca"} - {None}
     by_pane = {_pane(t): t for _, t in terminals}
     panes = {_text(a.get("paneKey")) for _, a in agents}
-    # An Orca chat's handle (structworker_…) appears in no listing.
+    # An Orca worker chat's handle (structworker_…) appears in no listing.
     router_lost = router.get("ade") == "orca" and router.get("ref") not in {
         *(_text(a.get("address")) for _, a in agents), *(_text(t.get("handle")) for _, t in terminals)}
     if router_lost:
