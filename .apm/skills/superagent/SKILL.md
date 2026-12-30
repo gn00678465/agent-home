@@ -51,7 +51,7 @@ Router 守則：
 
 ## 指令
 
-共 19 個子命令。除了 `overview`，一律以 `python3 <skill>/scripts/superagent.py <子命令> --project <目標專案>`（需 Python >= 3.10；不符時改用 `uv run --no-cache`）執行。加 `--output <檔案>` 會另外寫出完整 JSON；stdout 只印摘要。這個路徑不能在 superagent store（`<home>/.superagent/`）之內，否則子命令不會執行，什麼都不寫，結束碼為 1。給 worker 與 watcher 的指令優先產生 `python3`（>= 3.10），否則退回 `uv run --no-cache`；腳本只用標準函式庫。
+共 20 個子命令。除了 `overview`，一律以 `python3 <skill>/scripts/superagent.py <子命令> --project <目標專案>`（需 Python >= 3.10；不符時改用 `uv run --no-cache`）執行。加 `--output <檔案>` 會另外寫出完整 JSON；stdout 只印摘要。這個路徑不能在 superagent store（`<home>/.superagent/`）之內，否則子命令不會執行，什麼都不寫，結束碼為 1。給 worker 與 watcher 的指令優先產生 `python3`（>= 3.10），否則退回 `uv run --no-cache`；腳本只用標準函式庫。
 
 | 子命令 | 用途 |
 |---|---|
@@ -66,7 +66,8 @@ Router 守則：
 | `hook-stop --as <worker>` | worker CLI 的 Stop hook 呼叫，Router 不必手動執行 |
 | `diagnose --worker <id>` | 單一 worker 的畫面、日誌、子行程樹 |
 | `verify-gate --stage <s> --report <f> --marker <m> [--commit] [--round N] [--owner-ack <路徑>=<理由>]…` | 檢查完成標記、佔位符、本輪日誌 `exit=`、commit、未解 `objection`、待確認 `ruling`；帶 `--commit` 時另擋未處理的 `VERDICT: FAIL`、brief `scope` 區塊外的改動、`ci` 區塊列的 CI job 沒有在這個 commit 上成功，以及 `--user-visible` 階段缺真實環境驗收紀錄。見「5. 收尾」 |
-| `heavy [--wait-timeout <秒>] -- <指令>` | 執行一個重的指令（編譯、測試套件、靜態檢查）。同一個 store（`<home>/.superagent/`）派工的所有專案共用一把鎖，一次只跑一個；可用記憶體低於 6 GB 時先等；等超過上限（預設 2400 秒）回 exit 75，指令沒有執行。鎖由作業系統持有，持有者結束就解開，不用手動清。每次的等待和執行秒數記在 `.superagent/heavy.jsonl` |
+| `preflight [--worktree <目錄>] [--timeout <秒>] [--confirm]` | 派工前檢查：預設角色是否已獲 Owner 同意，並照派工的方式真的啟動每一種角色，讓它在自己的沙箱執行 `config.json` `preflight` 列的指令。信任、登入、權限提示與指令失敗都算 FAIL。`--confirm` 登記 Owner 已同意 `kinds`。設定檔有 `preflight` 時，沒通過的角色 `dispatch` 會回 `PREFLIGHT_REQUIRED` |
+| `heavy [--wait-timeout <秒>] -- <指令>` | 執行一個重的指令（編譯、測試套件、靜態檢查）。同一個 store（`<home>/.superagent/`）派工的所有專案共用一把鎖，一次只跑一個；可用記憶體低於 6 GB 時先等；等超過上限（預設 2400 秒）回 exit 75，指令沒有執行。鎖由作業系統持有，持有者結束就解開，不用手動清。每次的等待和執行秒數記在 `.superagent/heavy/runs.jsonl` |
 | `next-round --stage <s> --ruling <ruling_r<n>.md> [--owner-ack <理由>]` | 審查沒過時開下一輪修正並自動把 `ruling` 寫上 board；已到 `max_review_rounds`（預設 2，既有專案依 `config.json`）時回 exit 2 和 `ROUND_LIMIT`，帶 `--owner-ack` 才開啟單輪 Rule Exception（綁定 Stage／Attempt／Round、記入 `round_history`、不影響 Attempt） |
 | `board [--stage <s>] [--all]` | 單一專案 **Stage Status**。每個未歸檔階段一行：狀態、輪次、gate、worker 數、未解異議；`--stage` 加列 worker 與角色，`--all` 加列已歸檔階段 |
 | `reset-stage --stage <s> --reason <r>` / `--owner-ack <裁定>` | 記一次從 base 重做（遞增 `attempt`，隔離舊異議與舊裁定）；達上限就停下交給 Owner |
@@ -112,6 +113,15 @@ superagent.py set-role --project $P --stage 01-x --role perf-review --kind revie
 - 同一階段內調整已有的角色，就再跑一次 `set-role`。不需要 `--confirm`，`kind` 也不用重給。
 - `dispatch --role` 只接受該階段有的角色，不向別的階段借。沒有就回 `ROLE_UNDEFINED`。啟動參數一律從 `state.json` 來，不靠 Router 記。
 - 舊版的角色存在 `config.json` 的 `roles`。`init` 會先把它寫進 `archive/_legacy-roles.json`，再從設定檔移除，並在輸出列出搬了哪些角色。歸檔檔已有的角色不會被覆寫。
+
+### 派工前檢查（Owner 離開前）
+
+會停下來等人的事，要在 Owner 還在時全部找出來，一次問完：
+
+1. `config.json` 加上 `preflight`，列出 brief 會叫該類角色執行的指令，寫法要和 brief 一致：`{"write": ["…"], "review": ["…"]}`。指令要短，每個上限 60 秒。
+2. 執行 `preflight --worktree <worker 的工作目錄>`。有 FAIL 就先修，修好再跑。
+3. 列出後續所有階段需要 Owner 決定的事：規格沒寫的、稿件矛盾、既有測試要放寬、輪數用完、範圍外的檔案。每項附預設作法，一次問完，答案寫進每個階段都會引用的共用規則。
+4. 換模型、換 CLI 或 brief 用了新的指令後重跑。
 
 ## 1. Intake
 

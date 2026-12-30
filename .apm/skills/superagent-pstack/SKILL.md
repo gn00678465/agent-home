@@ -29,7 +29,8 @@ disable-model-invocation: true
 2. 載入 `superagent` skill（`SKILL.md` 與 `references/backends.md`、`brief_templates.md`、`watchdog_protocol.md`）。
 3. 執行 `init` 登記（或更新）Router 端點；所有執行期狀態集中在 `.superagent/<owner>-<repo>/`（不寫入目標專案）。
 4. **斷點續跑檢查**：若 `.superagent/<owner>-<repo>/state.json` 或 `handoff-brief.md` 已存在，執行 `board`、`read --as router` 與 `overview`，略過已過 `verify-gate` 的 stage，直接從上次保留的 worktree 與未完成 stage 續跑。
-5. 非核心阻斷的缺失標為 `'unknown'`，按最保守安全假設推進並記錄；僅在影響核心產品語意、跨 repo 或無法安全自動恢復時停下詢問。
+5. **派工前檢查（必做）**：第一次 `dispatch` 前照 `superagent/SKILL.md`「派工前檢查」設定並跑過 `preflight`，把後面所有階段要 Owner 決定的事一次問完。
+6. 非核心阻斷的缺失標為 `'unknown'`，按最保守安全假設推進並記錄；僅在影響核心產品語意、跨 repo 或無法安全自動恢復時停下詢問。
 
 ## 1. Intake 與 Swarm 拓樸路由
 
