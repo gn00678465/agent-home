@@ -3,8 +3,8 @@
 Make variants only for an open design choice. When the user already decided, or only wording or fields change, go straight to `v<N>.html` (Phase 3).
 
 ## HTML Rules
-- **Self-contained**: inline page CSS, JS, and SVG; no `http(s)://` assets. The only linked file is `foundation.css`.
-- **Shared styles**: when pages share components, keep color tokens, radii, and control sizes as CSS variables in `01-foundation/foundation.css`, with the component rules that use them. Link it last in `<head>` with a path relative to the prototype, e.g. `../../01-foundation/foundation.css` from `<page>/prototypes/`. Never write those values into a prototype. Embed HTML inlines the linked file and reloads the embeds when it changes.
+- **Self-contained**: inline page CSS, JS, and SVG; no `http(s)://` assets. The only linked files are `foundation.css` and `shell.js`.
+- **Shared styles**: when pages share components, keep color tokens, radii, and control sizes as CSS variables in `01-foundation/foundation.css`, with the component rules that use them. Link it last in `<head>` with a path relative to the prototype, e.g. `../../01-foundation/foundation.css` from `<page>/prototypes/`. Never write those values into a prototype. Embed HTML inlines both linked files and reloads the embeds when they change.
 - **Reset**: `html, body { margin: 0; padding: 0; box-sizing: border-box; overflow-x: hidden; }`.
 - **Design tokens only**: when the project has a `DESIGN.md`, use only its colors, fonts, radii, and spacing. List any other such value needed under `## 未確認項目` in `feedback.md`.
 - **Real interactivity only**: add JS only where a click changes content or state. Leave controls that open another page inert: embeds cannot follow relative links, and the flow map shows navigation.

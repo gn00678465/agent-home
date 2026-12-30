@@ -13,10 +13,11 @@
 - Re-render each `<state>` the change affects as `v<N>-<state>.html`. List on the `v<N>` card which earlier states still apply.
 
 ## Change a Shared Component
-1. Change the value in `DESIGN.md` and `foundation.css` together. Every current prototype picks it up; superseded versions and variants stay as they were.
-2. Structure, text, and icons live in each prototype, so they do not follow. Find the pages that use the component and edit their current prototypes in place, keeping the file name.
-3. Keep each card and its `reviewState`. Adjust an embed's height if the content grew, refresh the preview PNG, and record the change in `feedback.md`.
-4. Check the rendered values on every page that uses the component, not only the link.
+1. Before the first change after a round, copy `foundation.css` and `shell.js` to `-v<N>` files and point superseded prototypes at the copies, so they keep their look.
+2. Change styles in `foundation.css` (and the value in `DESIGN.md`), and shell markup in `shell.js`. Every current prototype picks both up.
+3. Other shared markup lives in each prototype. Edit every current prototype that uses it in place, keeping the file name.
+4. Keep each card and its `reviewState`. Adjust an embed's height if the content grew, refresh the preview PNG, and record the change in `feedback.md`.
+5. Check the rendered values on every page that uses the component, not only the link.
 
 ## Sync the Flow Map
 For every page added, changed, or removed:
@@ -37,7 +38,10 @@ Write these when the page is signed off; `ui-design` and `superagent` read them:
 
 ## Self-Check
 Fix what fails before handoff:
+- [ ] `python3 <skill>/scripts/check_shell.py <UI-Review>` prints `shell ok`.
 - [ ] Screenshots of the default state and every open overlay show no clipping, wrapping, or stacking errors.
+- [ ] Every list matches its heading: the counted noun is the first column, and the count equals the rows.
+- [ ] Sample data comes from one moment of one real record, so names, states, and counts agree across pages. Label invented data 示意 on its card.
 - [ ] Reference-derived interactions match the captured DOM, styles, and screenshots.
 - [ ] HTML has no `http(s)://` assets and no colors outside `DESIGN.md`.
 - [ ] Current prototypes that use shared components link `foundation.css`, and their rendered radii and control sizes match `DESIGN.md`.
