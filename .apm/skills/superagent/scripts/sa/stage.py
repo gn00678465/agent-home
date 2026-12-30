@@ -1034,13 +1034,17 @@ def display_status(rec: dict[str, Any], stage_workers: list[dict[str, Any]]) -> 
     return "closable" if gate_closable(rec) else "idle"
 
 
-def stage_linked_worktrees(repo: Repo, stage_workers: dict[str, Any], other_workers: dict[str, Any]) -> list[Path]:
+def workdirs_in_use_elsewhere(state: dict[str, Any], stage: str, other_workers: dict[str, Any]) -> set[Path]:
+    """Workdirs other stages still need. An open stage between rounds has only closed workers, so status alone is not enough."""
+    open_elsewhere = {s: r for s, r in (state.get("stages") or {}).items() if s != stage and not r.get("closed")}
+    users = [w for w in other_workers.values()
+             if w.get("status") in ("active", "ready") or w.get("stage") in open_elsewhere]
+    users += [p for r in open_elsewhere.values() for p in (r.get("pending_dispatches") or {}).values()]
+    return {Path(u["workdir"]).resolve() for u in users if u.get("workdir")}
+
+
+def stage_linked_worktrees(repo: Repo, stage_workers: dict[str, Any], in_use_elsewhere: set[Path]) -> list[Path]:
     """Unique linked git worktrees belonging exclusively to this stage (excludes repo.project and non-worktrees)."""
-    in_use_elsewhere = {
-        Path(w["workdir"]).resolve()
-        for w in other_workers.values()
-        if w.get("workdir") and w.get("status") in ("active", "ready")
-    }
     seen: set[Path] = set()
     out: list[Path] = []
     for w in stage_workers.values():
@@ -1110,7 +1114,8 @@ def cmd_stage_close(args: argparse.Namespace) -> int:
         rec = state["stages"][stage]
         members = repo.load_members()
         workers = members.setdefault("workers", {})
-        other_workers = {wid: w for wid, w in workers.items() if w.get("stage") != stage}
+        in_use_elsewhere = workdirs_in_use_elsewhere(
+            state, stage, {wid: w for wid, w in workers.items() if w.get("stage") != stage})
         if phase == "open":
             reaped_notes = reap_stale_reservations(rec)
             if reaped_notes:
@@ -1145,7 +1150,7 @@ def cmd_stage_close(args: argparse.Namespace) -> int:
             elif not (gate_closable(rec) or owner_ack):
                 reasons.append("no passing `verify-gate --commit <merge commit>` for the current round and attempt "
                                "(a gate without --commit does not count); run it, or close with --owner-ack \"<裁定>\"")
-            stage_wts = stage_linked_worktrees(repo, mine, other_workers)
+            stage_wts = stage_linked_worktrees(repo, mine, in_use_elsewhere)
             dirty_wts = dirty_worktrees(stage_wts) if (not keep_wt and not force_wt and stage_wts) else []
             if dirty_wts:
                 reasons.append("dirty worktree(s) have uncommitted changes: " + ", ".join(dirty_wts)
@@ -1184,17 +1189,12 @@ def cmd_stage_close(args: argparse.Namespace) -> int:
                     for item in raw_pending
                 ]
             else:
-                candidate_entries = [(wd, None) for wd in stage_linked_worktrees(repo, closed_workers, other_workers)]
+                candidate_entries = [(wd, None) for wd in stage_linked_worktrees(repo, closed_workers, in_use_elsewhere)]
             wt_branches_now = _worktree_branches(repo.project) if candidate_entries else {}
             owned_by_stage = {
                 Path(w["workdir"]).resolve()
                 for w in closed_workers.values()
                 if w.get("workdir")
-            }
-            in_use_elsewhere = {
-                Path(w["workdir"]).resolve()
-                for w in other_workers.values()
-                if w.get("workdir") and w.get("status") in ("active", "ready")
             }
             failed_worktrees: list[dict[str, Any]] = []
             attempted = False

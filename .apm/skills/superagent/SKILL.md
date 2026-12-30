@@ -71,7 +71,7 @@ Router 守則：
 | `next-round --stage <s> --ruling <ruling_r<n>.md> [--owner-ack <理由>]` | 審查沒過時開下一輪修正並自動把 `ruling` 寫上 board；已到 `max_review_rounds`（預設 2，既有專案依 `config.json`）時回 exit 2 和 `ROUND_LIMIT`，帶 `--owner-ack` 才開啟單輪 Rule Exception（綁定 Stage／Attempt／Round、記入 `round_history`、不影響 Attempt） |
 | `board [--stage <s>] [--all]` | 單一專案 **Stage Status**。每個未歸檔階段一行：狀態、輪次、gate、worker 數、未解異議；`--stage` 加列 worker 與角色，`--all` 加列已歸檔階段 |
 | `reset-stage --stage <s> --reason <r>` / `--owner-ack <裁定>` | 記一次從 base 重做（遞增 `attempt`，隔離舊異議與舊裁定）；達上限就停下交給 Owner |
-| `close-worker --worker <id> [--remove-worktree]` | 結束 worker 並清理 |
+| `close-worker --worker <id> [--remove-worktree]` | 結束 worker 並清理。其他執行中的 worker 或未結案的階段還在用同一個 worktree 時，`--remove-worktree` 回 `WORKTREE_IN_USE`（exit 1），worker 也不關閉 |
 | `overview [--detail] [--watch [秒]] [--json]` | 跨專案 **Portfolio Overview**，不帶 `--project`。加 `--detail` 展開所有未結 stage 的 `goal`、未解 `ask`/`objection` 與近期 `ruling`；預設單行亦顯示 `unread`、閒置時間與推導的下一步。每個 store 一行：專案、分支與 worktree 數、最需要注意的 stage／round、active worker 數、燈號（待 Owner 拍板／卡住或 `ROUND_LIMIT`／已過 `verify-gate` 待合併／待驗收／執行中／閒置）、最後一次工作事件時間。專案路徑取自 `repos.local.md`，沒列的用 `config.json` 的 `project_root`；格式不符的行會略過並列出警告；標籤不認得、`docs` 或 `[reference]` 條目的路徑不存在，或 `reference` 找不到同名條目也不是存在的路徑時也列出警告，但該行照常使用。`--watch` 預設每 3 秒刷新 |
 | `stage-close --stage <s> [--owner-ack <裁定>] [--keep-worktree] [--force-remove-worktree]` | **Stage Closure**：把結束的階段移到 `archive/<s>/`，並預設自動移除該階段的乾淨 linked worktree（不刪分支；有未提交改動時會擋下）；觸發條件見「5. 收尾」 |
 
@@ -291,7 +291,7 @@ Router 停在對話框時，hc 會拒收推送。提問框（hc 回報 `blocked`
 
 接著整理，依序做五步：
 
-1. 移除該階段獨占的乾淨 linked git worktree（除非指定 `--keep-worktree`），並執行 `git worktree prune`；若 `<專案>/.worktree/` 已空則順手移除空目錄。若任一 worktree 移除失敗，階段維持 `closed`（`tidied: false`，回 `WORKTREE_REMOVE_FAILED`、exit 1）不歸檔，重跑 `stage-close` 時會核對歸屬並僅重試尚未移除的 worktree。
+1. 移除該階段獨占的乾淨 linked git worktree（除非指定 `--keep-worktree`），並執行 `git worktree prune`；若 `<專案>/.worktree/` 已空則順手移除空目錄。其他未結案的階段也用過同一個 worktree 時保留它，由最後結案的階段移除。若任一 worktree 移除失敗，階段維持 `closed`（`tidied: false`，回 `WORKTREE_REMOVE_FAILED`、exit 1）不歸檔，重跑 `stage-close` 時會核對歸屬並僅重試尚未移除的 worktree。
 2. 從 members 移出這個階段的 worker。
 3. 把 `stages/<s>/` 搬到 `archive/<s>/files/`。
 4. 把階段紀錄寫成 `archive/<s>/stage.json`（含 `worktrees_removed`，帶 `--keep-worktree` 時記於 `worktrees_kept`）。

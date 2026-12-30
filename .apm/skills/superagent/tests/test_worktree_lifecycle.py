@@ -96,6 +96,65 @@ class WorktreeLifecycle(Base):
         self.assertEqual(self.run_cli("stage-close", "--stage", "s1", "--keep-worktree"), 0)
         self.assertTrue(wt.is_dir())
 
+    def test_stage_close_keeps_worktree_shared_with_another_open_stage(self) -> None:
+        self.assertEqual(self.run_cli("dispatch", "--stage", "s1", "--role", "impl", "--marker", "IMPL DONE",
+                                      "--create-worktree-branch", "feat/s1-shared"), 0)
+        wt = (self.proj / ".worktree" / "s1").resolve()
+        self.assertEqual(self.run_cli("stage-new", "--stage", "s2", "--goal", "g"), 0)
+        self.run_cli("set-role", "--stage", "s2", "--role", "impl", "--kind", "write",
+                     "--ade", "native", "--cli", "claude", "--model", "opus", "--effort", "high", "--confirm")
+        (self.repo.stage_dir("s2") / "brief.md").write_text("# s2\n", encoding="utf-8")
+        self.assertEqual(self.run_cli("dispatch", "--stage", "s2", "--role", "impl", "--marker", "IMPL DONE",
+                                      "--worktree", str(wt)), 0)
+        # s2 is between rounds: its member is closed, but the stage still needs the worktree.
+        self.assertEqual(self.run_cli("close-worker", "--worker", "impl-s2", "--skip-backend"), 0)
+        self._close_ready_stage("impl-s1")
+        self.assertEqual(self.run_cli("stage-close", "--stage", "s1"), 0)
+        self.assertTrue(wt.is_dir())
+        # The last stage using it removes it.
+        self.assertEqual(self.run_cli("stage-close", "--stage", "s2", "--owner-ack", "done"), 0)
+        self.assertFalse(wt.exists())
+
+    def test_stage_close_keeps_worktree_of_an_in_flight_dispatch(self) -> None:
+        self.assertEqual(self.run_cli("dispatch", "--stage", "s1", "--role", "impl", "--marker", "IMPL DONE",
+                                      "--create-worktree-branch", "feat/s1-flight"), 0)
+        wt = (self.proj / ".worktree" / "s1").resolve()
+        self.assertEqual(self.run_cli("stage-new", "--stage", "s2", "--goal", "g"), 0)
+        state = self.repo.load_state()
+        state["stages"]["s2"]["pending_dispatches"] = {"t": {"worker_id": "impl-s2", "workdir": str(wt)}}
+        self.repo.save_state(state)
+        self._close_ready_stage("impl-s1")
+        self.assertEqual(self.run_cli("stage-close", "--stage", "s1"), 0)
+        self.assertTrue(wt.is_dir())
+
+    def test_close_worker_refuses_to_remove_worktree_others_need(self) -> None:
+        self.assertEqual(self.run_cli("dispatch", "--stage", "s1", "--role", "impl", "--marker", "IMPL DONE",
+                                      "--create-worktree-branch", "feat/s1-cw"), 0)
+        wt = (self.proj / ".worktree" / "s1").resolve()
+        self.assertEqual(self.run_cli("dispatch", "--stage", "s1", "--role", "impl", "--name", "impl2-s1",
+                                      "--marker", "IMPL DONE", "--worktree", str(wt)), 0)
+        self.assertEqual(self.run_cli("stage-new", "--stage", "s2", "--goal", "g"), 0)
+        self.run_cli("set-role", "--stage", "s2", "--role", "impl", "--kind", "write",
+                     "--ade", "native", "--cli", "claude", "--model", "opus", "--effort", "high", "--confirm")
+        (self.repo.stage_dir("s2") / "brief.md").write_text("# s2\n", encoding="utf-8")
+        self.assertEqual(self.run_cli("dispatch", "--stage", "s2", "--role", "impl", "--marker", "IMPL DONE",
+                                      "--worktree", str(wt)), 0)
+        self.assertEqual(self.run_cli("close-worker", "--worker", "impl-s2"), 0)
+        (wt / "uncommitted.txt").write_text("wip\n", encoding="utf-8")
+        out = Path(self.tmp.name) / "cw.json"
+        close = ("close-worker", "--worker", "impl-s1", "--remove-worktree", "--output", str(out))
+        # impl2-s1 still runs there. A refusal leaves the member open, so nothing is half done.
+        self.assertEqual(self.run_cli(*close), 1)
+        self.assertEqual(json.loads(out.read_text(encoding="utf-8"))["error_code"], "WORKTREE_IN_USE")
+        self.assertEqual(self.repo.load_members()["workers"]["impl-s1"]["status"], "active")
+        # s2 has no running member but is still open.
+        self.assertEqual(self.run_cli("close-worker", "--worker", "impl2-s1"), 0)
+        self.assertEqual(self.run_cli(*close), 1)
+        self.assertTrue((wt / "uncommitted.txt").is_file())
+        self.assertEqual(self.run_cli("stage-close", "--stage", "s2", "--owner-ack", "done"), 0)
+        self.assertEqual(self.run_cli(*close), 0)
+        self.assertFalse(wt.exists())
+
 
 if __name__ == "__main__":
     unittest.main()

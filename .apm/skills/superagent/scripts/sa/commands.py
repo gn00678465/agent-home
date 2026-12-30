@@ -21,7 +21,8 @@ from .constants import (DEFAULT_KINDS, DEFAULT_MAX_DISPATCHES_PER_ROUND, DEFAULT
                         DEFAULT_MAX_STAGE_RESETS, DEFAULT_WATCHDOG, ROLE_NAME_RE, ROUND_LIMIT_STATUS, ROUTER)
 from .hooks import write_claude_settings
 from .preflight import dispatch_blocker
-from .stage import display_status, is_ui_review_worker, local_done_check, reap_stale_reservations
+from .stage import (display_status, is_ui_review_worker, local_done_check, reap_stale_reservations,
+                    workdirs_in_use_elsewhere)
 from .store import (Repo, atomic_write_json, default_worktree_path, emit, ensure_home_ignored,
                     ensure_project_worktree_excluded, hc_name, iso_str, read_json, refuse_closed, run_cmd,
                     stage_phase, utc_now, worker_dirs)
@@ -449,7 +450,7 @@ def cmd_dispatch(args: argparse.Namespace) -> int:
         now_dt = utc_now()
         stage_rec.setdefault("pending_dispatches", {})[res_token] = {
             "worker_id": wid, "role": args.role, "attempt": attempt, "round": rnd,
-            "dispatch_seq": dispatch_seq, "report_path": str(report),
+            "dispatch_seq": dispatch_seq, "report_path": str(report), "workdir": str(workdir),
             "at": iso_str(now_dt), "pid": os.getpid(),
             "deadline": iso_str(now_dt + timedelta(seconds=180)),
             **({"owner_ack": owner_ack} if owner_ack else {}),
@@ -816,10 +817,17 @@ def cmd_set_role(args: argparse.Namespace) -> int:
 
 def cmd_close_worker(args: argparse.Namespace) -> int:
     repo = Repo(args.project)
-    w = (repo.load_members().get("workers") or {}).get(args.worker)
+    workers = repo.load_members().get("workers") or {}
+    w = workers.get(args.worker)
     if not w:
         print(f"Error: worker '{args.worker}' not found", file=sys.stderr)
         return 1
+    # Checked before stopping the backend: the removal below is forced and would take others' uncommitted work.
+    if args.remove_worktree and Path(w["workdir"]).resolve() in workdirs_in_use_elsewhere(
+            repo.load_state(), w.get("stage") or "", {wid: o for wid, o in workers.items() if wid != args.worker}):
+        return emit(args, {"ok": False, "error_code": "WORKTREE_IN_USE", "worker_id": args.worker, "workdir": w["workdir"]},
+                    [f"Error [WORKTREE_IN_USE]: {w['workdir']} is still used by another worker or open stage; "
+                     "rerun without --remove-worktree."], exit_code=1)
     cleanup: dict[str, Any] = {}
     if not args.skip_backend and w.get("backend_ref"):
         with contextlib.suppress(ValueError):
