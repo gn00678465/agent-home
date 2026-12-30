@@ -144,7 +144,7 @@ class Heavy(unittest.TestCase):
         return path
 
     def log(self) -> list[dict]:
-        return [json.loads(ln) for ln in (self.root / ".superagent" / "heavy.jsonl").read_text(encoding="utf-8").splitlines()]
+        return [json.loads(ln) for ln in (self.root / ".superagent" / "heavy" / "runs.jsonl").read_text(encoding="utf-8").splitlines()]
 
     def span(self, n: int) -> str:
         return (f"import time, pathlib; a = time.time(); time.sleep(0.4); "

@@ -22,6 +22,7 @@ from sa.constants import CLI_CHOICES, EFFORT_CHOICES, POST_KINDS, ROLE_KINDS
 from sa.heavy import cmd_heavy
 from sa.hooks import cmd_hook_stop
 from sa.overview import cmd_overview
+from sa.preflight import cmd_preflight
 from sa.stage import (cmd_mark_user_visible, cmd_next_round, cmd_reset_stage, cmd_stage_close, cmd_stage_new,
                       cmd_verify_gate)
 from sa.store import superagent_home
@@ -164,6 +165,11 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--worker", required=True)
     sp.add_argument("--remove-worktree", action="store_true")
     sp.add_argument("--skip-backend", action="store_true")
+
+    sp = add("preflight", cmd_preflight, "Start each role once and run the commands its briefs rely on, before an unattended run")
+    sp.add_argument("--worktree", help="Where the workers will run (default: the project)")
+    sp.add_argument("--timeout", type=float, default=150.0, metavar="SECONDS")
+    sp.add_argument("--confirm", action="store_true", help="The Owner accepted the default roles in config.json `kinds`")
 
     sp = add("heavy", cmd_heavy, "Run one build/test command at a time across this store's projects, waiting for the lock and free memory")
     sp.add_argument("--wait-timeout", type=float, default=2400.0, metavar="SECONDS", help="Give up waiting (exit 75; default 2400)")

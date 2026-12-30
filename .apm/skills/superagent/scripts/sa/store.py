@@ -123,6 +123,17 @@ def superagent_home() -> Path:
     return home
 
 
+def heavy_dir() -> Path:
+    """Its own folder: a sandboxed worker (codex) can only lock files inside a directory it was given."""
+    path = superagent_home() / ".superagent" / "heavy"
+    path.mkdir(parents=True, exist_ok=True)
+    return path
+
+
+def worker_dirs(repo: Repo) -> list[Path]:
+    """What a worker may write outside its worktree: this project's store and the shared heavy lock."""
+    return [repo.dir, heavy_dir()]
+
 
 _PYTHON_VER_RE = re.compile(r"Python\s+(\d+)\.(\d+)")
 

@@ -19,7 +19,7 @@ from pathlib import Path
 from typing import Any, BinaryIO
 
 from .constants import HEAVY_MIN_FREE_MB, HEAVY_POLL_SEC
-from .store import fcntl, iso_str, superagent_home, utc_now
+from .store import fcntl, heavy_dir, iso_str, utc_now
 
 if fcntl is None:  # pragma: no cover - POSIX never gets here
     import msvcrt
@@ -104,11 +104,10 @@ def cmd_heavy(args: argparse.Namespace) -> int:
     if os.environ.get(HELD_ENV):
         # A script already running under the lock calls heavy again: taking the lock twice would wait on itself.
         return subprocess.run(argv).returncode
-    root = superagent_home() / ".superagent"
-    root.mkdir(parents=True, exist_ok=True)
-    owner_file = root / "heavy.owner"
+    root = heavy_dir()
+    owner_file = root / "owner"
     start = time.monotonic()
-    with open(root / "heavy.lock", "a+b") as fh:
+    with open(root / "lock", "a+b") as fh:
         said = None
         while True:
             if _try_lock(fh):
@@ -141,7 +140,7 @@ def cmd_heavy(args: argparse.Namespace) -> int:
         code = subprocess.run(argv, env={**os.environ, HELD_ENV: "1"}, **popen).returncode
         entry = {"at": iso_str(utc_now()), "project": str(Path(args.project).resolve()), "cwd": str(Path.cwd()), "cmd": shown,
                  "wait_sec": round(waited, 1), "run_sec": round(time.monotonic() - ran, 1), "exit": code}
-        with contextlib.suppress(OSError), open(root / "heavy.jsonl", "a", encoding="utf-8") as log:
+        with contextlib.suppress(OSError), open(root / "runs.jsonl", "a", encoding="utf-8") as log:
             log.write(json.dumps(entry, ensure_ascii=False) + "\n")
         return code
 

@@ -20,10 +20,11 @@ from .board import (EscalationRequiredError, evaluate_objections, evaluate_rulin
 from .constants import (DEFAULT_KINDS, DEFAULT_MAX_DISPATCHES_PER_ROUND, DEFAULT_MAX_REVIEW_ROUNDS,
                         DEFAULT_MAX_STAGE_RESETS, DEFAULT_WATCHDOG, ROLE_NAME_RE, ROUND_LIMIT_STATUS, ROUTER)
 from .hooks import write_claude_settings
+from .preflight import dispatch_blocker
 from .stage import display_status, is_ui_review_worker, local_done_check, reap_stale_reservations
 from .store import (Repo, atomic_write_json, default_worktree_path, emit, ensure_home_ignored,
                     ensure_project_worktree_excluded, hc_name, iso_str, read_json, refuse_closed, run_cmd,
-                    stage_phase, utc_now)
+                    stage_phase, utc_now, worker_dirs)
 
 
 def cmd_init(args: argparse.Namespace) -> int:
@@ -294,6 +295,11 @@ def cmd_dispatch(args: argparse.Namespace) -> int:
     if invalid:
         return emit(args, {"ok": False, "error_code": invalid, "ade": ade}, [f"Error: {invalid} ({ade})"], exit_code=1)
 
+    blocker = dispatch_blocker(cfg, state, role_cfg)
+    if blocker:
+        return emit(args, {"ok": False, "error_code": "PREFLIGHT_REQUIRED", "role": args.role, "reason": blocker},
+                    [f"Error [PREFLIGHT_REQUIRED]: {blocker}; run `preflight` while the Owner is still reachable."], exit_code=1)
+
     sdir = repo.stage_dir(args.stage)
     role_kind = role_cfg.get("kind", "write")
     if args.brief:
@@ -364,7 +370,7 @@ def cmd_dispatch(args: argparse.Namespace) -> int:
             space = (members.get("router") or {}).get("herdr_space")
         plan = adaptor.launch(LaunchRequest(wid=wid, role=args.role, stage=args.stage, workdir=workdir, prompt_file=prompt_file,
                                             instructions=instructions, cli=cli, model=model, effort=effort,
-                                            extra_dirs=[repo.dir], herdr_space=space, branch=args.create_worktree_branch,
+                                            extra_dirs=worker_dirs(repo), herdr_space=space, branch=args.create_worktree_branch,
                                             settings_file=settings_file))
         return emit(args, {"ok": True, "dry_run": True, "worker_id": wid, "ade": ade, "cli": cli, "model": model,
                            "effort": effort, "workdir": str(workdir), "brief_path": str(brief),
@@ -510,7 +516,7 @@ def cmd_dispatch(args: argparse.Namespace) -> int:
             space = router_herdr_space
         plan = adaptor.launch(LaunchRequest(wid=wid, role=args.role, stage=args.stage, workdir=workdir, prompt_file=prompt_file,
                                             instructions=instructions, cli=cli, model=model, effort=effort,
-                                            extra_dirs=[repo.dir], herdr_space=space, branch=args.create_worktree_branch,
+                                            extra_dirs=worker_dirs(repo), herdr_space=space, branch=args.create_worktree_branch,
                                             settings_file=settings_file))
         command, native_spawn = plan.command, plan.native_spawn
 
