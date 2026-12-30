@@ -12,6 +12,12 @@
 - `v<N>.html` renders the complete page with the approved choices. Mark change highlights `data-proto-only`.
 - Re-render each `<state>` the change affects as `v<N>-<state>.html`. List on the `v<N>` card which earlier states still apply.
 
+## Change a Shared Component
+1. Change the value in `DESIGN.md` and `foundation.css` together. Every current prototype picks it up; superseded versions and variants stay as they were.
+2. Structure, text, and icons live in each prototype, so they do not follow. Find the pages that use the component and edit their current prototypes in place, keeping the file name.
+3. Keep each card and its `reviewState`. Adjust an embed's height if the content grew, refresh the preview PNG, and record the change in `feedback.md`.
+4. Check the rendered values on every page that uses the component, not only the link.
+
 ## Sync the Flow Map
 For every page added, changed, or removed:
 1. Follow its incoming and outgoing edges in `總覽.canvas`. Fix edges, labels, and access rules that no longer match.
@@ -34,5 +40,6 @@ Fix what fails before handoff:
 - [ ] Screenshots of the default state and every open overlay show no clipping, wrapping, or stacking errors.
 - [ ] Reference-derived interactions match the captured DOM, styles, and screenshots.
 - [ ] HTML has no `http(s)://` assets and no colors outside `DESIGN.md`.
+- [ ] Current prototypes that use shared components link `foundation.css`, and their rendered radii and control sizes match `DESIGN.md`.
 - [ ] JSON parses; IDs are unique; edge endpoints and embedded files exist; new nodes do not overlap user nodes; edge labels are not covered by cards.
 - [ ] Every page in `總覽.canvas` has a current preview and matches its edges.

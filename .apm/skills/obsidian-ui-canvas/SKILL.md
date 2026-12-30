@@ -17,11 +17,12 @@ UI-Review/
     ├── feedback.md       # Decisions per round
     └── prototypes/       # base.html, base-<state>.html, 01-<decision>/A.html, v<N>.html, v<N>-<state>.html
 ```
-For one page built up in layers, use `01-foundation/`, `02-main/`, `03-<detail>/` as the folders. Keep the layout a vault already uses. A single-page task needs no `總覽.canvas`.
+For one page built up in layers, use `01-foundation/`, `02-main/`, `03-<detail>/` as the folders. When several pages share components, `01-foundation/foundation.css` holds their shared styles. Keep the layout a vault already uses. A single-page task needs no `總覽.canvas`.
 
 ## Core Rules
 - **Names**: `A / B / C` only for Phase 1 variants (`① A`); iterations are `v2`, `v3`; layers are named by role.
-- **Immutable files**: never overwrite `base` or an earlier `v<N>`.
+- **Immutable designs**: never overwrite the design of `base` or an earlier `v<N>`.
+- **Shared component changes do not raise a version**: a page gets a new `v<N>` only when its own design changes (layout, content, states). When only a shared component changes, every current prototype follows in place under the same name.
 - **Flow drives pages**: `總覽.canvas` edges decide which pages and states exist and which neighbors a change affects.
 - **Live references**: open the referenced page or app in a browser and trigger every state (hover, dropdown, popover, modal, click flow). Take DOM, computed styles, and screenshots from it; never guess.
 
