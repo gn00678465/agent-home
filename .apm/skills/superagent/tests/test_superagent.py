@@ -49,7 +49,7 @@ class Base(unittest.TestCase):
             subprocess.run(["git", "-C", str(d), "init", "-q"], check=True)
         subprocess.run(["git", "-C", str(self.proj), "remote", "add", "origin", "git@github.com:own/demo.git"], check=True)
         self.env = {k: os.environ.pop(k, None) for k in ("SUPERAGENT_HOME", "HC_TERMINAL_ID", "ORCA_TERMINAL_HANDLE",
-                                                             "ORCA_AGENT_SESSION_ID")}
+                                                             "ORCA_AGENT_SESSION_ID", "CLAUDE_CODE_SESSION_ID")}
         os.environ["SUPERAGENT_HOME"] = str(self.home)
         # A worker or router ref can name a live hc terminal on this machine (the Coordinator's own); tests never type into one.
         hc_send = mock.patch("sa.adaptors.hc_adaptor.HcAdaptor.send", return_value={"sent": False, "stderr": "hc send disabled in tests"})
@@ -227,6 +227,10 @@ class NoticeReconcile(Base):
     def setUp(self) -> None:
         super().setUp()
         self.set_router("hc", "t-test-router")
+        # These tests are about notices, so the commands they run come from whoever is recorded.
+        caller = mock.patch("sa.ade.detect_router", side_effect=lambda: self.repo.load_members()["router"])
+        caller.start()
+        self.addCleanup(caller.stop)
         self.add_worker("w1")
 
     def set_router(self, ade: str, ref: str | None) -> None:
@@ -870,7 +874,7 @@ class Orca(Base):
         repos = {"chat-1": self.repo, "chat-2": Repo(proj2)}
         for sid, repo in repos.items():
             with mock.patch.dict(os.environ, {"ORCA_AGENT_SESSION_ID": sid}):
-                self.assertEqual(main(["init", "--project", str(repo.project), "--use-defaults"]), 0)
+                self.assertEqual(main(["init", "--project", str(repo.project), "--use-defaults", "--takeover"]), 0)
             with repo.lock():
                 m = repo.load_members()
                 m["workers"]["w1"] = {"id": "w1", "status": "active", "ade": "hc", "report_path": str(repo.dir / "none.md")}

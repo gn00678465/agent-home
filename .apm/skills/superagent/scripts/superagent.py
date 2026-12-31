@@ -16,16 +16,17 @@ import sys
 from pathlib import Path
 from typing import Any
 
+from sa.ade import router_conflict
 from sa.adaptors import ADAPTORS
 from sa.commands import cmd_board, cmd_close_worker, cmd_dispatch, cmd_init, cmd_post, cmd_read, cmd_set_role
-from sa.constants import CLI_CHOICES, EFFORT_CHOICES, POST_KINDS, ROLE_KINDS
+from sa.constants import CLI_CHOICES, EFFORT_CHOICES, POST_KINDS, ROLE_KINDS, ROUTER
 from sa.heavy import cmd_heavy
 from sa.hooks import cmd_hook_stop
 from sa.overview import cmd_overview
 from sa.preflight import cmd_preflight
 from sa.stage import (cmd_mark_user_visible, cmd_next_round, cmd_reset_stage, cmd_stage_close, cmd_stage_new,
                       cmd_verify_gate)
-from sa.store import superagent_home
+from sa.store import Repo, emit, superagent_home
 from sa.watch import cmd_diagnose, cmd_watch, cmd_watch_start
 
 if hasattr(sys.stdout, "reconfigure"):
@@ -186,6 +187,25 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 
+COORDINATOR_COMMANDS = ("stage-new", "mark-user-visible", "set-role", "dispatch", "verify-gate", "next-round", "reset-stage",
+                        "stage-close", "close-worker", "preflight")
+
+
+def refusal(args: argparse.Namespace) -> tuple[str, str] | None:
+    """Checked before any command touches the store: (error code, message) when it must not run here."""
+    if args.command in ("overview", "heavy", "hook-stop"):  # no single store; a hook must never trap the member
+        return None
+    repo = Repo(args.project)
+    if owner := repo.other_owner():
+        return "STORE_CONFLICT", (f"Error [STORE_CONFLICT]: '{repo.key}' already holds the records of {owner}; nothing done.\n"
+                                  f"{repo.project} has the same folder name and one of the two has no `origin`. "
+                                  "Add a remote or rename the folder.")
+    if args.command in COORDINATOR_COMMANDS or getattr(args, "as_", None) == ROUTER:
+        if conflict := router_conflict(repo):
+            return "ROUTER_CONFLICT", conflict
+    return None
+
+
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     try:
@@ -196,6 +216,8 @@ def main(argv: list[str] | None = None) -> int:
             if target.is_relative_to(store):
                 print(f"Error: --output {target} is inside the superagent store {store}; nothing done.", file=sys.stderr)
                 return 1
+        if refused := refusal(args):
+            return emit(args, {"ok": False, "error_code": refused[0]}, [refused[1]], exit_code=2)
         return int(args.func(args))
     except Exception as exc:  # noqa: BLE001
         print(f"Error: {exc}", file=sys.stderr)

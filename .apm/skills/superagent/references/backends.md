@@ -31,7 +31,7 @@
 
 ## Coordinator 端點
 
-`init` 依環境變數判斷 Coordinator 在哪裡，寫進 `members.json` 的 `router`。Coordinator 重開、換 terminal 或換 chat 後要再跑一次 `init` 更新端點。同一個 bot 的每個 chat 有各自的 session ID，所以各自處理不同專案時，通知不會混在一起。
+`init` 依環境變數判斷 Coordinator 在哪裡，寫進 `members.json` 的 `router`。Coordinator 重開、換 terminal 或換 chat 後要再跑一次 `init` 更新端點，否則其他指令會回 `ROUTER_CONFLICT`。同一個 bot 的每個 chat 有各自的 session ID，所以各自處理不同專案時，通知不會混在一起。
 
 | 環境 | 判斷依據 | 推送方式 | Coordinator 收到的樣子 |
 |---|---|---|---|
@@ -39,7 +39,7 @@
 | Orca chat（bot 的 chat） | 沒有 `ORCA_TERMINAL_HANDLE`，只有 `ORCA_AGENT_SESSION_ID` | `orchestration send --to orca_session_id:<uuid> --type status` | 通知原文直接出現在對話中，不用跑 `check`（Orca 1.4.324 實測） |
 | Orca chat（受監管的 member） | `ORCA_TERMINAL_HANDLE`（`structworker_<uuid>`） | `orchestration send --to structworker_<uuid>` | 通知原文直接出現在對話中，不用跑 `check`（已實測） |
 | Orca terminal | `ORCA_TERMINAL_HANDLE`（`term_<uuid>`） | `orchestration send --to term_<uuid>` | 只會出現一行提示：`You have 1 orchestration message. Run orca orchestration check --terminal term_…`。要跑 `check` 才看得到通知原文，再照原文跑 `read` |
-| 都沒有 | | 無推送 | Coordinator 要定期跑 `read --as router`；沒裝 hc 時還要自己排程 `watch` |
+| 都沒有 | `CLAUDE_CODE_SESSION_ID`（只用來分辨是不是同一位；其他 CLI 沒有這個值，無法分辨） | 無推送 | Coordinator 要定期跑 `read --as router`；沒裝 hc 時還要自己排程 `watch` |
 
 - `hc send` 會等該 terminal 裡使用者還沒送出的輸入，最多約 60 秒。等完會把通知接在那段草稿後面一起送出。
 - 結束碼 0 不代表送到。superagent 用 `hc send --json` 的 `started` 判斷，`false` 算沒送到。
@@ -52,6 +52,7 @@
 ## hc
 
 - 執行檔找 `hc`，找不到再找 `herdr-core`。
+- terminal 名稱是 member 名稱加 6 碼，例如 `impl-01-ui-3fa9c1`。hc 的名稱全機共用，後綴讓不同專案的同名 member 不會相撞。
 - member 一律加 `--outlive-parent`。沒有這個旗標，Coordinator 的 terminal 一關，member 跟著被殺。
 - `config.json` 的 `herdr_space` 預設為 `"router"`：member 會帶 Coordinator terminal 的 `herdr.space` label，出現在 Coordinator 所在的 Herdr 視窗。不帶 `herdr.tab`，每個 member 開一個新分頁。要固定別的 space 就填該 space 的 ID；填 `null` 則不加 label。
 - Coordinator 在 Orca、member 用 hc 時，Coordinator 沒有 `herdr.space` 可以跟隨，`"router"` 等同 `null`：member 照常執行，但不會出現在 Herdr 視窗，只能用 `hc ls`、`hc read` 看。要在視窗裡看到，把 `herdr_space` 填成固定的 space ID。

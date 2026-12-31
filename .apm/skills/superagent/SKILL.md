@@ -39,6 +39,12 @@ Coordinator 守則：
 
 所有紀錄放在 skill 所屬 repo（agent-home）根目錄下的 `.superagent/<owner>-<repo>/`，不放進目標專案。`<owner>-<repo>` 取自目標專案的 `origin`；沒有 origin 就用資料夾名稱。`.superagent/` 已列入 `.gitignore`，每台機器各自一份。要放在別處就設 `SUPERAGENT_HOME`。
 
+**一個專案一位 Coordinator**：
+
+- 只有 `init` 登記的那位能執行 Coordinator 的指令（開 Stage、派工、`verify-gate`、收尾，以及 `--as router` 的 `read`／`post`），其他人一律回 `ROUTER_CONFLICT`。要加快同一個專案，由這位 Coordinator 多開 File Scope 不重疊的 Stage。
+- 工作牽涉幾個專案時，每個專案各自 `init`、各開 Stage，由同一位 Coordinator 用各自的 `--project` 協調先後。把 member 派到別的專案會回 `FOREIGN_WORKTREE`。
+- 沒有 origin 的兩個專案資料夾同名時，後來的那個回 `STORE_CONFLICT`。加上 origin 或改資料夾名稱。
+
 ```text
 .superagent/<owner>-<repo>/
   config.json     kinds（write / review 的預設）、監控門檻、重做上限
@@ -57,11 +63,11 @@ Coordinator 守則：
 
 | 子命令 | 用途 |
 |---|---|
-| `init [--use-defaults] [--takeover]` | 載入或建立 config，並登記 Coordinator 端點。已有活著的 Coordinator 且尚有未結 stage 時會擋下（`ROUTER_CONFLICT`），加 `--takeover` 才接管；原端點已離線則自動續跑 |
+| `init [--use-defaults] [--takeover]` | 載入或建立 config，並登記 Coordinator 端點。已有另一位活著的 Coordinator 時會擋下（`ROUTER_CONFLICT`），問過 Owner 才加 `--takeover` 接管；同一個 terminal，或原端點已離線則直接續跑。原本那位沒有 terminal 時查不到死活，有未結 stage 就擋下 |
 | `set-role --stage <s> --role <名稱> [--kind write\|review] [--purpose] [--ade hc\|orca\|native] [--cli claude\|codex\|agy] [--model] [--effort] [--confirm]` | 建立或修改角色。新角色要給 `--kind`；沒加 `--confirm` 時只回傳建議值（exit 3），問過 Owner 才加 `--confirm` 寫入該階段；`kind=review` 禁止 `ade=native`（`NATIVE_REVIEW_FORBIDDEN`） |
-| `stage-new --stage <s> --goal <g> [--base] [--user-visible] [--with-default-roles [--confirm]]` | 建立階段與 brief 骨架（含空的 `scope` 區塊）；`--user-visible` 標記使用者看得到結果；`--with-default-roles` 依 `config.json` `kinds` 註冊預設 `impl`/`review`（首次或 `kinds` 變更須 `--confirm`，未變動時後續階段免重問） |
+| `stage-new --stage <s> --goal <g> [--base] [--user-visible] [--with-default-roles [--confirm]]` | 建立階段與 brief 骨架（含空的 `scope` 區塊）；同名的未結階段目標不同時回 `STAGE_EXISTS`；`--user-visible` 標記使用者看得到結果；`--with-default-roles` 依 `config.json` `kinds` 註冊預設 `impl`/`review`（首次或 `kinds` 變更須 `--confirm`，未變動時後續階段免重問） |
 | `mark-user-visible --stage <s>` | 把既有階段補標成使用者看得到，並作廢上一次 gate 結果。沒有取消標記的指令 |
-| `dispatch --stage <s> --role <r> [--brief <f>] [--marker] [--worktree <目錄>] [--create-worktree-branch <分支>] [--owner-ack <裁定>] [--dry-run]` | 依角色設定啟動 member 並登記；`review` 角色未給 `--brief` 時自動產生唯讀 `stages/<s>/brief-review.md`（注入基準分支 `git show <base>:REVIEW.md` 與第 2 輪起 Diff-Only；預設標記 `VERDICT: PASS\|VERDICT: FAIL`）且禁止 `ade=native`；指定 `stages/<s>/brief-ui-review.md` 時自動略過 `prior_rulings` 維持黑盒隔離，且當輪已登記的 `ui-review` 名稱（即使已關閉）不可重用（`UI_REVIEW_NAME_REUSE`）；帶 `--create-worktree-branch` 且未傳 `--worktree` 時預設建於 `<專案>/.worktree/<stage>` 並寫入 `.git/info/exclude` |
+| `dispatch --stage <s> --role <r> [--brief <f>] [--marker] [--worktree <目錄>] [--create-worktree-branch <分支>] [--owner-ack <裁定>] [--dry-run]` | 依角色設定啟動 member 並登記；工作目錄屬於別的專案時回 `FOREIGN_WORKTREE`；`review` 角色未給 `--brief` 時自動產生唯讀 `stages/<s>/brief-review.md`（注入基準分支 `git show <base>:REVIEW.md` 與第 2 輪起 Diff-Only；預設標記 `VERDICT: PASS\|VERDICT: FAIL`）且禁止 `ade=native`；指定 `stages/<s>/brief-ui-review.md` 時自動略過 `prior_rulings` 維持黑盒隔離，且當輪已登記的 `ui-review` 名稱（即使已關閉）不可重用（`UI_REVIEW_NAME_REUSE`）；帶 `--create-worktree-branch` 且未傳 `--worktree` 時預設建於 `<專案>/.worktree/<stage>` 並寫入 `.git/info/exclude` |
 | `post --as <me> --to router\|<worker>\|all --kind brief\|done\|ask\|answer\|note\|alert\|ruling\|objection [--stage <s>] [--reply-to <seq>] [--owner-ack <裁定>] [--skip-check] --text\|--file` | 發 post 並推送通知；member 發 `done` 前先跑本地自檢（標記、佔位符、本輪既有日誌 `exit=`） |
 | `read --as <me> [--peek] [--since N]` | 讀未讀的 post，並把游標推到最新 |
 | `watch [--auto-nudge] [--loop]` / `watch-start` | 巡檢與背景啟動；詳見 [watchdog_protocol.md](references/watchdog_protocol.md) |
@@ -333,7 +339,7 @@ Coordinator 停在對話框時，hc 會拒收推送。提問框（hc 回報 `blo
 - 審查沒過卻沒跑 `next-round` 就派 `fix`。round 停在原地，`verify-gate` 會去看上一輪的日誌，上限也擋不住。
 - 回覆 `objection` 沒帶 `--reply-to <seq>`，導致 `verify-gate` 仍判 `unresolved_objections` 失敗；或是想駁回 `VERDICT: FAIL` 直接合併卻沒對原 reviewer 發 `ruling` 確認，被 `verify-gate --commit` 擋下。
 - 沒有先在這個階段 `set-role` 就派工，`dispatch` 回 `ROLE_UNDEFINED`；缺 model／effort 回 `ROLE_UNPINNED`；覆寫已確認角色的 `ade`/`cli`/`model`/`effort` 回 `ROLE_OVERRIDE_FORBIDDEN`（請走 `set-role --confirm`）。派工預留進行中時 `next-round`/`reset-stage` 回 `DISPATCH_IN_FLIGHT`，途中階段異動則派工中止回 `DISPATCH_STALE`；派工失敗後已清掉的 `last_gate` 不還原，須重跑 `verify-gate`。
-- Coordinator 換了 terminal 卻沒再跑 `init`。推送會送到舊的端點。
+- Coordinator 換了 terminal 卻沒再跑 `init`。之後的指令都回 `ROUTER_CONFLICT`。
 - brief 的 `ci` 區塊寫了 `none:`，專案其實有 CI。整套檢查會在本機重跑，member 的名額被等鎖占掉。
 - 直接跑重的指令，沒有經過 `heavy`。同時跑幾套完整測試可能耗盡記憶體。
 - brief 只用散文寫允許範圍，沒有 `scope` 區塊。`verify-gate --commit` 回 `scope` 失敗。

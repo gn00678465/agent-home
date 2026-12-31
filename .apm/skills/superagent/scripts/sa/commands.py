@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Any
 
 from .adaptors import ADAPTORS, LaunchRequest, get_adaptor
-from .ade import detect_router, ensure_watcher, is_router_live
+from .ade import detect_router, ensure_watcher, is_router_live, same_router
 from .board import (EscalationRequiredError, evaluate_objections, evaluate_ruling_acks, orca_sessions, post_message,
                     stage_rulings, worker_instructions)
 from .constants import (DEFAULT_KINDS, DEFAULT_MAX_DISPATCHES_PER_ROUND, DEFAULT_MAX_REVIEW_ROUNDS,
@@ -24,7 +24,7 @@ from .preflight import dispatch_blocker
 from .stage import (display_status, is_ui_review_worker, local_done_check, reap_stale_reservations,
                     workdirs_in_use_elsewhere)
 from .store import (Repo, atomic_write_json, default_worktree_path, emit, ensure_home_ignored,
-                    ensure_project_worktree_excluded, hc_name, iso_str, read_json, refuse_closed, run_cmd,
+                    ensure_project_worktree_excluded, foreign_repo, hc_name, iso_str, read_json, refuse_closed, run_cmd,
                     stage_phase, utc_now, worker_dirs)
 
 
@@ -65,9 +65,9 @@ def cmd_init(args: argparse.Namespace) -> int:
         detected = detect_router()
         has_open_stage = any(not rec.get("closed") for rec in (state.get("stages") or {}).values())
         old_ade, old_ref = old_router.get("ade"), old_router.get("ref")
-        endpoint_changed = (old_ade, old_ref) != (detected.get("ade"), detected.get("ref"))
-        if (has_open_stage and old_ade and old_ade != "none" and old_ref and endpoint_changed
-                and not getattr(args, "takeover", False) and is_router_live(old_ade, old_ref)):
+        # A Coordinator without a terminal cannot be asked whether it still runs, so its open stages count as a yes.
+        if (old_ade and not same_router(old_router, detected) and not getattr(args, "takeover", False)
+                and (has_open_stage if old_ade == "none" else is_router_live(old_ade, old_ref))):
             payload = {
                 "initialized": False,
                 "error_code": "ROUTER_CONFLICT",
@@ -75,9 +75,9 @@ def cmd_init(args: argparse.Namespace) -> int:
                 "detected_router": detected,
             }
             return emit(args, payload, [
-                f"Error [ROUTER_CONFLICT]: '{repo.key}' already has a live Coordinator at {old_ade}:{old_ref} "
+                f"Error [ROUTER_CONFLICT]: '{repo.key}' already has a Coordinator at {old_ade}:{old_ref or old_router.get('session')} "
                 f"(attached_at={old_router.get('attached_at')}).",
-                "Re-run with --takeover to replace it.",
+                "Ask the Owner; re-run with --takeover only to replace it.",
             ], exit_code=2)
         # Re-running init re-attaches the Coordinator: its terminal id changes after a restart.
         router = {**(old_router or {"last_read_seq": 0, "last_notified_seq": 0, "last_alerted_seq": 0}),
@@ -335,6 +335,12 @@ def cmd_dispatch(args: argparse.Namespace) -> int:
         workdir = default_worktree_path(repo.project, args.stage)
     else:
         workdir = repo.project
+    # verify-gate and stage-close run git in --project, so work done in another repository can never pass or be cleaned up.
+    if other := foreign_repo(repo.project, workdir):
+        return emit(args, {"ok": False, "error_code": "FOREIGN_WORKTREE", "workdir": str(workdir), "belongs_to": str(other)},
+                    [f"Error [FOREIGN_WORKTREE]: {workdir} belongs to {other}, not to {repo.project}; nothing done.",
+                     f"Work on another project goes into its own stage: use `--project {other}` (run `init` there first)."],
+                    exit_code=1)
 
     # Only claude takes a per-run Stop hook (codex needs a trusted hooks.json, agy has none); others rely on watch.
     stop_hook = adaptor.passes_cli_args and cli == "claude"
@@ -482,16 +488,19 @@ def cmd_dispatch(args: argparse.Namespace) -> int:
                     dc[count_key] = new_val
         # dispatch_seq is strictly monotonic and must NEVER decrease.
 
-    def release_reservation() -> None:
+    def release_reservation(failure: str) -> None:
         with repo.lock():
             st = repo.load_state()
             srec = (st.get("stages") or {}).get(args.stage)
             if srec is not None:
                 _clear_reservation(srec, decrement_count=True)
+                # The next successful dispatch clears it; until then the dashboard shows why nobody is on the stage.
+                srec["dispatch_error"] = {"at": iso_str(utc_now()), "worker_id": wid, "reason": failure[:300]}
                 repo.save_state(st)
 
     launched_ok = False
     backend_ref = None
+    failure = "stage changed while the worker was starting"
     try:
         if args.create_worktree_branch and not adaptor.creates_worktree:
             if workdir.is_relative_to((repo.project / ".worktree").resolve()):
@@ -500,6 +509,7 @@ def cmd_dispatch(args: argparse.Namespace) -> int:
             wt = run_cmd(["git", "-C", str(repo.project), "worktree", "add", "-b", args.create_worktree_branch,
                           str(workdir), args.base or "HEAD"], timeout=30.0)
             if not wt["ok"]:
+                failure = wt["stderr"].strip()
                 return emit(args, {"ok": False, "error_code": "WORKTREE_ERROR", "stderr": wt["stderr"]},
                             [f"Failed to create worktree: {wt['stderr'].strip()}"], exit_code=1)
 
@@ -524,10 +534,11 @@ def cmd_dispatch(args: argparse.Namespace) -> int:
         if command:
             res = run_cmd(command, cwd=workdir, timeout=plan.timeout)
             if not res["ok"]:
+                failure = res["stderr"].strip() or res["stdout"].strip()
                 return emit(args, {"ok": False, "error_code": "BACKEND_ERROR", "command": command, "stderr": res["stderr"],
                                    "stdout": res["stdout"]}, [f"Dispatch failed: {res['stderr'].strip() or res['stdout'].strip()}"],
                             exit_code=1)
-            backend_ref = adaptor.parse_ref(res["stdout"], wid)
+            backend_ref = adaptor.parse_ref(res["stdout"], plan.terminal or wid)
             workdir = adaptor.parse_workdir(res["stdout"]) or workdir
 
         now_iso = iso_str(utc_now())
@@ -564,15 +575,19 @@ def cmd_dispatch(args: argparse.Namespace) -> int:
             repo.save_members(members)
             state["idle_ticks"] = 0
             srec["status"] = f"running:{args.role}"
+            srec.pop("dispatch_error", None)
             _clear_reservation(srec, decrement_count=False)
             repo.save_state(state)
             launched_ok = True
+    except Exception as exc:
+        failure = str(exc)
+        raise
     finally:
         if not launched_ok:
             if backend_ref:
                 with contextlib.suppress(Exception):
                     adaptor.stop(backend_ref)
-            release_reservation()
+            release_reservation(failure)
     # The worker already has its instructions; this post is the board's record of the hand-off, so no push.
     brief_post = post_message(repo, ROUTER, [wid], "brief", f"{args.role} 交辦：{brief}（報告：{report}）",
                               stage=args.stage, push=False)

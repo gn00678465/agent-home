@@ -195,6 +195,28 @@ def repo_key(project: Path) -> str:
 
 
 
+def _git_path(path: Path, *what: str) -> Path | None:
+    res = run_cmd(["git", "-c", f"safe.directory={path.as_posix()}", "-C", str(path),
+                   "rev-parse", "--path-format=absolute", *what], timeout=5.0)
+    return Path(res["stdout"].strip()).resolve() if res["ok"] else None
+
+
+def same_git_repo(a: Path, b: Path) -> bool:
+    """True for one repository's main checkout and its linked worktrees; a second clone is another repository."""
+    common = _git_path(a, "--git-common-dir")
+    return common is not None and common == _git_path(b, "--git-common-dir")
+
+
+def foreign_repo(project: Path, workdir: Path) -> Path | None:
+    """The other git repository a worker would be sent into, or None. `workdir` may not exist yet."""
+    at = next(p for p in (workdir, *workdir.parents) if p.is_dir())
+    top = _git_path(at, "--show-toplevel")
+    if top is None or same_git_repo(project, at):
+        return None
+    # A new worktree may sit in a repository that merely encloses the project too, such as a home folder under git.
+    return None if at != workdir and project.is_relative_to(top) else top
+
+
 class Repo:
     """Paths of one project's superagent store."""
 
@@ -212,6 +234,18 @@ class Repo:
         self.pushes = self.dir / "pushes.jsonl"  # one line per push attempt: what was sent and what hc saw
         self.stages = self.dir / "stages"
         self.archive = self.dir / "archive"
+
+    def other_owner(self) -> str | None:
+        """The project this store already belongs to, when that is not `self.project`. Without a remote the key is only
+        the folder name, so two unrelated `app` folders would silently share one board."""
+        root = read_json(self.config, {}).get("project_root") if self.config.exists() else None
+        if not root or Path(root).resolve() == self.project or not Path(root).exists():
+            return None
+        if same_git_repo(Path(root), self.project):
+            return None
+        # Clones of one remote share a store on purpose.
+        remotes = [run_cmd(["git", "-C", str(p), "remote", "get-url", "origin"], timeout=5.0)["ok"] for p in (root, self.project)]
+        return None if all(remotes) else str(root)
 
     def stage_dir(self, stage: str) -> Path:
         return self.stages / stage
