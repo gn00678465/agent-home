@@ -669,10 +669,15 @@ main {
 [data-slot="select-item"][data-highlighted] {
   background: var(--hover);
 }
+/* 往前補留言時由程式維持位置，瀏覽器不要再調一次 */
 .feed {
+  overflow-anchor: none;
   display: grid;
   gap: 32px;
   max-width: 800px;
+}
+.more {
+  justify-self: center;
 }
 .thread {
   min-width: 0;
@@ -693,11 +698,6 @@ main {
   padding: 8px 12px;
   border-radius: 10px;
   scroll-margin-top: 64px;
-}
-/* 搜尋過才略過畫面外的留言：先完整排版一次，瀏覽器才記得真正的高度 */
-.feed[data-lazy] .post {
-  contain-intrinsic-size: auto 120px;
-  content-visibility: auto;
 }
 .post header {
   display: flex;

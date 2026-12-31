@@ -1,4 +1,4 @@
-import { createSignal, createStore, reconcile } from "solid-js";
+import { createSignal, createStore, reconcile, untrack } from "solid-js";
 
 export type State =
   | "human"
@@ -62,7 +62,20 @@ export type Post = {
   round: number;
   attempt: number;
   text: string;
+  clipped: boolean;
+  refs: number[];
 };
+/** 留言板已載入的一段。older／newer：前後還有沒載入的留言。 */
+export type Page = {
+  posts: Post[];
+  older: boolean;
+  newer: boolean;
+  last: number;
+  total: number;
+  stages: Record<string, number>;
+  authors: Record<string, number>;
+};
+export type Filter = { stage: string | null; from: string | null; word: string };
 
 export const LABEL: Record<State, string> = {
   human: "等人處理",
@@ -105,11 +118,10 @@ const [state, setState] = createStore<{ ready: boolean; hc: boolean; projs: Proj
   projs: [],
 });
 const [down, setDown] = createSignal(false);
-const [boards, setBoards] = createSignal<Record<string, Post[]>>({});
-export { boards, down, state };
+const [page, setPage] = createSignal<Page | null>(null);
+export { down, page, state };
 
-const last: Record<string, string> = {};
-let boardOf: string | null = null;
+let lastState = "";
 let running: Promise<void> | null = null;
 
 async function get(url: string) {
@@ -118,46 +130,110 @@ async function get(url: string) {
   return res.text();
 }
 
-export function mergePosts(old: Post[], next: Post[]) {
-  const known = new Map(old.map((p) => [p.seq, p]));
-  return next.map((p) => known.get(p.seq) ?? p);
-}
-
 async function load() {
-  const id = boardOf;
   try {
     const text = await get("/api/state");
-    if (last.state !== text) {
-      last.state = text;
+    if (lastState !== text) {
+      lastState = text;
       const next = JSON.parse(text) as { hc: boolean; projs: Project[] };
       setState((s) => {
         reconcile({ ready: true, ...next }, "id")(s);
       });
     }
-    if (id && state.projs.some((p) => p.id === id && !p.error)) {
-      const board = await get(`/api/board?p=${encodeURIComponent(id)}`);
-      if (last[id] !== board) {
-        last[id] = board;
-        setBoards((b) => ({ ...b, [id]: mergePosts(b[id] ?? [], JSON.parse(board) as Post[]) }));
-      }
-    }
+    await loadBoard();
     setDown(false);
   } catch {
     setDown(true);
   }
 }
 
-export async function poll(): Promise<void> {
-  const id = boardOf;
-  running ??= load().finally(() => (running = null));
-  await running;
-  if (id !== boardOf) return poll();
+export function poll(): Promise<void> {
+  return (running ??= load().finally(() => (running = null)));
 }
 
-/** 留言較多，只有留言板開著的專案才讀。 */
-export function watchBoard(id: string | null) {
-  boardOf = id;
-  if (id) void poll();
+/* ---- 留言板：只載入看得到的一段，前後捲到了再讀 ---- */
+
+let query: string | null = null; // 專案與篩選條件；null 是留言板沒開
+let opening: string | null = null; // 還沒讀到的第一段。連不上時由下一次更新重試
+let lastTail = "";
+
+async function part(range: string) {
+  const asked = query;
+  const text = await get(`/api/board?${asked}${range}`);
+  return asked === query ? text : null; // 條件在等待時換掉了，結果作廢
+}
+
+async function loadBoard() {
+  if (query === null) return;
+  if (opening !== null) {
+    const range = opening;
+    const text = await part(range);
+    if (text === null || range !== opening) return;
+    opening = null;
+    lastTail = "";
+    setPage(JSON.parse(text) as Page);
+  } else if (!untrack(page)!.newer) {
+    const text = await part(`&after=${untrack(page)!.posts.at(-1)?.seq ?? 0}`);
+    if (text === null || text === lastTail || opening !== null) return;
+    lastTail = text;
+    join(JSON.parse(text) as Page, "newer");
+  }
+}
+
+export function join(next: Page, side: "older" | "newer") {
+  setPage((p) => {
+    if (!p) return p;
+    const known = new Set(p.posts.map((x) => x.seq));
+    const more = next.posts.filter((x) => !known.has(x.seq));
+    return side === "older"
+      ? { ...p, posts: [...more, ...p.posts], older: next.older }
+      : { ...next, posts: more.length ? [...p.posts, ...more] : p.posts, older: p.older };
+  });
+}
+
+/** 開啟留言板或換條件。at：要直達的留言，沒給就從最新的開始。 */
+export function openBoard(id: string, filter: Filter, at: number | null) {
+  const q = new URLSearchParams({ p: id });
+  if (filter.stage) q.set("stage", filter.stage);
+  if (filter.from) q.set("from", filter.from);
+  if (filter.word) {
+    q.set("q", filter.word);
+    for (const [kind, label] of Object.entries(POST_KIND))
+      if (label.includes(filter.word)) q.append("kind", kind);
+  }
+  query = q.toString();
+  opening = at ? `&at=${at}` : "";
+  loadBoard().catch(() => setDown(true));
+}
+
+export function closeBoard() {
+  query = opening = null;
+  setPage(null);
+}
+
+/** before 在畫面更新前一刻執行，用來記住捲動位置。 */
+export async function extend(side: "older" | "newer", before: () => void) {
+  const p = untrack(page);
+  if (!p?.[side] || opening !== null) return;
+  const range = side === "older" ? `&before=${p.posts[0]!.seq}` : `&after=${p.posts.at(-1)!.seq}`;
+  try {
+    const text = await part(range);
+    if (text === null || opening !== null) return;
+    before();
+    join(JSON.parse(text) as Page, side);
+  } catch {
+    setDown(true);
+  }
+}
+
+export async function fullText(project: string, seq: number) {
+  const q = new URLSearchParams({ p: project, seq: String(seq) });
+  try {
+    const post = JSON.parse(await get(`/api/post?${q}`)) as Post;
+    setPage((p) => p && { ...p, posts: p.posts.map((x) => (x.seq === seq ? post : x)) });
+  } catch {
+    setDown(true);
+  }
 }
 
 export const active = () => state.projs.filter((p) => p.stages.length > 0 || p.error);
@@ -194,11 +270,18 @@ export function duration(ms: number) {
   return `${Math.floor(s / 86400)} 天`;
 }
 
-export const fullTime = (ms: number) => new Date(ms).toLocaleString("zh-TW");
+// toLocaleString 每次都重建格式器，留言一多就占掉可觀的時間
+const FULL = new Intl.DateTimeFormat("zh-TW", { dateStyle: "short", timeStyle: "medium" });
+const CLOCK = new Intl.DateTimeFormat("zh-TW", {
+  hour: "2-digit",
+  minute: "2-digit",
+  hourCycle: "h23",
+});
+export const fullTime = (ms: number) => FULL.format(ms);
 
 export function clock(ms: number) {
   const d = new Date(ms);
-  const t = d.toLocaleTimeString("zh-TW", { hour: "2-digit", minute: "2-digit", hour12: false });
+  const t = CLOCK.format(ms);
   return d.toDateString() === new Date().toDateString()
     ? t
     : `${d.getMonth() + 1}/${d.getDate()} ${t}`;

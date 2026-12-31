@@ -10,13 +10,16 @@ import {
 } from "@ui-sdk/solid/select";
 import { createEffect, createMemo, createSignal, flush, For, onSettled, Show } from "solid-js";
 import {
-  boards,
   boardUrl,
   clock,
+  closeBoard,
+  extend,
+  fullText,
   fullTime,
+  openBoard,
+  page,
   POST_KIND,
   postUrl,
-  watchBoard,
   type Post,
   type Project,
 } from "./data";
@@ -29,22 +32,22 @@ const byline = (p: Post) => p.by ?? p.from;
 
 export type Group = { key: string; stage: string; round: number; attempt: number; posts: Post[] };
 
-/** 連續、同一 Stage 同一輪的留言放在一組。 */
-export function group(posts: Post[]): Group[] {
+/**
+ * 連續、同一 Stage 同一輪的留言放在一組。keys 記住每則留言屬於哪一組，
+ * 前面補進更早的留言時沿用原本的組，畫面上的留言才不會重建。
+ */
+export function group(posts: Post[], keys = new Map<number, string>()): Group[] {
   const out: Group[] = [];
   for (const p of posts) {
     const g = out.at(-1);
     if (g && g.stage === p.stage && g.round === p.round && g.attempt === p.attempt) g.posts.push(p);
-    else
-      out.push({ key: `${p.seq}`, stage: p.stage, round: p.round, attempt: p.attempt, posts: [p] });
+    else out.push({ key: "", stage: p.stage, round: p.round, attempt: p.attempt, posts: [p] });
+  }
+  for (const g of out) {
+    g.key = g.posts.map((p) => keys.get(p.seq)).find(Boolean) ?? `${g.posts[0]!.seq}`;
+    for (const p of g.posts) keys.set(p.seq, g.key);
   }
   return out;
-}
-
-export function matches(p: Post, word: string) {
-  return `${p.from} ${p.stage} #${p.seq} ${p.kind} ${POST_KIND[p.kind] ?? ""} ${p.text}`
-    .toLowerCase()
-    .includes(word.toLowerCase());
 }
 
 function Filter(props: {
@@ -100,96 +103,176 @@ const seen = {
 
 const atEnd = () => innerHeight + scrollY > document.documentElement.scrollHeight - 40;
 const toEnd = () => scrollTo(0, document.documentElement.scrollHeight);
+const element = (seq: number) => document.getElementById(`p${seq}`);
 
-function Feed(props: { p: Project; posts: Post[] }) {
+function Feed(props: { p: Project }) {
   const location = useLocation();
   const navigate = useNavigate();
   const query = createMemo(() => new URLSearchParams(location.search));
   const stage = () => query().get("stage");
   const from = () => query().get("from");
+  const target = () => Number(location.hash.slice(1)) || null;
   const [word, setWord] = createSignal("");
-  const [searched, setSearched] = createSignal(false);
   const [tall, setTall] = createSignal<ReadonlySet<number>>(new Set());
   const [open, setOpen] = createSignal<ReadonlySet<number>>(new Set());
 
-  const inStage = createMemo(() => props.posts.filter((p) => !stage() || p.stage === stage()));
-  const shown = createMemo(() => inStage().filter((p) => !from() || byline(p) === from()));
-  const groups = createMemo(() => group(shown()));
-  const hits = createMemo(
-    () =>
-      new Set(
-        shown()
-          .filter((p) => !word() || matches(p, word()))
-          .map((p) => p.seq),
-      ),
-  );
+  const stages = createMemo(() => new Set(props.p.stages.map((s) => s.id)));
+  // 停留期間結案的 Stage，留言跟著消失
+  const posts = createMemo(() => page()?.posts.filter((p) => stages().has(p.stage)) ?? []);
+  const keys = new Map<number, string>();
+  const groups = createMemo(() => group(posts(), keys));
   const waiting = createMemo(() => new Set(props.p.asks.map((a) => a.seq)));
-  const known = createMemo(() => new Set(props.posts.map((p) => p.seq)));
-  const target = () => Number(location.hash.slice(1)) || null;
-  const refs = { project: props.p.id, has: (seq: number) => known().has(seq) };
 
   // 進頁當下的「新留言」起點，停留期間不變
-  const entered = seen.get(props.p.id) ?? props.posts.at(-1)?.seq ?? 0;
-  const firstNew = createMemo(() =>
-    stage() || from() || word() ? undefined : props.posts.find((p) => p.seq > entered)?.seq,
-  );
+  const entered = seen.get(props.p.id);
+  const firstNew = createMemo(() => {
+    if (entered === null || stage() || from() || word()) return;
+    const i = posts().findIndex((p) => p.seq > entered);
+    return i > 0 || !page()?.older ? posts()[i]?.seq : undefined;
+  });
 
-  const count = (posts: Post[], key: (p: Post) => string) => {
-    const n = new Map<string, number>();
-    for (const p of posts) n.set(key(p), (n.get(key(p)) ?? 0) + 1);
-    return n;
-  };
-  const stageOptions = createMemo(() => {
-    const n = count(props.posts, (p) => p.stage);
-    return [
-      { value: ALL, label: `全部（${props.posts.length}）` },
-      ...props.p.stages.map((s) => ({ value: s.id, label: `${s.id}（${n.get(s.id) ?? 0}）` })),
-    ];
-  });
+  const options = (all: number, counts: [string, number][]) => [
+    { value: ALL, label: `全部（${all}）` },
+    ...counts.map(([id, n]) => ({ value: id, label: `${id}（${n}）` })),
+  ];
+  const stageOptions = createMemo(() =>
+    options(
+      page()?.total ?? 0,
+      props.p.stages.map((s) => [s.id, page()?.stages[s.id] ?? 0]),
+    ),
+  );
   const fromOptions = createMemo(() => {
-    const n = count(inStage(), byline);
+    const n = { ...page()?.authors };
+    const all = stage() ? (page()?.stages[stage()!] ?? 0) : (page()?.total ?? 0);
     const picked = from();
-    if (picked && !n.has(picked)) n.set(picked, 0);
-    return [
-      { value: ALL, label: `全部（${inStage().length}）` },
-      ...[...n.keys()].sort().map((id) => ({ value: id, label: `${id}（${n.get(id)}）` })),
-    ];
+    if (picked) n[picked] ??= 0;
+    return options(
+      all,
+      Object.entries(n).sort(([a], [b]) => (a < b ? -1 : 1)),
+    );
   });
+
+  /* 下一次內容更新後，畫面要停在哪裡 */
+  type Move = { to: "open"; at: number | null } | { to: "stay"; seq: number; top: number };
+  let move: Move | null = null;
+  let end = true; // 更新前是否在最底部。更新後才量就太晚了，頁面已經變長
+  let opened = "";
+
+  const expand = async (p: Post) => {
+    if (p.clipped) await fullText(props.p.id, p.seq);
+    if (page()?.posts.find((x) => x.seq === p.seq)?.clipped) return;
+    setOpen((s) => new Set([...s, p.seq]));
+    flush();
+  };
+
+  createEffect(
+    () => [stage(), from(), word(), target(), location.key] as const,
+    ([stage, from, word, at]) => {
+      const filter = JSON.stringify([stage, from, word]);
+      const loaded = at && filter === opened && posts().find((p) => p.seq === at);
+      if (loaded) {
+        void expand(loaded).then(() => element(at)?.scrollIntoView({ block: "start" }));
+        return;
+      }
+      if (filter === opened && !at) return;
+      const resume = !opened && !stage && !from && entered !== null ? entered + 1 : null;
+      opened = filter;
+      move = { to: "open", at };
+      openBoard(props.p.id, { stage, from, word }, at ?? resume);
+    },
+  );
 
   const measured = new Set<number>();
   let first = true;
   createEffect(
-    () => [shown(), location.key] as const,
-    ([posts]) => {
-      const stick = first || atEnd();
+    () => [page(), posts()] as const,
+    ([page, posts]) => {
+      if (!page) return;
       // 先全部量完再改樣式：邊量邊改會逐則重新排版整頁
       const add: number[] = [];
       for (const p of posts) {
         if (measured.has(p.seq)) continue;
         measured.add(p.seq);
-        if ((document.querySelector(`#p${p.seq} .body`)?.scrollHeight ?? 0) > 168) add.push(p.seq);
+        if ((element(p.seq)?.querySelector(".body")?.scrollHeight ?? 0) > 168) add.push(p.seq);
       }
-      if (!document.hidden) seen.set(props.p.id, props.posts.at(-1)?.seq ?? 0);
-      const to = target();
+      if (!document.hidden) seen.set(props.p.id, page.last);
+      const now = move;
       const wasFirst = first;
+      const stick = end;
+      move = null;
       first = false;
       queueMicrotask(() => {
         if (add.length) setTall((s) => new Set([...s, ...add]));
-        if (to) setOpen((s) => new Set([...s, to]));
+        if (now?.to === "open" && now.at) setOpen((s) => new Set([...s, now.at!]));
         flush();
-        if (to) document.getElementById(`p${to}`)?.scrollIntoView({ block: "start" });
-        else if (wasFirst && firstNew()) document.getElementById("new")?.scrollIntoView();
-        else if (stick && !word()) toEnd();
+        if (now?.to === "stay")
+          scrollBy(0, (element(now.seq)?.getBoundingClientRect().top ?? now.top) - now.top);
+        else if (now?.at && element(now.at)) element(now.at)!.scrollIntoView({ block: "start" });
+        else if (now && wasFirst && firstNew()) document.getElementById("new")?.scrollIntoView();
+        else if (now || stick) toEnd();
+        end = atEnd();
+        // 補進的一段還填不滿畫面時，要再觸發一次
+        for (const el of edges) {
+          near.unobserve(el);
+          near.observe(el);
+        }
       });
     },
   );
 
-  const toggle = (seq: number) =>
-    setOpen((s) => {
-      const next = new Set(s);
-      if (!next.delete(seq)) next.add(seq);
-      return next;
+  const edges = new Set<Element>();
+  let busy = false;
+  const more = async (side: "older" | "newer") => {
+    if (busy) return;
+    busy = true;
+    await extend(side, () => {
+      const seq = posts()[0]?.seq;
+      if (seq) move = { to: "stay", seq, top: element(seq)?.getBoundingClientRect().top ?? 0 };
     });
+    busy = false;
+  };
+  const near = new IntersectionObserver(
+    (entries) => {
+      for (const e of entries)
+        if (e.isIntersecting)
+          void more((e.target as HTMLElement).dataset.side as "older" | "newer");
+    },
+    { rootMargin: "800px" },
+  );
+  onSettled(() => {
+    const track = () => (end = atEnd());
+    addEventListener("scroll", track, { passive: true });
+    return () => {
+      removeEventListener("scroll", track);
+      near.disconnect();
+      closeBoard();
+    };
+  });
+  const More = (side: { side: "older" | "newer"; children: string }) => (
+    <button
+      type="button"
+      class="link more"
+      data-side={side.side}
+      ref={(el) => {
+        edges.add(el);
+        near.observe(el);
+      }}
+      onClick={() => void more(side.side)}
+    >
+      {side.children}
+    </button>
+  );
+
+  const toggle = async (p: Post) => {
+    if (open().has(p.seq)) {
+      setOpen((s) => new Set([...s].filter((x) => x !== p.seq)));
+      return;
+    }
+    await expand(p);
+    // 讀到全文後這則會重建，焦點要放回按鈕
+    if (p.clipped) element(p.seq)?.querySelector("button")?.focus({ preventScroll: true });
+  };
+  const cut = (p: Post) => (p.clipped || tall().has(p.seq)) && !waiting().has(p.seq);
   let timer: ReturnType<typeof setTimeout>;
 
   return (
@@ -205,10 +288,7 @@ function Feed(props: { p: Project; posts: Post[] }) {
             onInput={(e) => {
               const value = e.currentTarget.value.trim();
               clearTimeout(timer);
-              timer = setTimeout(() => {
-                setSearched(true);
-                setWord(value);
-              }, 120);
+              timer = setTimeout(() => setWord(value), 120);
             }}
           />
         </label>
@@ -225,10 +305,13 @@ function Feed(props: { p: Project; posts: Post[] }) {
           onChange={(v) => navigate(boardUrl(props.p.id, stage(), v))}
         />
       </div>
-      <div class="feed" data-lazy={searched() ? "" : undefined}>
+      <div class="feed">
+        <Show when={page()?.older}>
+          <More side="older">載入更早的留言</More>
+        </Show>
         <For each={groups()} keyed={(g) => g.key}>
           {(g) => (
-            <section class="thread" hidden={!g().posts.some((p) => hits().has(p.seq))}>
+            <section class="thread">
               <h2>
                 <a href={boardUrl(props.p.id, g().stage)} title="只看這個 Stage">
                   {g().stage}
@@ -248,7 +331,6 @@ function Feed(props: { p: Project; posts: Post[] }) {
                     <article
                       class="post"
                       id={`p${p.seq}`}
-                      hidden={!hits().has(p.seq)}
                       data-wait={waiting().has(p.seq) ? "" : undefined}
                       data-hit={target() === p.seq ? "" : undefined}
                     >
@@ -271,25 +353,21 @@ function Feed(props: { p: Project; posts: Post[] }) {
                             #{p.seq}
                           </a>
                         </header>
-                        <div
-                          class="body"
-                          data-cut={
-                            tall().has(p.seq) && !waiting().has(p.seq) && !open().has(p.seq)
-                              ? ""
-                              : undefined
-                          }
-                        >
+                        <div class="body" data-cut={cut(p) && !open().has(p.seq) ? "" : undefined}>
                           <span class="kind" data-k={p.kind}>
                             {POST_KIND[p.kind] ?? p.kind}
                           </span>
-                          {rich(p.text, refs)}
+                          {rich(p.text, {
+                            project: props.p.id,
+                            has: (seq) => p.refs.includes(seq),
+                          })}
                         </div>
-                        <Show when={tall().has(p.seq) && !waiting().has(p.seq)}>
+                        <Show when={cut(p)}>
                           <button
                             type="button"
                             class="link"
                             aria-expanded={open().has(p.seq) ? "true" : "false"}
-                            onClick={() => toggle(p.seq)}
+                            onClick={() => void toggle(p)}
                           >
                             {open().has(p.seq) ? "收合" : "看全文"}
                           </button>
@@ -305,9 +383,12 @@ function Feed(props: { p: Project; posts: Post[] }) {
             </section>
           )}
         </For>
-        <Show when={!hits().size}>
+        <Show when={page()?.newer}>
+          <More side="newer">載入較新的留言</More>
+        </Show>
+        <Show when={page() && !posts().length}>
           <Show
-            when={props.posts.length}
+            when={page()?.total}
             fallback={
               <Empty title="還沒有留言">Coordinator 派工後，交辦、提問和回報會出現在這裡。</Empty>
             }
@@ -321,19 +402,5 @@ function Feed(props: { p: Project; posts: Post[] }) {
 }
 
 export function Board() {
-  return (
-    <ProjectFrame page="board">
-      {(p) => {
-        onSettled(() => {
-          watchBoard(p.id);
-          return () => watchBoard(null);
-        });
-        return (
-          <Show when={boards()[p.id]} fallback={<p class="muted">讀取中</p>}>
-            {(posts) => <Feed p={p} posts={posts()} />}
-          </Show>
-        );
-      }}
-    </ProjectFrame>
-  );
+  return <ProjectFrame page="board">{(p) => <Feed p={p} />}</ProjectFrame>;
 }

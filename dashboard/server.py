@@ -7,6 +7,7 @@ python3 dashboard/server.py [--port 7420]
 from __future__ import annotations
 
 import argparse
+import bisect
 import functools
 import hashlib
 import json
@@ -17,6 +18,7 @@ import sys
 import threading
 import time
 import urllib.request
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -39,6 +41,9 @@ HEADERS = {
                                "frame-ancestors 'none'; base-uri 'none'",
 }
 SNAPSHOT_SEC = 1.5
+PAGE_POSTS = 10  # 一次給的留言數；再多，第一次畫面就會卡超過 50 毫秒
+CONTEXT_POSTS = 3  # 直達某則留言時，前面多給幾則
+CLIP_CHARS = 1000  # 畫面收合後只看得到約 6 行，超過的部分按「看全文」再給
 SHELLS = ("bash", "zsh", "fish", "sh")
 RANK = ["human", "error", "stopped", "working", "standby", "unknown"]
 PROMPTS = {"permission": "權限框", "question": "提問框", "auth": "登入畫面"}
@@ -184,7 +189,9 @@ def member_state(w: dict[str, Any], term: dict[str, Any] | None, hc_up: bool,
     if not active:
         if term is None or finished:
             return "standby", "已回報。terminal 已關"
-        return "standby", "已回報，正在收尾" if s == "working" else "已回報，等 Coordinator 下一步"
+        if s == "working":  # watch 看到報告草稿的完成標記就會代發回報，成員可能還要做很久
+            return "working", "已回報，但還在執行" + (f"：{msg}" if msg else "")
+        return "standby", "已回報，等 Coordinator 下一步"
     if w.get("alert_count"):
         return "error", "watch 發過警報，之後沒有進展"
     if s == "working":
@@ -286,8 +293,56 @@ def stage_view(store: Path, sid: str, rec: dict[str, Any], workers: list[dict[st
     }
 
 
-def project_view(store: Path, name: str, terms: dict[str, Any], hc_up: bool) -> tuple[dict[str, Any], list[dict[str, Any]]]:
-    """一個專案的狀態，以及它未結 Stage 的留言。"""
+def byline(p: dict[str, Any]) -> str:
+    return shown_name(p.get("by") or p["from"])
+
+
+def matches(p: dict[str, Any], word: str) -> bool:
+    return word.lower() in f"{shown_name(p['from'])} {p['stage']} #{p['seq']} {p['kind']} {p['text']}".lower()
+
+
+class Board:
+    """一個專案未結 Stage 的留言，一次只給一段。"""
+
+    def __init__(self, posts: list[dict[str, Any]], waiting: set[int]):
+        self.posts, self.waiting = posts, waiting
+        self.by_seq = {p["seq"]: p for p in posts}
+
+    def view(self, p: dict[str, Any], full: bool) -> dict[str, Any]:
+        text = p["text"] if full or p["seq"] in self.waiting else p["text"][:CLIP_CHARS]
+        refs = {int(n) for n in re.findall(r"#(\d{1,9})", text)}
+        return {
+            "seq": p["seq"], "kind": p["kind"], "from": shown_name(p["from"]), "by": p.get("by") and shown_name(p["by"]),
+            "to": [shown_name(t) for t in p["to"]], "at": ms(p["time"]), "stage": p["stage"],
+            "round": int(p.get("round", 1)), "attempt": int(p.get("attempt", 1)),
+            "text": text, "clipped": len(text) < len(p["text"]), "refs": sorted(n for n in refs if n in self.by_seq),
+        }
+
+    def page(self, stage: str | None = None, author: str | None = None, word: str = "", kinds: tuple[str, ...] = (),
+             before: int | None = None, after: int | None = None, at: int | None = None) -> dict[str, Any]:
+        """符合條件的一段：before／after 是某則之前／之後，at 是某則前後，都沒給就是最新的。"""
+        in_stage = [p for p in self.posts if stage in (None, p["stage"])]
+        found = [p for p in in_stage if author in (None, byline(p)) and (not word or p["kind"] in kinds or matches(p, word))]
+        start, end = max(0, len(found) - PAGE_POSTS), len(found)
+        if before is not None:
+            end = bisect.bisect_left(found, before, key=lambda p: p["seq"])
+            start = max(0, end - PAGE_POSTS)
+        elif after is not None:
+            start = bisect.bisect_right(found, after, key=lambda p: p["seq"])
+            end = min(len(found), start + PAGE_POSTS)
+        elif at is not None:
+            hit = bisect.bisect_left(found, at, key=lambda p: p["seq"])
+            start = min(start, max(0, hit - CONTEXT_POSTS))
+            end = min(len(found), start + PAGE_POSTS)
+        return {
+            "posts": [self.view(p, full=p["seq"] == at) for p in found[start:end]],
+            "older": start > 0, "newer": end < len(found),
+            "last": self.posts[-1]["seq"] if self.posts else 0, "total": len(self.posts),
+            "stages": Counter(p["stage"] for p in self.posts), "authors": Counter(map(byline, in_stage)),
+        }
+
+
+def project_view(store: Path, name: str, terms: dict[str, Any], hc_up: bool) -> tuple[dict[str, Any], Board]:
     state = cache.file(store / "state.json", json.loads, {})
     members = cache.file(store / "members.json", json.loads, {})
     config = cache.file(store / "config.json", json.loads, {})
@@ -320,15 +375,10 @@ def project_view(store: Path, name: str, terms: dict[str, Any], hc_up: bool) -> 
         "watch": {"s": watch_state(members.get("watcher") or {}, config.get("project_root"), terms, hc_up),
                   "every": watchdog["poll_interval_sec"], "last": last(WATCHER)},
     }
-    board = [{
-        "seq": p["seq"], "kind": p["kind"], "from": shown_name(p["from"]), "by": p.get("by") and shown_name(p["by"]),
-        "to": [shown_name(t) for t in p["to"]], "at": ms(p["time"]), "stage": p["stage"],
-        "round": int(p.get("round", 1)), "attempt": int(p.get("attempt", 1)), "text": p["text"],
-    } for p in shown]
-    return view, board
+    return view, Board(shown, {a["seq"] for a in asks})
 
 
-def snapshot(home: Path) -> tuple[dict[str, Any], dict[str, list[dict[str, Any]]]]:
+def snapshot(home: Path) -> tuple[dict[str, Any], dict[str, Board]]:
     terms = terminals()
     index = cache.slow("index", 30, lambda: repo_index(home)[0], {})
     projects, boards = [], {}
@@ -384,14 +434,23 @@ class Handler(BaseHTTPRequestHandler):
         self.reply(200, file.read_bytes(), TYPES.get(file.suffix, "text/html"))
 
     def api(self, path: str, query: dict[str, list[str]]) -> None:
+        def text(key: str) -> str | None:
+            return query.get(key, [None])[0]
+
+        def number(key: str) -> int | None:
+            value = text(key) or ""
+            return int(value) if re.fullmatch(r"[0-9]{1,9}", value) else None
+
         if path == "/api/who":
             return self.reply(200, {"app": "superagent-dashboard", "home": str(self.server.home)})
         if path == "/api/state":
             return self.reply(200, self.server.data()[0])
-        if path == "/api/board":
-            board = self.server.data()[1].get(query.get("p", [""])[0])
-            if board is not None:
-                return self.reply(200, board)
+        board = self.server.data()[1].get(text("p") or "") if path in ("/api/board", "/api/post") else None
+        if board and path == "/api/board":
+            return self.reply(200, board.page(text("stage"), text("from"), text("q") or "", tuple(query.get("kind", ())),
+                                              number("before"), number("after"), number("at")))
+        if board and (post := board.by_seq.get(number("seq"))):
+            return self.reply(200, board.view(post, full=True))
         self.reply(404, {"error": "not found"})
 
     def reply(self, code: int, body: Any, mime: str = "application/json") -> None:

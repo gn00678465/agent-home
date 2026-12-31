@@ -1,8 +1,8 @@
 import { render } from "@solidjs/web";
 import { afterEach, expect, test, vi } from "vite-plus/test";
 import { App } from "./app";
-import { group, matches } from "./board";
-import { mergePosts, poll, type Post } from "./data";
+import { group } from "./board";
+import { poll, type Post } from "./data";
 import { rich } from "./rich";
 import { look } from "./ui";
 
@@ -17,6 +17,8 @@ const post = (seq: number, stage = "a", round = 1): Post => ({
   to: [],
   at: 0,
   text: `第 ${seq} 則`,
+  clipped: false,
+  refs: [],
 });
 
 afterEach(() => vi.unstubAllGlobals());
@@ -32,16 +34,12 @@ test("成員外型固定，名稱不同時會散開", () => {
   expect(seen.size).toBeGreaterThan(80);
 });
 
-test("搜尋涵蓋編號、類型的中文名稱與內容", () => {
-  expect(["#7", "進度", "第 7", "IMPL"].every((w) => matches(post(7), w))).toBe(true);
-  expect(matches(post(7), "提問")).toBe(false);
-});
-
-test("更新留言時沿用舊物件，畫面上的留言才不會重建", () => {
-  const old = [post(1)];
-  const next = mergePosts(old, [post(1), post(2)]);
-  expect(next[0]).toBe(old[0]);
-  expect(next).toHaveLength(2);
+test("前面補進更早的留言時，同一組沿用原本的 key", () => {
+  const keys = new Map<number, string>();
+  const [before] = group([post(3), post(4)], keys);
+  const after = group([post(1, "b"), post(2), post(3), post(4), post(5)], keys);
+  expect(after.map((g) => g.posts.length)).toEqual([1, 4]);
+  expect(after[1]!.key).toBe(before!.key);
 });
 
 test("留言內容只當文字顯示", () => {

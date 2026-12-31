@@ -62,12 +62,91 @@ class MemberState(unittest.TestCase):
         self.check("error", w, term("error"))
         self.check("human", w, term("idle"), ask=ask)
         self.check("standby", ready, None)
-        self.assertIn("收尾", self.check("standby", ready, term("working")))
+        self.check("standby", ready, term("done"))
+        self.assertIn("還在執行", self.check("working", ready, term("working")))
         self.check("error", worker("a", alert_count=1), term("working"))
         self.assertEqual(self.check("working", w, term("working", title="✳ 跑測試")), "跑測試")
         self.check("stopped", w, term("idle"))
         self.check("unknown", w, term())
         self.check("working", worker("a", started_at=server.time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())), term())
+
+
+    def test_never_contradicts_hc(self) -> None:
+        """登記狀態 × 平台 × hc 是否連得上 × terminal 狀態 × 待答 × 警報，全部組合。"""
+        states = [None, "working", "blocked", "idle", "done", "error"]
+        terms = [None] + [term(s, life) for s in states for life in ("live", "finished")]
+        for status, ade, hc, t, ask, alert in itertools.product(
+                ("active", "ready"), ("hc", "orca"), (True, False), terms, (None, {"seq": 7}), (0, 1)):
+            s, doing = server.member_state(worker("a", status=status, ade=ade, alert_count=alert), t, hc, ask)
+            with self.subTest(status=status, ade=ade, hc=hc, term=t, ask=ask, alert=alert, shown=s):
+                self.assertIn(s, server.RANK)
+                self.assertTrue(doing or s == "working")
+                seen = ade == "hc" and hc
+                live = (t["status"] or {}).get("state") if seen and t and t["state"] == "live" else None
+                if live == "working":
+                    self.assertNotIn(s, ("standby", "stopped", "unknown"))
+                    if not ask and not alert:
+                        self.assertEqual(s, "working")
+                if live == "blocked":
+                    self.assertEqual(s, "human")
+                if status == "active" and ask:  # 沒答覆的提問一定看得到
+                    self.assertIn(s, ("human", "error"))
+                if seen and status == "active" and (t is None or t["state"] == "finished"):
+                    self.assertIn(s, ("error", "human"))
+                if not seen:
+                    self.assertIn(s, ("unknown", "human"))
+                if s == "working" and seen:
+                    self.assertIn(live, ("working", None))
+
+
+class BoardPages(unittest.TestCase):
+    def setUp(self) -> None:
+        self.posts = [post(n, "router" if n % 3 else "impl", "note", f"第 {n} 則 #{n - 1} #9999", stage=f"s{n % 2}")
+                      for n in range(1, 101)]
+        self.board = server.Board(self.posts, waiting=set())
+
+    def walk(self, side: str, start: dict, **where) -> list[int]:
+        seqs, page = [p["seq"] for p in start["posts"]], start
+        while page[side]:
+            page = self.board.page(**where, **{"before": seqs[0]} if side == "older" else {"after": seqs[-1]})
+            more = [p["seq"] for p in page["posts"]]
+            self.assertTrue(more)
+            seqs = more + seqs if side == "older" else seqs + more
+        return seqs
+
+    def test_pages_join_without_gaps_or_repeats(self) -> None:
+        for where in ({}, {"stage": "s1"}, {"author": "impl"}, {"stage": "s0", "author": "coordinator", "word": "則"}):
+            want = [p["seq"] for p in self.posts if where.get("stage") in (None, p["stage"])
+                    and where.get("author") in (None, server.byline(p))]
+            self.assertEqual(self.walk("older", self.board.page(**where), **where), want)
+            for at in (1, 50, 100):
+                start = self.board.page(**where, at=at)
+                seqs = [p["seq"] for p in start["posts"]]
+                self.assertEqual(at in seqs, at in want)
+                older = self.walk("older", start, **where)
+                self.assertEqual(older[:-len(seqs)] + self.walk("newer", start, **where), want)
+
+    def test_search_covers_the_full_text_and_the_given_kinds(self) -> None:
+        self.posts[4]["text"] = "x" * 5000 + "藏在後面 VERIFY"
+        self.posts[7]["kind"] = "ruling"
+        found = lambda **q: [p["seq"] for p in self.board.page(**q)["posts"]]  # noqa: E731
+        self.assertEqual(found(word="verify"), [5])
+        self.assertEqual(found(word="裁定", kinds=("ruling",)), [8])
+        self.assertEqual(found(word="沒有"), [])
+        self.assertEqual(found(word="#42 "), [42, 43])
+
+    def test_long_text_is_clipped_unless_it_must_be_read(self) -> None:
+        self.posts[-1]["text"] = "x" * 5000
+        clipped = lambda **q: self.board.page(**q)["posts"][-1]["clipped"]  # noqa: E731
+        self.assertEqual((clipped(), clipped(at=100)), (True, False))
+        self.board.waiting.add(100)
+        self.assertFalse(clipped())
+        self.assertEqual(self.board.page()["posts"][-2]["refs"], [98])  # 只連到存在的留言
+
+    def test_a_page_stays_small_however_long_the_board_is(self) -> None:
+        many = [post(n, "impl", "done", "回報" * 20_000) for n in range(1, 2461)]
+        page = json.dumps(server.Board(many, set()).page(), ensure_ascii=False).encode()
+        self.assertLess(len(page), 100 * 1024)
 
 
 class Store(unittest.TestCase):
@@ -118,7 +197,12 @@ class Store(unittest.TestCase):
         self.assertEqual(p["asks"], [{"seq": 2, "from": "a", "stage": "s1", "text": "選 A？"}])
         self.assertEqual((p["stages"][0]["s"], p["stages"][0]["live"][0]["ask"]), ("human", 2))
         board = json.loads(self.get("/api/board?p=demo")[1])
-        self.assertEqual([(x["seq"], x["from"]) for x in board], [(1, "coordinator"), (2, "a")])
+        self.assertEqual([(x["seq"], x["from"]) for x in board["posts"]], [(1, "coordinator"), (2, "a")])
+        self.assertEqual((board["last"], board["stages"], board["authors"]), (2, {"s1": 2}, {"coordinator": 1, "a": 1}))
+        self.assertEqual(json.loads(self.get("/api/post?p=demo&seq=2")[1])["text"], "選 A？\n還是 B")
+        for bad in ("/api/post?p=demo&seq=3", "/api/post?p=demo&seq=x", "/api/post?p=demo", "/api/board?p=none", "/api/board"):
+            self.assertEqual(self.get(bad)[0], 404, bad)
+        self.assertEqual(self.get("/api/board?p=demo&before=x&at=-1&after=%C2%B2")[0], 200)
 
         self.posts.append(post(4, "router", "answer", "選 A", to=["a"], reply_to=2))
         self.write()
