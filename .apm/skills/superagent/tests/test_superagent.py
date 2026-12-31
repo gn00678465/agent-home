@@ -26,7 +26,7 @@ from sa.adaptors.hc_adaptor import HcAdaptor  # noqa: E402
 from sa.ade import ensure_watcher, is_router_live, notify, watcher_name  # noqa: E402
 from sa.board import cli_cmd, notice_text, post_message  # noqa: E402
 from sa.hooks import stop_decision  # noqa: E402
-from sa.overview import collect, format_row, repo_index  # noqa: E402
+from sa.overview import collect, format_row, repo_index, unresolved_asks  # noqa: E402
 from sa.screen import detect_interactive_block  # noqa: E402
 from sa.stage import check_scope, glob_regex  # noqa: E402
 from sa.store import (SCRIPT, Repo, default_home, iso_str, parse_iso, parse_remote_key, repo_key,  # noqa: E402
@@ -2754,6 +2754,25 @@ class Overview(Base):
             self.assertEqual(main(["overview", "--json", "--output", str(out)]), 0)
         self.assertEqual(json.loads(out.read_text(encoding="utf-8"))["projects"][0]["key"], "own-demo")
 
+
+    def test_ask_stops_waiting_once_answered_reported_or_closed(self) -> None:
+        def post(seq: int, frm: str, kind: str, reply_to: int | None = None) -> dict:
+            return {"seq": seq, "from": frm, "kind": kind, "text": "?", "stage": "s1", "attempt": 1, "reply_to": reply_to}
+
+        ask, live, closed = post(1, "w1", "ask"), [{"id": "w1", "status": "active"}], [{"id": "w1", "status": "closed"}]
+        for name, workers, later, waiting in [
+            ("no reply", live, [], True),
+            ("answered", live, [post(2, "router", "answer", 1)], False),
+            ("answered through the worker's later post", live, [post(2, "w1", "note"), post(3, "router", "answer", 2)], False),
+            ("answer to another worker", live, [post(2, "w2", "note"), post(3, "router", "answer", 2)], True),
+            ("answer to the worker's earlier post", live, [post(3, "router", "answer", 0)], True),
+            ("broadcast ruling", live, [post(2, "router", "ruling")], True),
+            ("worker reported", live, [post(2, "w1", "done")], False),
+            ("worker closed", closed, [], False),
+        ]:
+            with self.subTest(name):
+                found = unresolved_asks([post(0, "w1", "note"), ask, *later], "s1", 1, workers)
+                self.assertEqual([a["seq"] for a in found], [1] if waiting else [])
 
     def test_unresolved_worker_ask_triggers_owner_light_and_next_summary(self) -> None:
         self.add_worker("w1")

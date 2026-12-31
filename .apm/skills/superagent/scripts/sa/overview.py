@@ -48,21 +48,25 @@ def format_age(updated_iso: str | None, now: datetime | None = None) -> str:
     return f"{secs // 86400}d"
 
 
-def unresolved_asks(posts: list[dict[str, Any]], stage: str, attempt: int) -> list[dict[str, Any]]:
-    """Worker `ask` posts in (stage, attempt) without a subsequent Router answer/ruling reply."""
+def unresolved_asks(posts: list[dict[str, Any]], stage: str, attempt: int, workers: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Worker `ask` posts still waiting: the Router has not replied to the ask or to that worker's later posts, and
+    the worker has neither reported `done` since nor been closed. A broadcast ruling answers nobody."""
     scoped = [p for p in posts if p.get("stage") == stage and int(p.get("attempt", 1)) == attempt]
-    out: list[dict[str, Any]] = []
-    for p in scoped:
-        if p.get("kind") != "ask" or p.get("from") == ROUTER:
-            continue
-        replied = any(
-            r["seq"] > p["seq"] and r.get("from") == ROUTER
-            and r.get("reply_to") == p["seq"] and r.get("kind") in ("answer", "ruling")
-            for r in scoped
-        )
-        if not replied:
-            out.append({"seq": p["seq"], "from": p.get("from"), "text": _first_line(p.get("text"))})
-    return out
+    author = {p["seq"]: p.get("from") for p in scoped}
+    closed = {w.get("id") for w in workers if w.get("status") == "closed"}
+
+    def settles(p: dict[str, Any], ask: dict[str, Any]) -> bool:
+        if p["seq"] <= ask["seq"]:
+            return False
+        if p.get("from") == ask["from"]:
+            return p.get("kind") == "done"
+        ref = p.get("reply_to") or 0
+        return (p.get("from") == ROUTER and p.get("kind") in ("answer", "ruling")
+                and ref >= ask["seq"] and author.get(ref) == ask["from"])
+
+    return [{"seq": a["seq"], "from": a.get("from"), "text": _first_line(a.get("text"))} for a in scoped
+            if a.get("kind") == "ask" and a.get("from") != ROUTER and a["from"] not in closed
+            and not any(settles(p, a) for p in scoped)]
 
 
 def recent_rulings(posts: list[dict[str, Any]], stage: str, attempt: int, limit: int = 3) -> list[dict[str, Any]]:
@@ -125,7 +129,7 @@ def stage_light(rec: dict[str, Any], workers: list[dict[str, Any]], posts: list[
     stopped = stopped_status(rec) or ""
     attempt = int(rec.get("attempt", 1))
     objections = evaluate_objections(posts, stage, attempt)["unresolved"]
-    asks = unresolved_asks(posts, stage, attempt)
+    asks = unresolved_asks(posts, stage, attempt, workers)
     if stopped.startswith("halted") or any(o["requires_owner_ack"] for o in objections) or asks:
         return "owner"
     active = [w for w in workers if w.get("status") == "active"]
@@ -204,7 +208,7 @@ def project_row(store: Path, index: dict[str, dict[str, str]]) -> dict[str, Any]
             mine = [w for w in workers if w.get("stage") == name]
             attempt = int(rec.get("attempt", 1))
             light = stage_light(rec, mine, posts, name)
-            asks = unresolved_asks(posts, name, attempt)
+            asks = unresolved_asks(posts, name, attempt, mine)
             objs = evaluate_objections(posts, name, attempt)["unresolved"]
             s_updated = stage_last_update(rec, mine, posts, name)
             stages.append({
