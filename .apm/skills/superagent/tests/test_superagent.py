@@ -26,7 +26,7 @@ from sa.adaptors.hc_adaptor import HcAdaptor  # noqa: E402
 from sa.ade import ensure_watcher, is_router_live, notify, watcher_name  # noqa: E402
 from sa.board import cli_cmd, notice_text, post_message  # noqa: E402
 from sa.hooks import stop_decision  # noqa: E402
-from sa.overview import collect, format_row, repo_index  # noqa: E402
+from sa.overview import collect, format_row, repo_index, unresolved_asks  # noqa: E402
 from sa.screen import detect_interactive_block  # noqa: E402
 from sa.stage import check_scope, glob_regex  # noqa: E402
 from sa.store import (SCRIPT, Repo, default_home, iso_str, parse_iso, parse_remote_key, repo_key,  # noqa: E402
@@ -51,7 +51,7 @@ class Base(unittest.TestCase):
         self.env = {k: os.environ.pop(k, None) for k in ("SUPERAGENT_HOME", "HC_TERMINAL_ID", "ORCA_TERMINAL_HANDLE",
                                                              "ORCA_AGENT_SESSION_ID")}
         os.environ["SUPERAGENT_HOME"] = str(self.home)
-        # A worker or router ref can name a live hc terminal on this machine (the Router's own); tests never type into one.
+        # A worker or router ref can name a live hc terminal on this machine (the Coordinator's own); tests never type into one.
         hc_send = mock.patch("sa.adaptors.hc_adaptor.HcAdaptor.send", return_value={"sent": False, "stderr": "hc send disabled in tests"})
         hc_send.start()
         self.addCleanup(hc_send.stop)
@@ -157,7 +157,7 @@ class Board(Base):
             self.repo.save_members(m)
         res = ensure_watcher(self.repo, dry_run=True)
         self.assertTrue(res["started"])
-        # Orca takes mail only from its own terminals, so the loop for an Orca Router runs in one.
+        # Orca takes mail only from its own terminals, so the loop for an Orca Coordinator runs in one.
         self.assertEqual(res["command"][1:3], ["terminal", "create"])
         script = res["command"][res["command"].index("--command") + 1]
         self.assertIn("--loop", script)
@@ -272,7 +272,7 @@ class NoticeReconcile(Base):
 
         def fake(ade, ref, text, dry_run=False, **_):
             refs.append(ref)
-            if ref == "w1":  # the nudge runs outside the lock; the Router reads meanwhile
+            if ref == "w1":  # the nudge runs outside the lock; the Coordinator reads meanwhile
                 self.run_cli("read", "--as", "router")
             return {"sent": True}
 
@@ -317,7 +317,7 @@ class NoticeReconcile(Base):
         self.tick("2026-01-01T00:11:00Z", self.HANG)  # no push channel: notify refuses, cursor stays
         seq = self.repo.read_board()[-1]["seq"]
         self.assertLess(self.notified(), seq)
-        self.set_router("hc", "t-test-router")  # as `init` reconnecting the Router would
+        self.set_router("hc", "t-test-router")  # as `init` reconnecting the Coordinator would
         with mock.patch("sa.watch.notify", wraps=notify) as m:
             self.tick("2026-01-01T00:12:00Z", self.HANG)
         self.assertIn(f"#{seq} watch → router (alert)", m.call_args.args[2])
@@ -347,7 +347,7 @@ class NoticeReconcile(Base):
         def deliver(ade, ref, text, dry_run=False, **_):
             with mock.patch("sa.board.notify", return_value=BLOCKED):
                 post_message(self.repo, "w1", ["router"], "note", "late")
-            if close:  # the Router closes w1 without reading: only the late post is left to keep the watcher up
+            if close:  # the Coordinator closes w1 without reading: only the late post is left to keep the watcher up
                 self.close_w1()
             return {"sent": True}
 
@@ -424,7 +424,7 @@ class NoticeReconcile(Base):
         self.assertEqual([(p["to"], p["sent"]) for p in self.pushes()], [("router", False), ("w1", True)])
 
     def test_deferred_router_push_is_forced_once_overdue(self) -> None:
-        # A Router idle at its prompt with a Monitor running reports `working` (seen on the live Router, t4n).
+        # A Coordinator idle at its prompt with a Monitor running reports `working` (seen on the live Coordinator, t4n).
         with mock.patch("sa.board.notify", return_value={"sent": False, "reason": "target working; left for watch"}):
             t0 = parse_iso(post_message(self.repo, "w1", ["router"], "ask", "?")["post"]["time"])
             at = lambda sec: iso_str(t0 + timedelta(seconds=sec))  # noqa: E731
@@ -440,7 +440,7 @@ class NoticeReconcile(Base):
         self.assertEqual(self.notified(), self.repo.read_board()[-1]["seq"])
 
     def hc_dialog(self, kind: str, held_sec: int) -> tuple[list, dict]:
-        """hc as seen while the Router sits in a dialog; Esc moves it to working (the declined turn goes on)."""
+        """hc as seen while the Coordinator sits in a dialog; Esc moves it to working (the declined turn goes on)."""
         calls: list = []
         state = {"state": "blocked", "kind": kind}
 
@@ -476,7 +476,7 @@ class NoticeReconcile(Base):
         self.add_worker("w2")
         first = post_message(self.repo, "w1", ["router"], "ask", "a")["post"]
         self.assertNotIn("未讀", notice_text(self.repo, first, "router"))
-        post_message(self.repo, "router", ["w1"], "ruling", "r")  # the Router's own post is not unread to it
+        post_message(self.repo, "router", ["w1"], "ruling", "r")  # the Coordinator's own post is not unread to it
         self.assertNotIn("未讀", notice_text(self.repo, first, "router"))
         note = post_message(self.repo, "w2", ["w1"], "note", "n")["post"]  # addressed to a worker, still listed by `read --as router`
         self.assertIn("另有 1 則未讀", notice_text(self.repo, first, "router"))
@@ -755,7 +755,7 @@ class StopHook(Base):
         self.assertIn("--kind done", self.decide())
         self.assertIsNone(self.decide())  # same board state is blocked only once
         post_message(self.repo, "w1", ["router"], "ask", "A or B?", push=False)
-        self.assertIsNone(self.decide())  # waiting on the Router is a legal stop
+        self.assertIsNone(self.decide())  # waiting on the Coordinator is a legal stop
         post_message(self.repo, "router", ["w1"], "answer", "A", push=False)
         self.assertIn("read", self.decide())  # unread answer comes first
         self.run_cli("read", "--as", "w1")
@@ -800,7 +800,7 @@ class Adaptors(unittest.TestCase):
         self.assertEqual(orca.validate(None, "high"), "ORCA_EFFORT_NEEDS_MODEL")
         cmd = orca.launch(self.req(cli="agy", branch="feat/x")).command
         self.assertIn("antigravity", cmd)
-        # new-child nests under the Router's workspace (another repo); the project must own the new worktree.
+        # new-child nests under the Coordinator's workspace (another repo); the project must own the new worktree.
         self.assertNotIn("new-child", cmd)
         i = cmd.index("--worktree")
         self.assertEqual(cmd[i + 1:i + 6], ["new-top-level", "--repo", f"path:{Path('/p')}", "--name", "feat/x"])
@@ -823,7 +823,7 @@ ORCA_START = ('{"ok":true,"result":{"dispatchId":"ctx_3f7057003a90","taskId":"ta
 ORCA_REOPENED = ('{"ok":true,"result":{"delivery":"reopened","followUpOf":"ctx_3f7057003a90","dispatchId":"ctx_1ddae5c2bb1d",'
                  '"state":"ready","agent":"claude","terminal":"structworker_1cdd"}}')
 ORCA_SENT = '{"ok":true,"result":{"messageId":"msg_a785f8025f94"}}'
-# Captured from Orca 1.4.295: `orchestration send` run by a supervised worker to its Router's terminal handle.
+# Captured from Orca 1.4.295: `orchestration send` run by a supervised worker to its Coordinator's terminal handle.
 ORCA_TASK_NOTE = ('{"ok":true,"result":{"recordedOnTask":"task_b8e133c3b525","dispatchId":"ctx_04431bfe4af6",'
                   '"next":"Recorded as passive progress note on task task_b8e133c3b525; NOT delivered as mail"}}')
 
@@ -1018,7 +1018,7 @@ class RulingsAndObjections(Base):
         report.write_text("ok\nIMPL DONE\n")
         (self.repo.stage_dir("s1") / "logs" / "test.log").write_text("ok\nexit=0\n")
 
-        # Router posts a ruling (#1), w1 asks an unrelated question (#2), w1 objects to #1 (#3).
+        # Coordinator posts a ruling (#1), w1 asks an unrelated question (#2), w1 objects to #1 (#3).
         r_res = post_message(self.repo, "router", ["w1"], "ruling", "駁回 P2", stage="s1", push=False)
         rseq = r_res["post"]["seq"]
         ask_res = post_message(self.repo, "w1", ["router"], "ask", "路徑?", push=False)
@@ -1031,7 +1031,7 @@ class RulingsAndObjections(Base):
         self.assertEqual(code, 1)
         self.assertFalse(self.check_by_name(res, "unresolved_objections")["pass"])
 
-        # Router resolves first-level objection with --reply-to oseq.
+        # Coordinator resolves first-level objection with --reply-to oseq.
         ans_out = Path(self.tmp.name) / "ans.json"
         self.assertEqual(
             self.run_cli("post", "--as", "router", "--to", "w1", "--kind", "answer", "--reply-to", str(oseq),
@@ -1042,7 +1042,7 @@ class RulingsAndObjections(Base):
         code, res = self.gate(report)
         self.assertEqual(code, 0)
 
-        # Re-objection (replying to Router's answer) escalates: Router cannot self-close without --owner-ack.
+        # Re-objection (replying to Coordinator's answer) escalates: Coordinator cannot self-close without --owner-ack.
         reobj_res = post_message(self.repo, "w1", ["router"], "objection", "再異議：仍會失效", reply_to=ans_seq, push=False)
         reseq = reobj_res["post"]["seq"]
         err_out = Path(self.tmp.name) / "err.json"
@@ -1135,7 +1135,7 @@ class RulingsAndObjections(Base):
         self.assertEqual(code, 1)
         self.assertFalse(self.check_by_name(res, "unaddressed_fail_reviews")["pass"])
 
-        # Router sends targeted ruling to ready reviewer -> reactivates it and blocks gate on pending_ruling_acks.
+        # Coordinator sends targeted ruling to ready reviewer -> reactivates it and blocks gate on pending_ruling_acks.
         rout = Path(self.tmp.name) / "r.json"
         self.assertEqual(
             self.run_cli("post", "--as", "router", "--to", "rev-s1", "--kind", "ruling",
@@ -1250,7 +1250,7 @@ class RulingsAndObjections(Base):
         ans_seq = post_message(self.repo, "router", ["w1"], "answer", "用 A", reply_to=ask_seq, push=False)["post"]["seq"]
         obj_seq = post_message(self.repo, "w1", ["router"], "objection", "A 會破壞既有契約", reply_to=ans_seq, push=False)["post"]["seq"]
 
-        # First objection against a normal ask-answer must be resolvable by Router without --owner-ack.
+        # First objection against a normal ask-answer must be resolvable by Coordinator without --owner-ack.
         ans2_out = Path(self.tmp.name) / "ans2.json"
         self.assertEqual(
             self.run_cli("post", "--as", "router", "--to", "w1", "--kind", "answer",
@@ -1259,7 +1259,7 @@ class RulingsAndObjections(Base):
         )
         ans2_seq = json.loads(ans2_out.read_text(encoding="utf-8"))["post"]["seq"]
 
-        # Only objecting again to Router's answer-to-objection escalates as re_objection.
+        # Only objecting again to Coordinator's answer-to-objection escalates as re_objection.
         reobj_seq = post_message(self.repo, "w1", ["router"], "objection", "再異議", reply_to=ans2_seq, push=False)["post"]["seq"]
         self.assertEqual(
             self.run_cli("post", "--as", "router", "--to", "w1", "--kind", "answer",
@@ -1504,7 +1504,7 @@ class BoardOrca(Base):
             m = self.repo.load_members()
             m["router"]["ref"] = "structworker_1"
             self.repo.save_members(m)
-        self.assertRegex(self.board()[0], r"Router.*可能也列在")
+        self.assertRegex(self.board()[0], r"Coordinator.*可能也列在")
         calls = {" ".join(ln.split()[:2]) for ln in (self.bin / "calls.log").read_text(encoding="utf-8").splitlines()}
         # read-only queries only
         self.assertEqual(calls, {"worktree ps", "agent list", "terminal list", "orchestration worker-show"})
@@ -1635,7 +1635,7 @@ class BoardOrca(Base):
                           "orca_session_id:s-gone": ("disconnected", "D:/wt/hidden")})
         self.assertRegex(text, r"看到 3 個 session（在線 1、斷線 1、狀態不明 1），其中 3 個沒對上")
         self.assertRegex(text, r"claude \| working \| 在線 \| .*title s-hidden.*D:/wt/hidden")
-        # The Router's own ref is a terminal handle, which `agent list` does not carry.
+        # The Coordinator's own ref is a terminal handle, which `agent list` does not carry.
         with self.repo.lock():
             m = self.repo.load_members()
             m["router"].update(ade="orca", ref="term_s-hidden")
@@ -1650,7 +1650,7 @@ class BoardOrca(Base):
             self.assertIn(f"{len(unregistered)} 個沒對上 superagent 的登記，{len(unverified)} 個無法確認是否已登記", text)
             for sid in unverified:
                 self.assertRegex(text, rf"orca_session_id:{sid} \| 無法確認是否已登記")
-            self.assertRegex(text, r"注意：對不出 Router 是哪個 session")
+            self.assertRegex(text, r"注意：對不出 Coordinator 是哪個 session")
 
         def set_router(ref: str) -> None:
             with self.repo.lock():
@@ -1661,18 +1661,18 @@ class BoardOrca(Base):
         self.ps(self.workspace(self.proj))
         self.listing("agent", self.listed_agent("s-router", "r1::D:/wt/hidden"), self.listed_agent("s-other", "r1::D:/wt/hidden"))
         other = self.listed_terminal("s-other", "r1::D:/wt/hidden")
-        # The Router in a hidden worktree is matched only through `terminal list`: first it fails, then it leaves the Router out.
+        # The Coordinator in a hidden worktree is matched only through `terminal list`: first it fails, then it leaves the Coordinator out.
         set_router("term_s-router")
         self.reply("terminal list", "", exit=1)
         self.assert_unknown("結束碼 1")
         self.assertNotIn("s-router", self.board()[0])
         self.listing("terminal", other)
         assert_split(["s-other"], ["s-router"])
-        # A chat Router is registered by its session id, which `agent list` does carry.
+        # A chat Coordinator is registered by its session id, which `agent list` does carry.
         set_router("orca_session_id:s-router")
         orca = self.board()[1]
         self.assertEqual(([s["session"] for s in orca["unregistered"]], orca["unverified"]), (["orca_session_id:s-other"], []))
-        # An Orca chat has no terminal, so a session that has one is not the Router.
+        # An Orca chat has no terminal, so a session that has one is not the Coordinator.
         set_router("structworker_1")
         assert_split(["s-other"], ["s-router"])
 
@@ -1759,7 +1759,7 @@ class BoardOrca(Base):
                 self.assertEqual(orca["unregistered"], [])
                 self.assertEqual([s["session"] for s in orca["unverified"]], ["orca_session_id:s-w1"])
                 self.assertRegex(text, r"0 個沒對上.*1 個無法確認是否已登記")
-                self.assertRegex(text, r"注意：對不出已登記的 worker w1 是哪個 session.*可能也列在")
+                self.assertRegex(text, r"注意：對不出已登記的 member w1 是哪個 session.*可能也列在")
 
     def test_partial_answers_are_marked(self) -> None:
         self.ps(self.workspace(Path(self.tmp.name) / "other", orca_agent("s-other")))
@@ -2597,7 +2597,7 @@ class OrcaWatcher(Base):
                 self.assertEqual(ensure_watcher(self.repo)["reason"], "already running")
         self.assertEqual(run.call_count, 1)
         self.assertEqual(self.repo.load_members()["watcher"]["ref"], "term_w")
-        # The Router's handle is never lent to the watcher: it sends as its own terminal.
+        # The Coordinator's handle is never lent to the watcher: it sends as its own terminal.
         self.assertNotIn("term_router", " ".join(run.call_args.args[0]))
 
     def test_leftover_hc_watcher_is_stopped(self) -> None:
@@ -2754,6 +2754,25 @@ class Overview(Base):
             self.assertEqual(main(["overview", "--json", "--output", str(out)]), 0)
         self.assertEqual(json.loads(out.read_text(encoding="utf-8"))["projects"][0]["key"], "own-demo")
 
+
+    def test_ask_stops_waiting_once_answered_reported_or_closed(self) -> None:
+        def post(seq: int, frm: str, kind: str, reply_to: int | None = None) -> dict:
+            return {"seq": seq, "from": frm, "kind": kind, "text": "?", "stage": "s1", "attempt": 1, "reply_to": reply_to}
+
+        ask, live, closed = post(1, "w1", "ask"), [{"id": "w1", "status": "active"}], [{"id": "w1", "status": "closed"}]
+        for name, workers, later, waiting in [
+            ("no reply", live, [], True),
+            ("answered", live, [post(2, "router", "answer", 1)], False),
+            ("answered through the worker's later post", live, [post(2, "w1", "note"), post(3, "router", "answer", 2)], False),
+            ("answer to another worker", live, [post(2, "w2", "note"), post(3, "router", "answer", 2)], True),
+            ("answer to the worker's earlier post", live, [post(3, "router", "answer", 0)], True),
+            ("broadcast ruling", live, [post(2, "router", "ruling")], True),
+            ("worker reported", live, [post(2, "w1", "done")], False),
+            ("worker closed", closed, [], False),
+        ]:
+            with self.subTest(name):
+                found = unresolved_asks([post(0, "w1", "note"), ask, *later], "s1", 1, workers)
+                self.assertEqual([a["seq"] for a in found], [1] if waiting else [])
 
     def test_unresolved_worker_ask_triggers_owner_light_and_next_summary(self) -> None:
         self.add_worker("w1")

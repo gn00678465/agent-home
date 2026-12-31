@@ -40,7 +40,7 @@ class HcAdaptor(Adaptor):
 
     def run_background(self, name: str, cwd: str, argv: list[str], *, label: str | None = None,
                        notify: bool = True) -> list[str]:
-        # --outlive-parent: without it the worker dies when the Router's terminal closes.
+        # --outlive-parent: without it the worker dies when the Coordinator's terminal closes.
         cmd = [self.bin() or "hc", "run", "--bg", "--name", name, "--cwd", cwd, "--outlive-parent"]
         cmd += [] if notify else ["--no-notify"]
         cmd += ["--label", label] if label else []
@@ -71,7 +71,7 @@ class HcAdaptor(Adaptor):
         dismissed = False
         if (dismiss_question_after is not None and st.get("state") == "blocked" and st.get("kind") == "question"
                 and time.time() - int(info.get("status_ms") or 0) / 1000 >= dismiss_question_after):
-            # Owner's choice: an open question refuses every push (a Router once sat in one for 12 hours while its
+            # Owner's choice: an open question refuses every push (a Coordinator once sat in one for 12 hours while its
             # worker's posts bounced), so Esc declines it. Permission dialogs are never touched.
             run_cmd([hbin, "keys", ref, "esc"], timeout=10.0)
             dismissed = True

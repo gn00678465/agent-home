@@ -37,7 +37,7 @@ uv run <superagent-skill>/scripts/superagent.py board --project <path> --all --o
 ```
 
 - `board` 沒有 `--json` 旗標，需透過 `--output <tmp-file>` 輸出 JSON（`<tmp-file>` 不可位於 `<home>/.superagent/` 內；無 `uv` 時改用 `python3`）。
-- 不手動掃描 `.superagent/` 目錄或猜測 **Worker** 狀態，以避免讀到過期或跨環境狀態。
+- 不手動掃描 `.superagent/` 目錄或猜測 **Member** 狀態，以避免讀到過期或跨環境狀態。
 
 依結束碼分流（**僅在 `exit 0` 時**，本次 `board` 輸出的 JSON 為唯一依據）：
 

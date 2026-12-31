@@ -154,9 +154,9 @@ def _alert(w: dict[str, Any], sig: str, now: datetime, wd: dict[str, Any]) -> tu
 
 
 def unnotified(members: dict[str, Any], posts: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Posts for the Router it has neither read nor been told about by a delivered notice.
+    """Posts for the Coordinator it has neither read nor been told about by a delivered notice.
 
-    Every notice to the Router carries its unread count, so a delivered one covers all seqs up to its own:
+    Every notice to the Coordinator carries its unread count, so a delivered one covers all seqs up to its own:
     last_notified_seq (advanced only on success) is the reconciliation cursor, and nothing else needs recording.
     """
     r = members.get("router") or {}
@@ -219,10 +219,10 @@ def watch_tick(repo: Repo, args: argparse.Namespace, *, fast_state: FastLoopStat
             if not w.get("done_seq"):
                 found, line = check_report_marker(Path(w["report_path"]), w.get("expected_marker"))
                 if found:
-                    # The worker finished but skipped `post`: report for it so the Router's single inbox stays the board.
+                    # The worker finished but skipped `post`: report for it so the Coordinator's single inbox stays the board.
                     marker_posts.append((
                         wid,
-                        f"(watch) 報告已有完成標記 `{line}`，但 worker 沒有 post。報告：{w['report_path']}",
+                        f"(watch) 報告已有完成標記 `{line}`，但 member 沒有 post。報告：{w['report_path']}",
                         _worker_identity(w),
                     ))
                     events.append({"worker_id": wid, "event": "MARKER_WITHOUT_POST", "tier": 0, "should_notify": True})
@@ -288,7 +288,7 @@ def watch_tick(repo: Repo, args: argparse.Namespace, *, fast_state: FastLoopStat
                            "suppressed_by_cooldown": supp, "stalled_seconds": stalled,
                            "incident_path": str(incident) if incident else None, **extra})
 
-        # A post for the Router that it has not read: push again once per seq (swarm monitor's "went to nobody").
+        # A post for the Coordinator that it has not read: push again once per seq (swarm monitor's "went to nobody").
         router = members.get("router") or {}
         posts = repo.read_board()
         pending = [p for p in posts if ROUTER in p.get("to", []) and p["seq"] > int(router.get("last_read_seq", 0))]
@@ -331,14 +331,14 @@ def watch_tick(repo: Repo, args: argparse.Namespace, *, fast_state: FastLoopStat
     for alert_stage, group in by_stage.items():
         body = "；".join(f"{e['worker_id']}:{e['event']}" + (f" {e['incident_path']}" if e.get("incident_path") else "") for e in group)
         sent.append(post_message(repo, WATCHER, [ROUTER], "alert", f"巡檢警報：{body}", stage=alert_stage, dry_run=bool(mock)))
-    # Re-check under the lock: the Router may have read during nudges or posts, and this tick's posts may have been refused.
+    # Re-check under the lock: the Coordinator may have read during nudges or posts, and this tick's posts may have been refused.
     with repo.lock():
         router = repo.load_members()["router"]
         backlog = unnotified({"router": router}, repo.read_board())
-    # A post this tick delivered to the Router carried the unread count; only then is a reminder redundant.
+    # A post this tick delivered to the Coordinator carried the unread count; only then is a reminder redundant.
     delivered = any((p.get("notified") or {}).get(ROUTER, {}).get("sent") for p in sent)
     # Claude Code also reports `working` while idle at its prompt with a background task (a Monitor), so a deferral
-    # ends once the oldest post has waited state_stall_sec: a turn that long is rare, an idle Router must not wait forever.
+    # ends once the oldest post has waited state_stall_sec: a turn that long is rare, an idle Coordinator must not wait forever.
     overdue = bool(backlog) and (now - (parse_iso(backlog[0]["time"]) or now)).total_seconds() >= int(wd["state_stall_sec"])
     pushed = backlog and not delivered and notify(router.get("ade"), router.get("ref"), notice_text(repo, backlog[-1], ROUTER),
                                              dry_run=bool(mock), defer_busy=not overdue,
@@ -349,7 +349,7 @@ def watch_tick(repo: Repo, args: argparse.Namespace, *, fast_state: FastLoopStat
             fast_state.reset()
         else:
             fast_state.record_attempt(tuple(p["seq"] for p in backlog), time.monotonic())
-    # Decide sleep from one locked read taken after every unlocked action: a post for the Router comes from an active or
+    # Decide sleep from one locked read taken after every unlocked action: a post for the Coordinator comes from an active or
     # ready worker or from watch, and stays unnotified until a push succeeds, so this read sees either its sender or the post.
     with repo.lock():
         members = repo.load_members()
@@ -421,7 +421,7 @@ def watch_fast_tick(repo: Repo, args: argparse.Namespace, *,
                     continue
                 marker_posts.append((
                     wid,
-                    f"(watch) 報告已有完成標記 `{line}`，但 worker 沒有 post。報告：{w['report_path']}",
+                    f"(watch) 報告已有完成標記 `{line}`，但 member 沒有 post。報告：{w['report_path']}",
                     _worker_identity(w),
                 ))
                 events.append({"worker_id": wid, "event": "MARKER_WITHOUT_POST", "tier": 0, "should_notify": True})
@@ -462,7 +462,7 @@ def watch_fast_tick(repo: Repo, args: argparse.Namespace, *,
         can_push = bool(adaptor and adaptor.can_push and router.get("ref"))
         overdue = (now - (parse_iso(backlog[0]["time"]) or now)).total_seconds() >= int(wd["state_stall_sec"])
         if attempted_by_post and not overdue:
-            # post_message just tried to push to the Router and was deferred; start retry cooldown.
+            # post_message just tried to push to the Coordinator and was deferred; start retry cooldown.
             state_tracker.record_attempt(backlog_seqs, mono)
         elif can_push and state_tracker.should_attempt(backlog_seqs, mono, retry_cooldown):
             attempted_push = True

@@ -36,13 +36,13 @@ First, output these 5 sections clearly:
 
 ## Stop Gate
 
-Stop immediately after presenting the 5 sections and wait for explicit **Owner** approval — even when a **Router** loads this skill file directly.
+Stop immediately after presenting the 5 sections and wait for explicit **Owner** approval — even when a **Coordinator** loads this skill file directly.
 
-- On rejection or requested revision: do **not** write any `brief.md`, edit code, or dispatch any Worker. Revise the proposal and stop at this Stop Gate again for Owner approval.
+- On rejection or requested revision: do **not** write any `brief.md`, edit code, or dispatch any Member. Revise the proposal and stop at this Stop Gate again for Owner approval.
 
 ## After Approval
 
 Both paths preserve the **Stop Gate** above. Once the **Owner** explicitly approves:
 
-- **Standalone (no `superagent-pstack` Router)**: Execute the approved **Rewritten Prompt** in the current session under existing permissions.
-- **Loaded by a `superagent-pstack` Router**: Hand the approved **Objective** (Hard Invariants + Proof Bar) back to `superagent-pstack` so the Router slices **only each Stage's relevant portion** into that Stage's `brief.md` **Mandate** section, preserving each Stage's `scope` block unchanged without bypassing `superagent` Intake.
+- **Standalone (no `superagent-pstack` Coordinator)**: Execute the approved **Rewritten Prompt** in the current session under existing permissions.
+- **Loaded by a `superagent-pstack` Coordinator**: Hand the approved **Objective** (Hard Invariants + Proof Bar) back to `superagent-pstack` so the Coordinator slices **only each Stage's relevant portion** into that Stage's `brief.md` **Mandate** section, preserving each Stage's `scope` block unchanged without bypassing `superagent` Intake.

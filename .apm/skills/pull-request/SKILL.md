@@ -1,6 +1,6 @@
 ---
 name: pull-request
-description: 建立與修改 GitHub Pull Request 的唯一流程，也負責為 repo 建立 PR 模板（.github/pull_request_template.md）。以任何方式建立或修改 PR 之前都必須先載入本 skill：`gh pr create`／`gh pr edit`／`gh api`、GitHub MCP 工具（如 create_pull_request、update_pull_request）或其他 GitHub API 工具皆同。適用於所有來源：使用者直接要求（開 PR、create PR、「commit -> push -> pr」、把內容補到 PR 內文、更新 PR 描述/標題/標籤/審核者、建立 PR 模板）、其他 skill 或工作流程中的「開 PR」步驟（含 superagent Router），以及 agent 在任務結尾自行決定開 PR。也用於查看 PR 狀態或 CI 結果。自動偵測預設分支、檢查未提交變更、分析 commit 與 diff，產生符合 Conventional Commits 規範的標題，依 PR 規模選擇精簡版或完整版模板；repo 已有 PR 模板時沿用其段落。支援中英文切換（含 english / 英文 / 用英語 等關鍵字）。不適用於純 git push、git merge、PR code review（由獨立 review skill 處理）或非 GitHub 平台。
+description: 建立與修改 GitHub Pull Request 的唯一流程，也負責為 repo 建立 PR 模板（.github/pull_request_template.md）。以任何方式建立或修改 PR 之前都必須先載入本 skill：`gh pr create`／`gh pr edit`／`gh api`、GitHub MCP 工具（如 create_pull_request、update_pull_request）或其他 GitHub API 工具皆同。適用於所有來源：使用者直接要求（開 PR、create PR、「commit -> push -> pr」、把內容補到 PR 內文、更新 PR 描述/標題/標籤/審核者、建立 PR 模板）、其他 skill 或工作流程中的「開 PR」步驟（含 superagent Coordinator），以及 agent 在任務結尾自行決定開 PR。也用於查看 PR 狀態或 CI 結果。自動偵測預設分支、檢查未提交變更、分析 commit 與 diff，產生符合 Conventional Commits 規範的標題，依 PR 規模選擇精簡版或完整版模板；repo 已有 PR 模板時沿用其段落。支援中英文切換（含 english / 英文 / 用英語 等關鍵字）。不適用於純 git push、git merge、PR code review（由獨立 review skill 處理）或非 GitHub 平台。
 ---
 
 # GitHub Pull Request
@@ -17,9 +17,9 @@ description: 建立與修改 GitHub Pull Request 的唯一流程，也負責為 
 
 在 `superagent` 多階段交付流程中使用本 skill 時，套用以下規則：
 
-1. **執行者與時機**：僅由 **Router** 在 **Stage Workspace**（PR head = Stage 分支）執行，且須在 **Verify Gate** 通過並取得 **Owner** 的 **Red-Line Approval** 之後。
+1. **執行者與時機**：僅由 **Coordinator** 在 **Stage Workspace**（PR head = Stage 分支）執行，且須在 **Verify Gate** 通過並取得 **Owner** 的 **Red-Line Approval** 之後。
 2. **不做的事**：
-   - **Worker** 不呼叫 `pull-request`（對外發佈由 Router 統一把關）。
+   - **Member** 不呼叫 `pull-request`（對外發佈由 Coordinator 統一把關）。
    - 建立 PR 時不觸發 **Stage Closure**（`stage-close`）；保留 **Workspace** 直到 PR 已 `MERGED`（見 agent-home `AGENTS.md`「工作規則」第 2 條）。
 3. **不需開 PR 時**：跳過 `pull-request`，直接進入 **Delivery Verdict**（`done-or-not`）。
 4. **推送／開 PR 前核對**（任一不符即停止，不推送、不開 PR）：

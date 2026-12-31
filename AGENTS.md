@@ -41,6 +41,6 @@ repo 清單、本機路徑與 remote 都在 `repos.local.md`（不進版控，�
    1. superagent 的 stage 執行 `stage-close`；其他 linked worktree 用 `git -C <主目錄> worktree remove <路徑>` 移除。
    2. 主目錄切回 main 並快轉：`git -C <path> switch main`，再 `git -C <path> pull --ff-only`。
    3. 刪除本機已合併的分支：`git -C <path> branch -d <branch>`。squash 或 rebase 合併讓 `-d` 拒絕時，確認 PR 狀態是 `MERGED` 再用 `-D`。
-   4. 刪除測試留下的暫存目錄和 worker scratchpad，關掉用完的終端機。
+   4. 刪除測試留下的暫存目錄和 member scratchpad，關掉用完的終端機。
 3. commit 一律實際呼叫 `commit` skill，開 PR 一律實際呼叫 `pull-request` skill。回報時說明有呼叫哪個 skill。
 4. UI 修改要用 ego-lite（`ego-browser` skill）或 agent-desktop 實際跑過畫面和流程，再回報完成。

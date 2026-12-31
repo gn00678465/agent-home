@@ -14,10 +14,19 @@ Report anything missing before drawing:
 
 ## Flow Map (`總覽.canvas`)
 1. List pages, entry points, and access rules from the spec or running app. Draw no edge for an unknown transition; list it as a question at handoff.
-2. Add one card per page and one edge per user action, labeled with the action or condition (`按「登入」`, `未登入開啟需登入的頁面`). Put shared navigation and its access rules in one text card, with an edge to each page that has no other entry.
+2. Add one card per page and one edge per user action, labeled with the action or condition (`按「登入」`, `未登入開啟需登入的頁面`). Put the shell's navigation and access rules on its own card, with an edge to each page that has no other entry.
 3. Cards cover edges, so leave gaps wider than the edge labels (about 16px per CJK character).
 4. Draw pages in flow order. An action, role, or entry condition that changes what the same page shows becomes a `base-<state>.html`, linked on that page's board.
 5. Fill each card with a 1440×900 headless Chrome/Edge PNG from `previews/` and `狀態 / 畫布 / 內容 / 路由`, with `color` `"3"` (審核中). On Windows PowerShell, use `Start-Process -Wait` with a temporary `--user-data-dir` and `--no-sandbox`.
+
+## Shell
+Do this before the first `base` when the flow map has two or more pages.
+1. From the flow map, list what stays on screen while the content changes. That list is the shell; everything else belongs to a page.
+2. Write its markup once in `01-foundation/shell.js`, which inserts it around `<main>`. A page passes only its location and state, e.g. `<div class="shell" data-at="orders" data-case="offline">`. Put the `<script src>` before `<main>` so the shell paints first.
+3. Build `shell/` with a placeholder in `<main>`: each location highlighted, each global state, and the narrow-screen menu open. Add its card to `總覽.canvas`.
+4. Mark a page that has no shell (login, print) with `<html data-no-shell>`.
+
+Done when `python3 <skill>/scripts/check_shell.py <UI-Review>` prints `shell ok`. Run it again after building each page.
 
 ## Base
 - Create `feedback.md` for each page with its open questions under `## 未確認項目`.

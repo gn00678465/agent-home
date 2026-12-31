@@ -30,7 +30,7 @@ CLI_CHOICES = ["claude", "codex", "agy"]
 # "none" pins a model that has no effort setting (Orca rejects any effort for claude haiku); it is never passed on.
 EFFORT_CHOICES = ["none", "minimal", "low", "medium", "high", "xhigh", "max"]
 
-# Role names are free (the Router names them per task); a role is a worker id prefix, so keep it hc-safe.
+# Role names are free (the Coordinator names them per task); a role is a worker id prefix, so keep it hc-safe.
 ROLE_NAME_RE = re.compile(r"[a-z0-9][a-z0-9_-]{0,23}")
 ROLE_KINDS = ["write", "review"]
 

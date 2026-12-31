@@ -8,7 +8,7 @@ from .native_adaptor import NativeAdaptor
 from .orca_adaptor import OrcaAdaptor
 
 ADAPTORS: dict[str, Adaptor] = {a.name: a for a in (HcAdaptor(), OrcaAdaptor(), NativeAdaptor())}
-# init asks each ADE in this order whether the Router runs on it.
+# init asks each ADE in this order whether the Coordinator runs on it.
 ROUTER_ORDER = ("hc", "orca")
 
 

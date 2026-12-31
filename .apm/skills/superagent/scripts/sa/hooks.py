@@ -49,7 +49,7 @@ def stop_decision(repo: Repo, wid: str) -> str | None:
     report = w.get("report_path", "<報告>")
     return ("[superagent] 你還沒在 board 回報。完成了就執行："
             f"{cli_cmd('post', repo, '--as', wid, '--to', ROUTER, '--kind', 'done', '--file', report)}；"
-            f"需要 Router 決定就用 --kind ask，要反駁裁定或設計就用 --kind objection，然後再結束。")
+            f"需要 Coordinator 決定就用 --kind ask，要反駁裁定或設計就用 --kind objection，然後再結束。")
 
 
 def cmd_hook_stop(args: argparse.Namespace) -> int:

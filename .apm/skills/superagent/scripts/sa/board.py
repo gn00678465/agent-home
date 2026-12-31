@@ -27,7 +27,7 @@ NOT_CHECKED = ["hc 管理的終端機", "直接開的終端機或 IDE", "其他�
 
 
 class EscalationRequiredError(Exception):
-    """Raised when the Router attempts to self-close an escalated objection without Owner acknowledgement."""
+    """Raised when the Coordinator attempts to self-close an escalated objection without Owner acknowledgement."""
 
     def __init__(self, seq: int, reason: str, message: str):
         super().__init__(message)
@@ -52,7 +52,7 @@ def follow_new_refs(members: dict[str, Any], results: dict[str, dict[str, Any]])
 
 
 def cli_cmd(sub: str, repo: Repo, *rest: str) -> str:
-    """The exact command line a worker or the Router runs; absolute paths so any cwd works."""
+    """The exact command line a worker or the Coordinator runs; absolute paths so any cwd works."""
     parts = [*home_env_argv(), *runner_argv(), str(SCRIPT), sub, "--project", str(repo.project), *rest]
     return " ".join(_shq(p) for p in parts)
 
@@ -67,7 +67,7 @@ def notice_text(repo: Repo, post: dict[str, Any], reader: str) -> str:
     to_label = ",".join(post["to"]) if post.get("to") else "(stage)"
     more = ""
     if reader == ROUTER:
-        # watch reconciles on this: a delivered notice must cover every earlier post the Router has not read.
+        # watch reconciles on this: a delivered notice must cover every earlier post the Coordinator has not read.
         last_read = int((repo.load_members().get("router") or {}).get("last_read_seq", 0))
         n = sum(1 for p in repo.read_board() if p["seq"] > last_read and p["from"] != ROUTER and p["seq"] != post["seq"])
         more = f"（另有 {n} 則未讀）" if n else ""
@@ -82,7 +82,7 @@ def _same_scope(post: dict[str, Any], stage: str | None, attempt: int) -> bool:
 
 
 def is_escalated_objection(posts: list[dict[str, Any]], obj: dict[str, Any]) -> tuple[bool, str | None]:
-    """An objection cannot be self-closed by the Router if it is a re-objection or backed by 2+ distinct workers."""
+    """An objection cannot be self-closed by the Coordinator if it is a re-objection or backed by 2+ distinct workers."""
     by_seq = {p["seq"]: p for p in posts}
     ref = obj.get("reply_to")
     if ref is not None:
@@ -263,7 +263,7 @@ def post_message(repo: Repo, sender: str, to: list[str], kind: str, text: str, *
         if sender not in known and sender != WATCHER:
             raise ValueError(f"unknown sender: {sender}")
 
-        # Prevent Router from self-closing an escalated objection without Owner acknowledgement.
+        # Prevent Coordinator from self-closing an escalated objection without Owner acknowledgement.
         if sender == ROUTER and kind in ("answer", "ruling") and reply_to is not None:
             target = by_seq[reply_to]
             if target.get("kind") == "objection" and not owner_ack:
@@ -272,7 +272,7 @@ def post_message(repo: Repo, sender: str, to: list[str], kind: str, text: str, *
                     raise EscalationRequiredError(
                         reply_to,
                         reason or "escalated",
-                        f"ESCALATION_REQUIRED: objection #{reply_to} ({reason}) cannot be closed by Router alone; "
+                        f"ESCALATION_REQUIRED: objection #{reply_to} ({reason}) cannot be closed by Coordinator alone; "
                         f"ask the Owner and resolve via `post --as router --to {target['from']} --kind ruling "
                         f"--reply-to {reply_to} --owner-ack \"<裁定>\"`.",
                     )
@@ -339,7 +339,7 @@ def post_message(repo: Repo, sender: str, to: list[str], kind: str, text: str, *
     if push:
         for name in to:
             ade, ref = member_endpoint(members, name)
-            # Only the Router defers: watch re-pushes its unnotified posts, while nothing re-pushes a worker's.
+            # Only the Coordinator defers: watch re-pushes its unnotified posts, while nothing re-pushes a worker's.
             results[name] = notify(ade, ref, notice_text(repo, post, name), dry_run=dry_run, defer_busy=name == ROUTER,
                                    repo=repo, to=name, seq=post["seq"])
         with repo.lock():
@@ -384,16 +384,16 @@ def worker_instructions(repo: Repo, wid: str, role: str, brief: Path, report: Pa
 
     return (
         f"# superagent worker「{wid}」\n\n"
-        f"你是 superagent 的 worker，角色 `{role}`（`{role_kind}`），專案 `{repo.project}`。\n"
+        f"你是 superagent 的 member，角色 `{role}`（`{role_kind}`），專案 `{repo.project}`。\n"
         f"{rulings_section}{review_note}\n"
         f"1. 讀 `{brief}` 並照做。\n"
         f"2. 完成後把報告寫到 `{report}`，再執行下面這行回報，只執行一次（會先在本地檢查標記、佔位符與既有日誌 `exit=`）：\n\n"
         f"   ```\n   {post_done}\n   ```\n\n"
-        f"3. 需要 Router 決定才能繼續時，執行下面這行，然後結束回合等待；收到通知後再讀回覆：\n\n"
+        f"3. 需要 Coordinator 決定才能繼續時，執行下面這行，然後結束回合等待；收到通知後再讀回覆：\n\n"
         f"   ```\n   {post_ask}\n   {read}\n   ```\n\n"
-        f"4. 反駁 Router 的裁定或 brief 設計時（針對特定 post 加 `--reply-to <seq>`，針對 brief 本身可省略 `--reply-to`）：\n\n"
+        f"4. 反駁 Coordinator 的裁定或 brief 設計時（針對特定 post 加 `--reply-to <seq>`，針對 brief 本身可省略 `--reply-to`）：\n\n"
         f"   ```\n   {post_obj}\n   ```\n\n"
-        f"5. 若完成後又收到 Router 的 `ruling` 通知，先 `read`，同意就回 `--kind note --reply-to <seq>`，不同意就回 `--kind objection --reply-to <seq>`：\n\n"
+        f"5. 若完成後又收到 Coordinator 的 `ruling` 通知，先 `read`，同意就回 `--kind note --reply-to <seq>`，不同意就回 `--kind objection --reply-to <seq>`：\n\n"
         f"   ```\n   {post_ack}\n   ```\n\n"
         f"6. 被通知有新訊息時，先執行 `read` 再繼續。不要直接對使用者說話；交接都經過這些指令。\n"
     )
@@ -517,7 +517,7 @@ def _orca_workspaces(project: Path, deadline: float) -> tuple[
 
     agents = [(r["path"], a) for r in rows for a in r["agents"]]
     seen = {_text(a.get(k)) for _, a in agents if isinstance(a, dict) for k in ("paneKey", "orcaSessionId")} - {None}
-    # `agent list` gives no address; without one a chat Router in a hidden worktree would not be recognised.
+    # `agent list` gives no address; without one a chat Coordinator in a hidden worktree would not be recognised.
     agents += [(path, {"address": f"orca_session_id:{a['orcaSessionId']}" if a.get("orcaSessionId") else None,
                        **a, "agentType": a.get("agent"), "conversationName": a.get("title")}) for a in listed
                if (path := place(a)) and not seen & {_text(a.get("paneKey")), _text(a.get("orcaSessionId"))}]
@@ -589,7 +589,7 @@ def orca_sessions(repo: Repo) -> tuple[dict[str, Any], list[str]]:
     router_lost = router.get("ade") == "orca" and router.get("ref") not in {
         *(_text(a.get("address")) for _, a in agents), *(_text(t.get("handle")) for _, t in terminals)}
     if router_lost:
-        notes.append("對不出 Router 是哪個 session，它可能也列在這裡")
+        notes.append("對不出 Coordinator 是哪個 session，它可能也列在這裡")
     worker_lost = False
     for w in (members.get("workers") or {}).values():
         if w.get("ade") != "orca" or w.get("status") == "closed":
@@ -597,12 +597,12 @@ def orca_sessions(repo: Repo) -> tuple[dict[str, Any], list[str]]:
         try:
             pane = _orca_worker_pane(str(w["backend_ref"]), deadline) if w.get("backend_ref") else None
         except RuntimeError as exc:
-            return failed(f"查不到已登記的 worker {w.get('id')} 是哪個 session：{exc}")
+            return failed(f"查不到已登記的 member {w.get('id')} 是哪個 session：{exc}")
         if pane:
             known.add(pane)
         else:
             worker_lost = True
-            notes.append(f"對不出已登記的 worker {w.get('id')} 是哪個 session，它可能也列在這裡")
+            notes.append(f"對不出已登記的 member {w.get('id')} 是哪個 session，它可能也列在這裡")
     loose = [{"title": " ".join(str(t.get("title") or "").split())[:80] or "（沒有標題）", "path": path,
               "session": _text(t.get("handle"))}
              for path, t in terminals
@@ -617,7 +617,7 @@ def orca_sessions(repo: Repo) -> tuple[dict[str, Any], list[str]]:
         handle = _text(by_pane.get(str(pane), {}).get("handle"))
         if known & {address, pane, handle}:
             continue
-        # A session whose own terminal handle is known was compared with the Router's; any other may be the Router.
+        # A session whose own terminal handle is known was compared with the Coordinator's; any other may be the Coordinator.
         unsure = worker_lost or (router_lost and not handle and not str(address).startswith("term_"))
         sid = f"orca_session_id:{a['orcaSessionId']}" if a.get("orcaSessionId") else None
         title = " ".join(str(a.get("conversationName") or a.get("taskTitle") or "").split())

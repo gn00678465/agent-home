@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Superagent: board-based Router-Worker orchestration over herdr-core, Orca or native subagents.
+"""Superagent: board-based Coordinator-Member orchestration over herdr-core, Orca or native subagents.
 
 Stdlib-only Python 3 (>= 3.10). Invoke via `python3` (preferred when >= 3.10) or `uv run --no-cache`:
     python3 <skill-dir>/scripts/superagent.py <subcommand> --project <repo> ...
@@ -36,7 +36,7 @@ if hasattr(sys.stderr, "reconfigure"):
 
 
 def build_parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(description="superagent: board-based Router-Worker orchestration")
+    p = argparse.ArgumentParser(description="superagent: board-based Coordinator-Member orchestration")
     sub = p.add_subparsers(dest="command", required=True)
 
     def add(name: str, func: Any, help_: str) -> argparse.ArgumentParser:
@@ -46,9 +46,9 @@ def build_parser() -> argparse.ArgumentParser:
         sp.set_defaults(func=func)
         return sp
 
-    sp = add("init", cmd_init, "Create or load .superagent/<repo>/ and attach the Router endpoint")
+    sp = add("init", cmd_init, "Create or load .superagent/<repo>/ and attach the Coordinator endpoint")
     sp.add_argument("--use-defaults", action="store_true", help="Create the config from defaults when none exists")
-    sp.add_argument("--takeover", action="store_true", help="Replace an existing live Router endpoint")
+    sp.add_argument("--takeover", action="store_true", help="Replace an existing live Coordinator endpoint")
 
     sp = add("stage-new", cmd_stage_new, "Create a stage folder and brief skeleton")
     sp.add_argument("--stage", required=True)
@@ -112,7 +112,7 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--now", help="Override UTC ISO timestamp (testing)")
     sp.add_argument("--mock-probe", help="Mock probe JSON (testing)")
 
-    sp = add("watch-start", cmd_watch_start, "Start the hc background watch loop if the Router is on hc")
+    sp = add("watch-start", cmd_watch_start, "Start the hc background watch loop if the Coordinator is on hc")
     sp.add_argument("--dry-run", action="store_true")
 
     sp = add("diagnose", cmd_diagnose, "Deep-inspect one worker (screen, logs, process tree)")
@@ -134,7 +134,7 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--ruling", required=True, help="The ruling_r<n>.md that failed this round")
     sp.add_argument("--owner-ack", help="Owner ruling to grant a single-round exception past max_review_rounds")
 
-    sp = add("board", cmd_board, "Summarize open stages, board head and Router unread")
+    sp = add("board", cmd_board, "Summarize open stages, board head and Coordinator unread")
     sp.add_argument("--stage", help="Also list this stage's workers and roles")
     sp.add_argument("--all", action="store_true", help="Also list archived stages")
 
