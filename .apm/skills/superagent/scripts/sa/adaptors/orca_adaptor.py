@@ -72,7 +72,7 @@ class OrcaAdaptor(Adaptor):
         return "ORCA_EFFORT_NEEDS_MODEL" if effort not in (None, "none") and not model else None
 
     def launch(self, req: LaunchRequest) -> LaunchPlan:
-        # new-child would nest under the Router's own workspace, which is another repo; the project must own the branch.
+        # new-child would nest under the Coordinator's own workspace, which is another repo; the project must own the branch.
         worktree = ["new-top-level", "--repo", f"path:{req.workdir}", "--name", req.branch] if req.branch \
             else [f"path:{req.workdir}"]
         cmd = self._cmd("worker-start") + ["--json", "--spec-file", str(req.prompt_file), "--worktree", *worktree,
@@ -100,7 +100,7 @@ class OrcaAdaptor(Adaptor):
              dismiss_question_after: float | None = None) -> dict[str, Any]:
         if not self.bin():
             return {"sent": False, "reason": "orca CLI not found"}
-        # A worker ref is a dispatch id (ctx_…); the Router's ORCA_TERMINAL_HANDLE (term_… or structworker_…) or chat
+        # A worker ref is a dispatch id (ctx_…); the Coordinator's ORCA_TERMINAL_HANDLE (term_… or structworker_…) or chat
         # session (orca_session_id:…) goes as-is. Orca refuses mail to a bot's chat without an explicit --type.
         to = f"dispatch:{ref}" if ref.startswith("ctx_") else ref
         res = run_cmd(self._cmd("send") + ["--to", to, "--type", "status", "--subject", "superagent", "--body", text, "--json"],

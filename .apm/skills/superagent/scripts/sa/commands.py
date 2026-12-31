@@ -35,7 +35,7 @@ def cmd_init(args: argparse.Namespace) -> int:
         cfg = repo.load_config()
         config_status = "existing"
     elif not args.use_defaults:
-        # The script cannot ask a person: hand the defaults to the Router, which asks the Owner and reruns.
+        # The script cannot ask a person: hand the defaults to the Coordinator, which asks the Owner and reruns.
         payload = {"initialized": False, "error_code": "CONFIG_MISSING", "config_path": str(repo.config),
                    "defaults_preview": {"kinds": DEFAULT_KINDS, "max_review_rounds": DEFAULT_MAX_REVIEW_ROUNDS,
                                         "max_stage_resets": DEFAULT_MAX_STAGE_RESETS,
@@ -75,11 +75,11 @@ def cmd_init(args: argparse.Namespace) -> int:
                 "detected_router": detected,
             }
             return emit(args, payload, [
-                f"Error [ROUTER_CONFLICT]: '{repo.key}' already has a live Router at {old_ade}:{old_ref} "
+                f"Error [ROUTER_CONFLICT]: '{repo.key}' already has a live Coordinator at {old_ade}:{old_ref} "
                 f"(attached_at={old_router.get('attached_at')}).",
                 "Re-run with --takeover to replace it.",
             ], exit_code=2)
-        # Re-running init re-attaches the Router: its terminal id changes after a restart.
+        # Re-running init re-attaches the Coordinator: its terminal id changes after a restart.
         router = {**(old_router or {"last_read_seq": 0, "last_notified_seq": 0, "last_alerted_seq": 0}),
                   **detected, "attached_at": iso_str(utc_now())}
         members["router"] = router
@@ -98,7 +98,7 @@ def cmd_init(args: argparse.Namespace) -> int:
                "router": router, "gitignore": ignore, "unpinned_roles": unpinned, "legacy_roles_moved": legacy_moved,
                "detected_tools": tools, "config": cfg}
     summary = [f"superagent '{repo.key}': config {config_status} at {repo.dir}",
-               f"Router endpoint: ade={router['ade']} ref={router.get('ref')}"
+               f"Coordinator endpoint: ade={router['ade']} ref={router.get('ref')}"
                + (" (no push: schedule `watch` and run `read --as router` yourself)" if router["ade"] == "none" else "")]
     if ignore.get("added"):
         summary.append(f"Added .superagent/ to {ignore['gitignore']}")
@@ -188,7 +188,7 @@ def default_review_brief_text(stage: str, stage_rec: dict[str, Any], project: Pa
         f"## 預設嚴重度與證據規則\n"
         f"- 本角色為**唯讀審查**：不可修改程式碼、不可執行 `git commit` / `git push`，僅能執行唯讀檢查與測試指令。\n"
         f"- 執行期行為缺陷須附可重跑指令或實機復現，靜態合約／資安違反附 `file:line`；未實跑臆測一律移除。\n"
-        f"- **P0（不可豁免，Router 文件規則）**：資安／授權破口、資料損毀、偽造驗收證據、削弱不變量或 PBT 作弊（濫用 `assume`／`try-catch` 吞錯）。\n"
+        f"- **P0（不可豁免，Coordinator 文件規則）**：資安／授權破口、資料損毀、偽造驗收證據、削弱不變量或 PBT 作弊（濫用 `assume`／`try-catch` 吞錯）。\n"
         f"- **P1（阻斷，`VERDICT: FAIL`）**：核心功能錯誤、規格違反、破壞性 UI 操作無確認、設計稿核心功能或狀態缺漏。\n"
         f"- **P2（應修，`VERDICT: FAIL`）**：邊界錯誤、關鍵路徑缺測試、靜默失敗、非核心視覺不符、操作後無回饋、焦點遺失（不得只因屬 UI 降級 P3）。\n"
         f"- **P3（非阻斷）**：風格建議、`Pre-existing` 歷史舊債。\n\n"
@@ -245,7 +245,7 @@ def cmd_dispatch(args: argparse.Namespace) -> int:
         return refuse_closed(args, args.stage)
     role_cfg = (stage_rec.get("roles") or {}).get(args.role)
     if role_cfg is None:
-        # Launch settings come from the stage's confirmed roles only, never from another stage or the Router's memory.
+        # Launch settings come from the stage's confirmed roles only, never from another stage or the Coordinator's memory.
         return emit(args, {"ok": False, "error_code": "ROLE_UNDEFINED", "role": args.role, "stage": args.stage,
                            "defined_roles": sorted(stage_rec.get("roles") or {})},
                     [f"Error: role '{args.role}' is not defined for stage '{args.stage}'; create it with "
@@ -259,7 +259,7 @@ def cmd_dispatch(args: argparse.Namespace) -> int:
             args,
             {"ok": False, "error_code": "NATIVE_REVIEW_FORBIDDEN", "role": args.role, "kind": "review", "ade": "native"},
             [f"Error [NATIVE_REVIEW_FORBIDDEN]: role '{args.role}' (kind=review) cannot dispatch on ade='native' "
-             "(native cannot receive ruling-ack pushes and shares the Router's vendor; use hc or orca)."],
+             "(native cannot receive ruling-ack pushes and shares the Coordinator's vendor; use hc or orca)."],
             exit_code=1,
         )
     override_diffs = {
@@ -662,7 +662,7 @@ def cmd_read(args: argparse.Namespace) -> int:
             return 1
         posts = repo.read_board()
         since = args.since if args.since is not None else int(rec.get("last_read_seq", 0))
-        # The Router sees every post, like the swarm coordinator; a worker sees what names it.
+        # The Coordinator sees every post, like the swarm coordinator; a worker sees what names it.
         mine = [p for p in posts if p["seq"] > since and (args.as_ == ROUTER or args.all or args.as_ in p.get("to", []))]
         head = posts[-1]["seq"] if posts else 0
         if not args.peek:
@@ -791,14 +791,14 @@ def cmd_set_role(args: argparse.Namespace) -> int:
                 args,
                 {"ok": False, "error_code": "NATIVE_REVIEW_FORBIDDEN", "role": args.role, "kind": kind, "ade": "native"},
                 [f"Error [NATIVE_REVIEW_FORBIDDEN]: role '{args.role}' (kind=review) cannot use ade='native' "
-                 "(native cannot receive ruling-ack pushes and shares the Router's vendor; use hc or orca)."],
+                 "(native cannot receive ruling-ack pushes and shares the Coordinator's vendor; use hc or orca)."],
                 exit_code=1,
             )
         if args.purpose is not None or (cur or {}).get("purpose"):
             entry["purpose"] = args.purpose if args.purpose is not None else cur["purpose"]
         inherited = sorted(k for k, v in given.items() if v is None and cur is None)
         if cur is None and not args.confirm:
-            # The script cannot ask a person: return the proposal so the Router asks the Owner, then reruns with --confirm.
+            # The script cannot ask a person: return the proposal so the Coordinator asks the Owner, then reruns with --confirm.
             return emit(args, {"ok": False, "error_code": "ROLE_CONFIRM_REQUIRED", "role": args.role, "proposal": entry,
                                "from_kind_defaults": inherited},
                         [f"Proposed role '{args.role}' ({kind}) for stage '{args.stage}': ade={entry['ade']} cli={entry['cli']} "

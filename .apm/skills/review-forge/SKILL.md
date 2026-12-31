@@ -14,7 +14,7 @@ scope → review → synthesize → vote → report → (Owner checks items) →
 ## Boundary (Standalone Review vs Loop Review)
 
 - **Start / Stop / Output**: Invoked explicitly for a **Standalone Review** of a frozen target. Writes all artifacts exclusively under `.review/<feature>/` and stops after `final-report.md` (or `summary.md`) until the **Owner** checks items for `fix`.
-- **No `superagent` Loop Review interference**: Never interfere with `superagent` **Loop Review**, never act as a Stage's `review` Worker, and never edit a retained Stage **Workspace** directly (see [Fix Routing](#fix-routing-retained-stage-workspace-check)).
+- **No `superagent` Loop Review interference**: Never interfere with `superagent` **Loop Review**, never act as a Stage's `review` Member, and never edit a retained Stage **Workspace** directly (see [Fix Routing](#fix-routing-retained-stage-workspace-check)).
 
 ## Commands
 
@@ -234,9 +234,9 @@ Before editing any file in `fix`, determine whether the target is a retained `su
 
 1. Run `uv run <superagent skill dir>/scripts/superagent.py board --project <target-project> --all --output <file>` (or `python3` without `uv`) to retrieve unclosed Stages, and confirm it queries the shared `.superagent/` store (`SUPERAGENT_HOME`).
 2. Run `git -C <target-project> worktree list --porcelain` and match every worktree entry against unclosed Stage Workspaces from `board` by **both repo root path and branch name** (never branch name alone, to prevent false matches on identically named branches in other repos; covers both `<target-project>/.worktree/<stage>` and Orca top-level worktrees outside `.worktree/`).
-3. **On `Missing config` (exit 1)**: do **not** treat it as an automatic standalone pass (a wrong `SUPERAGENT_HOME` or cross-machine setup also returns exit 1 / `Missing config`). Still inspect `git -C <target-project> worktree list --porcelain`; if a retained Stage Workspace cannot be ruled out (including `detached HEAD` or ambiguous linked worktrees), stop `fix` and ask **Router / Owner** to confirm. Only execute standalone `fix → verify` when confirmed standalone branch **and** Owner has checked the items.
-4. **Any other query failure or non-unique match**: stop `fix` immediately and ask **Router / Owner** to confirm.
-5. **Matched a retained Stage Workspace**: do **not** edit the Workspace directly. Hand the Owner-checked `RF` IDs back to the **Router** to write `ruling_r<n>.md` (referencing those `RF` IDs), dispatch via `next-round` (consumes a normal **Round**; if at the round limit, requires an Owner **Rule Exception** via `--owner-ack` for 1 extra Round), and re-run **Verify Gate**.
+3. **On `Missing config` (exit 1)**: do **not** treat it as an automatic standalone pass (a wrong `SUPERAGENT_HOME` or cross-machine setup also returns exit 1 / `Missing config`). Still inspect `git -C <target-project> worktree list --porcelain`; if a retained Stage Workspace cannot be ruled out (including `detached HEAD` or ambiguous linked worktrees), stop `fix` and ask **Coordinator / Owner** to confirm. Only execute standalone `fix → verify` when confirmed standalone branch **and** Owner has checked the items.
+4. **Any other query failure or non-unique match**: stop `fix` immediately and ask **Coordinator / Owner** to confirm.
+5. **Matched a retained Stage Workspace**: do **not** edit the Workspace directly. Hand the Owner-checked `RF` IDs back to the **Coordinator** to write `ruling_r<n>.md` (referencing those `RF` IDs), dispatch via `next-round` (consumes a normal **Round**; if at the round limit, requires an Owner **Rule Exception** via `--owner-ack` for 1 extra Round), and re-run **Verify Gate**.
 6. **Confirmed standalone branch (no retained Stage Workspace match, and Owner-checked items)**: execute `fix → verify` below, strictly limited to Owner-checked items.
 
 ### Standalone Fix Execution
@@ -294,7 +294,7 @@ A Review Forge workflow is complete only when:
 - every artifact is under `feature_dir`, and every JSON artifact validates;
 - every review and vote was made against the current `scope_sha256`;
 - checked items are the only fixed items;
-- retained Stage Workspaces are never edited directly (routed back to **Router** via `ruling_r<n>.md` + `next-round`);
+- retained Stage Workspaces are never edited directly (routed back to **Coordinator** via `ruling_r<n>.md` + `next-round`);
 - test evidence or a `test_blocked` rationale is recorded after fixes;
 - verification status claims only what its evidence shows;
 - process artifacts remain isolated from product code.

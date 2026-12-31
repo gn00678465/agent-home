@@ -154,7 +154,7 @@ def runner_argv() -> list[str]:
     """How workers, hooks and the watcher run this script.
 
     Prefer bare `python3` (>= 3.10) on PATH over `uv run --no-cache` for faster startup and zero uv cache overhead.
-    Never embed the Router's `sys.executable` absolute path (breaks codex sandbox workers). Fall back to
+    Never embed the Coordinator's `sys.executable` absolute path (breaks codex sandbox workers). Fall back to
     `uv run --no-cache` when `python3` is absent or < 3.10.
     """
     if _python3_meets_min((3, 10)):

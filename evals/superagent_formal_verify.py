@@ -342,7 +342,7 @@ def stage_next(s: StageState) -> Iterable[Transition]:
                 dataclasses.replace(s, live_workers=False, unresolved_obj=True),
             )
 
-    # 4. Router addresses FAIL review via ruling (requires reviewer ack)
+    # 4. Coordinator addresses FAIL review via ruling (requires reviewer ack)
     if s.unaddressed_fail:
         yield Transition(
             "router-ruling-on-fail",
@@ -364,7 +364,7 @@ def stage_next(s: StageState) -> Iterable[Transition]:
             dataclasses.replace(s, pending_ruling_ack=False, unresolved_obj=True),
         )
 
-    # 5. Router / Owner resolves objection
+    # 5. Coordinator / Owner resolves objection
     if s.unresolved_obj:
         yield Transition(
             "resolve-objection",
@@ -372,7 +372,7 @@ def stage_next(s: StageState) -> Iterable[Transition]:
             requires_owner=True,
         )
 
-    # 6. User-Visible Acceptance recorded by Router after real deployment
+    # 6. User-Visible Acceptance recorded by Coordinator after real deployment
     if s.user_visible and not s.acceptance_valid and not s.live_workers and not s.reservation:
         yield Transition(
             "record-acceptance(served_commit==HEAD)",

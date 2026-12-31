@@ -1,4 +1,4 @@
-"""native: the Router's own harness subagent; superagent only writes its prompt and records it."""
+"""native: the Coordinator's own harness subagent; superagent only writes its prompt and records it."""
 
 from __future__ import annotations
 
@@ -8,7 +8,7 @@ from .base import Adaptor, LaunchPlan, LaunchRequest
 class NativeAdaptor(Adaptor):
     name = "native"
     can_push = False
-    can_probe = False  # the harness tells the Router when its subagent ends
+    can_probe = False  # the harness tells the Coordinator when its subagent ends
     needs_pinned_model = False  # the subagent runs on the harness's own model
 
     def launch(self, req: LaunchRequest) -> LaunchPlan:

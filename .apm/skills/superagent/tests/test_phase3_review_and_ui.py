@@ -356,7 +356,7 @@ class Phase3UserVisibleStatesTests(Base):
         # Unaddressed FAIL -> blocked by unaddressed_fail_reviews
         self.assertEqual(self._gate("ui-ack", report, sha)[0], 1)
 
-        # Router sends targeted ruling and reviewer acknowledges -> PASS
+        # Coordinator sends targeted ruling and reviewer acknowledges -> PASS
         out_post = Path(self.tmp.name) / "ruling_post.json"
         self.assertEqual(
             self.run_cli("post", "--as", "router", "--to", "ui-review-ui-ack-r1", "--kind", "ruling",

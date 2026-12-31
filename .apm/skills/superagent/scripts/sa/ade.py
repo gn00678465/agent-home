@@ -1,4 +1,4 @@
-"""Routes Router detection, notices, probes and the watcher to the adaptor named by a member's `ade`."""
+"""Routes Coordinator detection, notices, probes and the watcher to the adaptor named by a member's `ade`."""
 
 from __future__ import annotations
 
@@ -15,7 +15,7 @@ from .store import SCRIPT, Repo, default_home, hc_name, home_env_argv, iso_str, 
 
 
 def detect_router() -> dict[str, Any]:
-    """Where the Router (whatever harness runs this skill) can be reached by push."""
+    """Where the Coordinator (whatever harness runs this skill) can be reached by push."""
     for name in ROUTER_ORDER:
         endpoint = ADAPTORS[name].detect_router()
         if endpoint:
@@ -24,7 +24,7 @@ def detect_router() -> dict[str, Any]:
 
 
 def is_router_live(ade: str | None, ref: str | None) -> bool:
-    """Return True only when the recorded Router terminal or chat is verifiably alive on its ADE."""
+    """Return True only when the recorded Coordinator terminal or chat is verifiably alive on its ADE."""
     if not ade or not ref or ade == "none":
         return False
     if ade == "hc":
@@ -72,9 +72,9 @@ def watcher_name(repo: Repo) -> str:
 
 
 def ensure_watcher(repo: Repo, dry_run: bool = False) -> dict[str, Any]:
-    """Run watch as a background loop so stalls need no LLM cron; alerts reach the Router over its own ADE.
+    """Run watch as a background loop so stalls need no LLM cron; alerts reach the Coordinator over its own ADE.
 
-    The loop is an hc terminal, except for a Router on Orca: Orca takes mail only from a process in an Orca terminal,
+    The loop is an hc terminal, except for a Coordinator on Orca: Orca takes mail only from a process in an Orca terminal,
     so hc workers cannot push to it and the watcher delivers their posts on its next tick.
     """
     hc, orca = ADAPTORS["hc"], ADAPTORS["orca"]
@@ -88,7 +88,7 @@ def ensure_watcher(repo: Repo, dry_run: bool = False) -> dict[str, Any]:
     if not dry_run and hc.bin() and hc.is_live(name):
         if not on_orca:
             return {"started": False, "reason": "already running", "name": name}
-        hc.stop(name)  # left over from an hc Router: it cannot reach this one
+        hc.stop(name)  # left over from an hc Coordinator: it cannot reach this one
     if on_orca:
         return _start_orca_watcher(repo, orca, name, dry_run)
     if not hc.bin() and not dry_run:

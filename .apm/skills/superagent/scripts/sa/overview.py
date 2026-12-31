@@ -49,7 +49,7 @@ def format_age(updated_iso: str | None, now: datetime | None = None) -> str:
 
 
 def unresolved_asks(posts: list[dict[str, Any]], stage: str, attempt: int, workers: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Worker `ask` posts still waiting: the Router has not replied to the ask or to that worker's later posts, and
+    """Worker `ask` posts still waiting: the Coordinator has not replied to the ask or to that worker's later posts, and
     the worker has neither reported `done` since nor been closed. A broadcast ruling answers nobody."""
     scoped = [p for p in posts if p.get("stage") == stage and int(p.get("attempt", 1)) == attempt]
     author = {p["seq"]: p.get("from") for p in scoped}
@@ -140,7 +140,7 @@ def stage_light(rec: dict[str, Any], workers: list[dict[str, Any]], posts: list[
         return "merge"
     if active:
         return "running"
-    # A ready worker has reported; the next move (verify-gate, review, close-worker) is the Router's.
+    # A ready worker has reported; the next move (verify-gate, review, close-worker) is the Coordinator's.
     return "review" if any(w.get("status") == "ready" for w in workers) else "idle"
 
 
@@ -155,7 +155,7 @@ def stage_next_summary(rec: dict[str, Any], light: str, asks: list[dict[str, Any
     if light == "owner":
         return stopped_status(rec) or "待 Owner 拍板"
     if light == "stuck":
-        return stopped_status(rec) or "worker 卡住，需 diagnose"
+        return stopped_status(rec) or "member 卡住，需 diagnose"
     if light == "merge":
         commit = (rec.get("last_gate") or {}).get("commit") or ""
         return f"待合併 {commit}".strip()

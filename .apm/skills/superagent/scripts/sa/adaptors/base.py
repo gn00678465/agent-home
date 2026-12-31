@@ -26,7 +26,7 @@ class LaunchRequest:
 
 @dataclass
 class LaunchPlan:
-    command: list[str] | None = None  # run by dispatch; None means the Router spawns it (native)
+    command: list[str] | None = None  # run by dispatch; None means the Coordinator spawns it (native)
     native_spawn: dict[str, Any] | None = None
     timeout: float = 20.0
 
@@ -43,7 +43,7 @@ class Adaptor:
         return None
 
     def detect_router(self) -> dict[str, Any] | None:
-        """The Router's endpoint when the Router itself runs on this ADE, else None."""
+        """The Coordinator's endpoint when the Coordinator itself runs on this ADE, else None."""
         return None
 
     def validate(self, model: str | None, effort: str | None) -> str | None:

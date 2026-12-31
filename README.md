@@ -27,7 +27,7 @@
 - [`review-forge`](.apm/skills/review-forge/SKILL.md)：多模型程式碼審查工作流
 - [`subtractive-engineering`](.apm/skills/subtractive-engineering/SKILL.md)：減法工程
 - [`superagent`](.apm/skills/superagent/SKILL.md)：跨 Claude Code、Codex、Antigravity 的交付編排
-- [`superagent-pstack`](.apm/skills/superagent-pstack/SKILL.md)：superagent 編排搭配 worker 端 pstack，多工 Swarm、時間盒自治與斷點續跑
+- [`superagent-pstack`](.apm/skills/superagent-pstack/SKILL.md)：superagent 編排搭配 member 端 pstack，多工 Swarm、時間盒自治與斷點續跑
 - [`ui-design`](.apm/skills/ui-design/SKILL.md)：UI 設計入口（意圖優先、雙軌分流與詞庫路由）
 - [`ui-design-vocabulary`](.apm/skills/ui-design-vocabulary/SKILL.md)：105 條繁體中文 UI 微觀設計規格與雙軸路由表
 

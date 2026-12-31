@@ -226,9 +226,9 @@ def cmd_stage_new(args: argparse.Namespace) -> int:
                 f"## 允許改動範圍\n{SCOPE_RULE}\n\n```scope\n```\n\n"
                 f"## CI 負責的檢查\n{CI_RULE}\n\n```ci\n```\n\n"
                 f"{states_section}"
-                f"## 不變量與邊界條件\n- （由 Router / Brief Worker 補齊 `INV-xx` 不變量與禁止碰觸範圍）\n\n"
+                f"## 不變量與邊界條件\n- （由 Coordinator / Brief Member 補齊 `INV-xx` 不變量與禁止碰觸範圍）\n\n"
                 # One brief serves several roles, so the report path lives in each worker's prompt, not here.
-                "## 報告\n- 報告路徑和回報指令寫在各 worker 的 prompt 檔（dispatch 依角色各產生一份）。"
+                "## 報告\n- 報告路徑和回報指令寫在各 member 的 prompt 檔（dispatch 依角色各產生一份）。"
                 "報告最後一行單獨寫完成標記，例如 `IMPL DONE`。\n",
                 encoding="utf-8")
         if prior:
@@ -682,7 +682,7 @@ def check_round_logs(logs_dir: Path, rnd: int, *, require_present: bool) -> dict
 
 
 def local_done_check(repo: Repo, worker: dict[str, Any], text: str, report_file: Path | None) -> list[dict[str, Any]]:
-    """Pre-flight checks run locally when a worker posts --kind done (zero Router round-trips on format defects)."""
+    """Pre-flight checks run locally when a worker posts --kind done (zero Coordinator round-trips on format defects)."""
     checks: list[dict[str, Any]] = []
     marker = worker.get("expected_marker")
     if marker:
