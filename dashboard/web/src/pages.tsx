@@ -112,6 +112,9 @@ function MemberRow(props: { project: string; m: Member; model?: boolean; stage?:
   );
 }
 
+/** 有成員在做、等人處理或派工失敗的 Stage 才展開，其他縮成一列。 */
+const needsFrame = (s: Stage) => s.live.length > 0 || s.s === "human" || s.s === "error";
+
 /** 展開的 Stage：名稱、目標和成員放在同一框。 */
 function StageFrame(props: { p: Project; s: Stage; only?: State }) {
   const live = () => (props.only ? props.s.live.filter((m) => m.s === props.only) : props.s.live);
@@ -127,15 +130,14 @@ function StageFrame(props: { p: Project; s: Stage; only?: State }) {
         </small>
       }
     >
-      <Show
-        when={live().length}
-        fallback={
-          <p class="row">
-            <Status s={props.s.s} />
-            <span class="doing">{props.s.why}</span>
-          </p>
-        }
-      >
+      {/* 有成員在做時 why 只會是派工失敗；依狀態篩選時只列成員 */}
+      <Show when={!live().length || (props.s.why && !props.only)}>
+        <p class="row">
+          <Status s={props.s.live.length ? "error" : props.s.s} />
+          <span class="doing">{props.s.why}</span>
+        </p>
+      </Show>
+      <Show when={live().length}>
         <ul>
           <For each={live()}>{(m) => <MemberRow project={props.p.id} m={m} />}</For>
         </ul>
@@ -269,9 +271,7 @@ export function Overview() {
   });
   const shown = (p: Project) =>
     p.stages
-      .filter((s) =>
-        only() ? s.live.some((m) => m.s === only()) : s.live.length || s.s === "human",
-      )
+      .filter((s) => (only() ? s.live.some((m) => m.s === only()) : needsFrame(s)))
       .sort(byRank);
   const projects = createMemo(() =>
     active().filter((p) => (only() ? !p.error && (shown(p).length || p.lead.s === only()) : true)),
@@ -350,7 +350,7 @@ export function ProjectPage() {
                   進行中的 {overlapping(p).join("、")} File Scope 重疊，可能改到同一個檔案。
                 </p>
               </Show>
-              <For each={p.stages.filter((s) => s.live.length || s.s === "human").sort(byRank)}>
+              <For each={p.stages.filter(needsFrame).sort(byRank)}>
                 {(s) => <StageFrame p={p} s={s} />}
               </For>
               <StageList p={p} s="tomerge" note="verify-gate 通過" />
@@ -425,7 +425,7 @@ function StageBody(props: { p: Project; s: Stage }) {
           <Show when={props.s.live.length || props.s.closed.length}>
             <span class="muted">第 {props.s.round} 輪</span>
           </Show>
-          <Show when={!props.s.live.length}>
+          <Show when={props.s.why}>
             <span class="muted">{props.s.why}</span>
           </Show>
           <Show when={failed()}>
