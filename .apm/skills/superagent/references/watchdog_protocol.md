@@ -50,7 +50,7 @@ hook 出錯時一律放行，不會把 member 卡住。
 
 ## 每個 active member 收集的證據
 
-1. **完成標記**：報告檔最後 20 行（略過空行）有沒有 `expected_marker`。member 寫了標記卻沒發 post，`watch` 會代它發一則 `done`（帶 `"by": "watch"`），讓 Coordinator 只需要看 board。
+1. **完成標記**：報告檔最後 20 行（略過空行）有沒有 `expected_marker`。member 寫了標記卻沒發 post，`watch` 會代它發一則 `done`（帶 `"by": "watch"`），讓 Coordinator 只需要看 board。後端回報 `working` 或 `blocked` 時先不代發：member 可能只是先寫好報告草稿，檢查還在跑。Orca 查詢較慢，只在完整巡檢時判斷。
 2. **後端狀態**：hc 用 `hc get`（`state`、`status.state`、`exit_code`）；Orca 用 `worker-show`。
 3. **畫面指紋**：`hc read` 或 `worker-read` 的輸出，濾掉計時、token 進度列等會一直變動的行，再算 sha256。
 4. **日誌**：`--watch-log` 指定的檔案，加上階段 `logs/` 下最新的 3 個 `.log`，取 `(mtime, size)`。
@@ -62,7 +62,7 @@ native member 只檢查第 1 項。
 
 | 事件 | 條件 | Tier | watch 的動作 | Coordinator 怎麼處理 |
 |---|---|---|---|---|
-| `MARKER_WITHOUT_POST` | 報告有標記，但 member 沒發 post | 0 | 代發 `done` post | 照一般 `done` 處理 |
+| `MARKER_WITHOUT_POST` | 報告有標記，member 已停下但沒發 post | 0 | 代發 `done` post | 照一般 `done` 處理 |
 | `WORKER_EXITED_NO_POST` | 後端 `finished`，沒有 post | 2 | 寫鑑識包、發 alert | 看畫面尾端和 exit code，補收尾或重派 |
 | `INTERACTIVE_BLOCK` | 畫面命中權限、信任、登入或額度提示，持續 ≥ `prompt_stall_sec`（120 秒） | 2 | 寫鑑識包、發 alert。**不代按** | 權限問題就改 brief 重派或問使用者；額度問題就換模型或換 CLI |
 | `AUTO_NUDGED` | agent 狀態為 `done`／`idle`／`waiting`，沒有 post，無進展 ≥ `state_stall_sec`（180 秒），且還沒催過 | 1 | 推送一次催促，內含 `post` 和 `read` 指令 | 不用處理 |

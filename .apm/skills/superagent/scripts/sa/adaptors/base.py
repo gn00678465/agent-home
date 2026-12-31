@@ -35,6 +35,7 @@ class Adaptor:
     name = ""
     can_push = True  # send() reaches an agent running on this ADE
     can_probe = True  # probe() returns screen/state, so watch can judge stalls
+    quick_status = False  # mid_turn() is cheap enough for watch's 2-second loop
     needs_pinned_model = True  # dispatch refuses an empty model/effort
     creates_worktree = False  # the ADE makes its own worktree for --create-worktree-branch
     passes_cli_args = False  # launch() builds the CLI argv itself, so per-run settings (the Stop hook) reach it
@@ -68,6 +69,10 @@ class Adaptor:
 
     def probe(self, worker: dict[str, Any]) -> dict[str, Any]:
         return {"backend_ok": False, "error": f"{self.name} cannot be probed"}
+
+    def mid_turn(self, ref: str) -> bool:
+        """True only when the ADE says this agent's turn is still open; no answer is not a yes."""
+        return False
 
     def stop(self, ref: str) -> dict[str, Any]:
         return {}

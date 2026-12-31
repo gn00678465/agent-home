@@ -141,6 +141,13 @@ class OrcaAdaptor(Adaptor):
                             agent_status=str(activity or ("finished" if backend_state == "finished" else "working")).lower(),
                             status_msg=str(info.get("lastActivity") or ""), interactive=interactive)
 
+    def mid_turn(self, ref: str) -> bool:
+        info = self._result(run_cmd(self._cmd("worker-show") + ["--dispatch", ref, "--json"], timeout=15.0)["stdout"])
+        info = info.get("worker") or info.get("dispatch") or info
+        liveness = str(info.get("liveness") or info.get("state") or info.get("status") or "live").lower()
+        return (liveness in LIVE_STATES and info.get("stage") != "settled"
+                and str(info.get("activity") or "").lower() in ("working", "blocked"))
+
     def stop(self, ref: str) -> dict[str, Any]:
         out = {"stop": run_cmd(self._cmd("worker-stop") + ["--dispatch", ref, "--json"], timeout=20.0)}
         # worker-stop leaves a settled worker running (a new worktree keeps it open); only worker-release closes it.

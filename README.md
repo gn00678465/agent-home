@@ -10,6 +10,7 @@
 | `GLOSSARY.md` | 共用術語對照表 |
 | `.apm/skills/` | 共用 skills 的唯一來源 |
 | `.apm/agents/` | 共用 agents，檔名為 `<name>.agent.md` |
+| `dashboard/` | superagent 監看網頁：`server.py`、前端原始碼 `web/`、編譯結果 `dist/`、畫面規範 `DESIGN.md` |
 | `evals/` | subtractive 系列 skill 與 agent 的評測案例 |
 | `repos.local.example.md` | 本機路徑範本 |
 | `repos.local.md` | 這台機器的 repo 路徑，不進版控 |
@@ -54,6 +55,25 @@
 
    把每行改成這台機器上的路徑。沒有的 repo 不用列，agent 會問你路徑或 clone 位置，再寫回這個檔案。
 4. 在 `agent-home` 目錄啟動 agent。
+
+## 監看網頁
+
+看 `superagent` 的成員誰在工作、誰在等人處理。唯讀，涵蓋這台機器上所有專案：
+
+```bash
+python3 dashboard/server.py
+```
+
+開啟 <http://127.0.0.1:7420>。port 被佔用時加 `--port <編號>`。成員的即時狀態來自 `hc`。
+
+修改前端時，在 `dashboard/web` 執行：
+
+```bash
+pnpm install
+pnpm check && pnpm test && pnpm build
+```
+
+`dist/` 進版控，要和原始碼一起 commit。開發時用 `pnpm dev`，資料取自 7420 的伺服器。伺服器的測試是 `python3 -m unittest dashboard/test_server.py`。
 
 ## 新增 repo
 

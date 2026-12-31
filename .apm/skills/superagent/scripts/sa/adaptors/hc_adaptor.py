@@ -19,6 +19,7 @@ from .base import Adaptor, LaunchPlan, LaunchRequest
 class HcAdaptor(Adaptor):
     name = "hc"
     passes_cli_args = True
+    quick_status = True
 
     def bin(self) -> str | None:
         return shutil.which("hc") or shutil.which("herdr-core")
@@ -110,6 +111,11 @@ class HcAdaptor(Adaptor):
                             agent_status=st.get("state") or ("finished" if info.get("state") == "finished" else "working"),
                             status_msg=st.get("msg", ""), exit_code=info.get("exit_code"), pid=root_pid,
                             process_tree=inspect_process_tree(root_pid))
+
+    def mid_turn(self, ref: str) -> bool:
+        # Not probe()'s agent_status: that one reads `working` for a program that reports no status at all.
+        info = self.get(ref) or {}
+        return info.get("state") != "finished" and (info.get("status") or {}).get("state") in ("working", "blocked")
 
     def stop(self, ref: str) -> dict[str, Any]:
         hbin = self.bin() or "hc"

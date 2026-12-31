@@ -55,6 +55,10 @@ class Base(unittest.TestCase):
         hc_send = mock.patch("sa.adaptors.hc_adaptor.HcAdaptor.send", return_value={"sent": False, "stderr": "hc send disabled in tests"})
         hc_send.start()
         self.addCleanup(hc_send.stop)
+        # `dispatch` starts a real `watch --loop` where hc is installed; it would outlive the test's temporary folder.
+        watcher = mock.patch("sa.commands.ensure_watcher", return_value={"started": False, "reason": "disabled in tests"})
+        watcher.start()
+        self.addCleanup(watcher.stop)
         # `board` asks Orca; tests never reach this machine's real one. BoardOrca puts the query back over a fake orca.
         self.orca_off = mock.patch("sa.board._orca_json", side_effect=RuntimeError("orca disabled in tests"))
         self.orca_off.start()
