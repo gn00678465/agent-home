@@ -142,13 +142,13 @@ test("Stage 頁只突出使用中的成員，已關閉的收合，並說明上�
     ...extra,
   });
   const closed = [member("rev", "closed", 1, { kind: "review", result: "FAIL", done: 7, end: 2 })];
-  const stage = (id: string, live: object[]) => ({
+  const stage = (id: string, live: object[], more: object[] = []) => ({
     id,
     goal: "g",
     round: 2,
     attempt: 1,
     live,
-    closed,
+    closed: [...more, ...closed],
     s: live.length ? "working" : "idle",
     why: "",
     scope: [],
@@ -170,12 +170,21 @@ test("Stage 頁只突出使用中的成員，已關閉的收合，並說明上�
       every: 1,
       last: null,
     },
-    stages: [stage("busy", [member("impl", "working", 2)]), stage("done", [])],
+    stages: [
+      stage("busy", [member("impl", "working", 2)]),
+      stage(
+        "fixed",
+        [member("impl2", "working", 2)],
+        [member("rev2", "closed", 2, { kind: "review", result: "PASS", done: 9, end: 3 })],
+      ),
+      stage("done", []),
+    ],
   };
   vi.stubGlobal("fetch", async () => Response.json({ hc: true, projs: [project] }));
   await poll();
   for (const [id, frames, open, why] of [
     ["busy", 1, false, "/p/p/board#7"],
+    ["fixed", 1, false, undefined],
     ["done", 0, true, undefined],
   ] as const) {
     history.replaceState(null, "", `/p/p/${id}`);

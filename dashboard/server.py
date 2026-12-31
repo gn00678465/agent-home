@@ -161,8 +161,8 @@ def overlap(a: str, b: str) -> bool:
 
 
 def member_state(w: dict[str, Any], term: dict[str, Any] | None, hc_up: bool,
-                 ask: dict[str, Any] | None) -> tuple[str, str]:
-    """成員的狀態與說明。順序就是優先序，符合就停。"""
+                 ask: dict[str, Any] | None, again: bool = False) -> tuple[str, str]:
+    """成員的狀態與說明。順序就是優先序，符合就停。again 是回報後又收到指派。"""
     active = w.get("status") == "active"
     waiting = f"提問 #{ask['seq']} 還沒有答覆" if ask else ""
     if w.get("ade") != "hc" or not hc_up:
@@ -173,6 +173,7 @@ def member_state(w: dict[str, Any], term: dict[str, Any] | None, hc_up: bool,
         return "unknown", f"最後巡檢時：{(w.get('last_probe') or {}).get('agent_status') or '沒有紀錄'}"
     status = (term or {}).get("status") or {}
     s, msg = status.get("state"), status.get("msg")
+    now = msg or re.sub(r"^[\u2800-\u28ff✳✻✽·*\s]+", "", (term or {}).get("title") or "")
     finished = term is not None and term["state"] == "finished"
     if s == "blocked":
         return "human", f"停在{PROMPTS.get(status.get('kind'), '提示')}" + (f"：{msg}" if msg else "")
@@ -190,12 +191,14 @@ def member_state(w: dict[str, Any], term: dict[str, Any] | None, hc_up: bool,
         if term is None or finished:
             return "standby", "已回報。terminal 已關"
         if s == "working":  # watch 看到報告草稿的完成標記就會代發回報，成員可能還要做很久
+            if again:
+                return "working", now
             return "working", "已回報，但還在執行" + (f"：{msg}" if msg else "")
         return "standby", "已回報，等 Coordinator 下一步"
     if w.get("alert_count"):
         return "error", "watch 發過警報，之後沒有進展"
     if s == "working":
-        return "working", msg or re.sub(r"^[\u2800-\u28ff✳✻✽·*\s]+", "", term.get("title") or "")
+        return "working", now
     if s in ("idle", "done"):
         return "stopped", "回合已結束，board 沒有收到 done"
     if time.time() * 1000 - (ms(w.get("started_at")) or 0) < 60_000:
@@ -237,18 +240,26 @@ def excerpt(text: str, limit: int) -> str:
     return next((ln.strip("# ") for ln in text.splitlines() if ln.strip()), "")[:limit]
 
 
-def member_round(w: dict[str, Any], posts: list[dict[str, Any]]) -> int:
-    """成員做到第幾輪。接著做下一輪時成員紀錄不會更新，要看 Coordinator 在哪一輪還有指派它。"""
-    return max([int(w.get("round") or 1)] + [
-        int(p.get("round") or 1) for p in posts
-        if p["from"] == ROUTER and w["id"] in (p.get("to") or ()) and p.get("stage") == w.get("stage")
-        and p.get("attempt", 1) == w.get("attempt", 1)])
+def assigned(w: dict[str, Any], posts: list[dict[str, Any]]) -> tuple[str, int, bool]:
+    """成員現在屬於哪個 Stage、做到第幾輪、回報後有沒有又收到指派。
+
+    同一位成員接著做下一輪或別的 Stage 時，成員紀錄不會更新，要看 Coordinator 最後把它指派到哪裡。"""
+    mine = [p for p in posts if p["from"] == ROUTER and w["id"] in (p.get("to") or ())]
+    home = where = (w.get("stage"), w.get("attempt", 1))
+    if mine and mine[-1]["stage"] != home[0]:
+        where = (mine[-1]["stage"], mine[-1].get("attempt", 1))
+    rounds = [int(p.get("round") or 1) for p in mine if (p["stage"], p.get("attempt", 1)) == where]
+    if where == home:
+        rounds.append(int(w.get("round") or 1))
+    done = max((p["seq"] for p in posts if p["from"] == w["id"] and p["kind"] == "done"), default=0)
+    return where[0], max(rounds), bool(done and mine and mine[-1]["seq"] > done)
 
 
 def member_view(w: dict[str, Any], posts: list[dict[str, Any]], s: str, doing: str = "",
                 ask: dict[str, Any] | None = None) -> dict[str, Any]:
+    stage, round_, _ = assigned(w, posts)
     done = next((p for p in reversed(posts) if p["from"] == w["id"] and p["kind"] == "done"
-                 and p.get("stage") == w.get("stage")), None)
+                 and p["stage"] == stage), None)
     verdicts = re.findall(r"VERDICT: (PASS|FAIL)", done["text"]) if done else []
     if "brief-ui-review" in (w.get("brief_path") or "") or w["id"].startswith("ui-"):
         kind = "ui"
@@ -256,7 +267,7 @@ def member_view(w: dict[str, Any], posts: list[dict[str, Any]], s: str, doing: s
         kind = "review" if w.get("kind") == "review" else "write"
     return {
         "id": w["id"], "cli": w.get("cli") or "", "kind": kind, "s": s, "doing": doing,
-        "round": member_round(w, posts),
+        "round": round_,
         "model": " ".join(filter(None, (w.get("cli"), w.get("model"), w.get("effort")))),
         "start": ms(w.get("started_at")),
         "end": ms(w.get("completed_at")) or ms(w.get("closed_at")) if s == "closed" else None,
@@ -273,7 +284,7 @@ def stage_view(store: Path, sid: str, rec: dict[str, Any], workers: list[dict[st
             closed.insert(0, member_view(w, posts, "closed"))
             continue
         ask = next((a for a in reversed(asks) if a["from"] == w["id"]), None)
-        s, doing = member_state(w, terms.get(w.get("backend_ref")), hc_up, ask)
+        s, doing = member_state(w, terms.get(w.get("backend_ref")), hc_up, ask, assigned(w, posts)[2])
         live.append(member_view(w, posts, s, doing, ask))
     live.sort(key=lambda m: RANK.index(m["s"]))
 
@@ -361,13 +372,15 @@ def project_view(store: Path, name: str, terms: dict[str, Any], hc_up: bool) -> 
     shown = [p for p in posts if p.get("stage") in recs]
     by_seq = {p["seq"]: p for p in shown}
 
-    stages, asks = [], []
-    for sid, rec in sorted(recs.items()):
-        workers = [w for w in (members.get("workers") or {}).values() if w.get("stage") == sid]
-        waiting = unresolved_asks(shown, sid, int(rec.get("attempt", 1)), workers)
-        stages.append(stage_view(store, sid, rec, workers, shown, waiting, terms, hc_up))
-        asks += [{"seq": a["seq"], "from": a["from"], "stage": sid, "text": excerpt(by_seq[a["seq"]]["text"], 200)}
-                 for a in waiting]
+    everyone = list((members.get("workers") or {}).values())
+    asks = [{"seq": a["seq"], "from": a["from"], "stage": sid, "text": excerpt(by_seq[a["seq"]]["text"], 200)}
+            for sid, rec in sorted(recs.items())
+            for a in unresolved_asks(shown, sid, int(rec.get("attempt", 1)), everyone)]
+    groups: dict[str, list[dict[str, Any]]] = {}
+    for w in everyone:
+        groups.setdefault(assigned(w, shown)[0], []).append(w)
+    stages = [stage_view(store, sid, rec, groups.get(sid, []), shown, asks, terms, hc_up)
+              for sid, rec in sorted(recs.items())]
     open_stages = [s for s in stages if s["s"] != "tomerge"]
     for s in open_stages:
         s["clash"] = [o["id"] for o in open_stages

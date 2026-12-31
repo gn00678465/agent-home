@@ -394,11 +394,17 @@ function ClosedRow(props: { project: string; m: Member }) {
 }
 
 function StageBody(props: { p: Project; s: Stage }) {
-  // 正在做第 2 輪，是因為第 1 輪的審查沒通過
-  const failed = () =>
-    props.s.live.length
-      ? props.s.closed.find((m) => m.round === props.s.round - 1 && m.result === "FAIL" && m.done)
+  // 正在做第 2 輪，是因為第 1 輪的審查沒通過。之後同一種審查通過了，就不用再提
+  const failed = () => {
+    const all = [...props.s.live, ...props.s.closed];
+    const passed = (m: Member) =>
+      all.some((n) => n.kind === m.kind && n.result === "PASS" && (n.done ?? 0) > m.done!);
+    return props.s.live.length
+      ? props.s.closed.find(
+          (m) => m.round === props.s.round - 1 && m.result === "FAIL" && m.done && !passed(m),
+        )
       : undefined;
+  };
   // 沒有人在做時，這一頁剩下的就是已關閉的成員，所以進頁時先展開
   const open = untrack(() => !props.s.live.length);
   return (

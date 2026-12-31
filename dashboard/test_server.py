@@ -64,6 +64,7 @@ class MemberState(unittest.TestCase):
         self.check("standby", ready, None)
         self.check("standby", ready, term("done"))
         self.assertIn("還在執行", self.check("working", ready, term("working")))
+        self.assertEqual(server.member_state(ready, term("working", title="✳ 量測"), True, None, True), ("working", "量測"))
         self.check("error", worker("a", alert_count=1), term("working"))
         self.assertEqual(self.check("working", w, term("working", title="✳ 跑測試")), "跑測試")
         self.check("stopped", w, term("idle"))
@@ -232,6 +233,32 @@ class Store(unittest.TestCase):
         self.write()
         s = self.project()["stages"][0]
         self.assertEqual({m["id"]: m["round"] for m in s["live"] + s["closed"]}, {"a": 2, "b": 1, "c": 2, "d": 1})
+
+    def test_a_member_sent_to_another_stage_moves_there(self) -> None:
+        """Coordinator 讓同一位成員接著做別的 Stage 時，成員紀錄的 Stage 不會更新。"""
+        self.stages["s2"] = {"goal": "g", "round": 2, "attempt": 1}
+        self.workers = {"a": worker("a", status="ready", round=3)}
+        self.terms = {"ref-a": {**term("working"), "status": {"state": "working", "msg": "跑測試"}}}
+        self.posts = [post(1, "a", "done", "s1 好了"), post(2, "router", "ruling", "換做 s2", to=["a"], stage="s2", round=2)]
+
+        def seen() -> list:
+            self.write()
+            return [(s["id"], s["s"], [(m["round"], m["done"], m["doing"]) for m in s["live"]])
+                    for s in self.project()["stages"]]
+        self.assertEqual(seen(), [("s1", "idle", []), ("s2", "working", [(2, None, "跑測試")])])
+        self.posts.append(post(3, "a", "note", "看過 s1 的裁定"))  # 成員自己的留言不算指派
+        self.posts.append(post(4, "a", "done", "s2 好了", stage="s2", round=1))
+        self.assertEqual(seen(), [("s1", "idle", []), ("s2", "working", [(2, 4, "已回報，但還在執行：跑測試")])])
+        self.stages["s2"]["closed"] = True
+        self.assertEqual([(i, r[0][0]) for i, _, r in seen()], [("s1", 3)])
+
+    def test_an_ask_follows_a_member_to_its_next_stage(self) -> None:
+        self.stages["s2"] = {"goal": "g", "round": 1, "attempt": 1}
+        self.posts.append(post(4, "router", "note", "先做 s2", to=["a"], stage="s2"))
+        self.write()
+        p = self.project()
+        self.assertEqual([(s["id"], s["s"]) for s in p["stages"]], [("s1", "idle"), ("s2", "human")])
+        self.assertEqual([(a["seq"], a["stage"]) for a in p["asks"]], [(2, "s1")])
 
     def test_workspaces_of_members_in_use(self) -> None:
         self.workers = {"a": worker("a", workdir="/w/impl"), "b": worker("b", workdir="/w/review"),
