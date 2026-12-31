@@ -82,6 +82,9 @@ def cmd_init(args: argparse.Namespace) -> int:
         # Re-running init re-attaches the Coordinator: its terminal id changes after a restart.
         router = {**(old_router or {"last_read_seq": 0, "last_notified_seq": 0, "last_alerted_seq": 0}),
                   **detected, "attached_at": iso_str(utc_now())}
+        if any(old_router.get(k) != detected.get(k) for k in ("ade", "ref", "session")):
+            # Notices went to the previous Coordinator; what it left unread has to be announced again.
+            router["last_notified_seq"] = int(router.get("last_read_seq", 0))
         members["router"] = router
         repo.save_members(members)
         if not repo.state.exists():
@@ -832,7 +835,8 @@ def cmd_set_role(args: argparse.Namespace) -> int:
 
 def cmd_close_worker(args: argparse.Namespace) -> int:
     repo = Repo(args.project)
-    workers = repo.load_members().get("workers") or {}
+    with repo.lock():  # stopping the backend cannot be undone, so the caller is checked under the lock before it
+        workers = repo.load_members().get("workers") or {}
     w = workers.get(args.worker)
     if not w:
         print(f"Error: worker '{args.worker}' not found", file=sys.stderr)

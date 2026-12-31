@@ -13,7 +13,7 @@ import subprocess
 import time
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Iterator
+from typing import Any, Callable, Iterator
 
 try:
     import fcntl  # POSIX
@@ -217,8 +217,15 @@ def foreign_repo(project: Path, workdir: Path) -> Path | None:
     return None if at != workdir and project.is_relative_to(top) else top
 
 
+class Refused(Exception):
+    """This caller may not run the command here: (error code, message)."""
+
+
 class Repo:
     """Paths of one project's superagent store."""
+
+    # Run once, under the command's first lock: whether the caller may act can change between the check and the write.
+    on_first_lock: Callable[[], None] | None = None
 
     def __init__(self, project: str | Path):
         self.project = Path(project).resolve()
@@ -268,6 +275,9 @@ class Repo:
             else:  # pragma: no cover
                 msvcrt.locking(fh.fileno(), msvcrt.LK_LOCK, 1)
             try:
+                check, Repo.on_first_lock = Repo.on_first_lock, None
+                if check:
+                    check()
                 yield
             finally:
                 if fcntl:

@@ -32,11 +32,11 @@ def same_router(recorded: dict[str, Any], caller: dict[str, Any]) -> bool:
     return bool(caller.get("ref")) or recorded.get("session") in (None, caller.get("session"))
 
 
-def router_conflict(repo: Repo) -> str | None:
+def router_conflict(repo: Repo, caller: dict[str, Any]) -> str | None:
     """Why this caller may not act as the project's Coordinator. Two of them would share one read cursor and one push
     target, so each would miss the other's member reports."""
     recorded = repo.load_members().get("router") or {}
-    if not recorded.get("ade") or same_router(recorded, detect_router()):
+    if not recorded.get("ade") or same_router(recorded, caller):
         return None
     where = f"{recorded['ade']}:{recorded.get('ref') or recorded.get('session') or 'unknown session'}"
     return (f"Error [ROUTER_CONFLICT]: '{repo.key}' is run by another Coordinator ({where}, "

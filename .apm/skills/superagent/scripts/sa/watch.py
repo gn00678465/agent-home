@@ -14,7 +14,7 @@ from typing import Any
 
 from .adaptors import ADAPTORS
 from .ade import ensure_watcher, notify, probe_worker
-from .board import cli_cmd, follow_new_refs, notice_text, post_message
+from .board import cli_cmd, follow_new_refs, mark_notified, notice_text, post_message
 from .constants import DEFAULT_WATCHDOG, ROUTER, WATCHER
 from .store import Repo, atomic_write_json, emit, iso_str, parse_iso, utc_now
 
@@ -359,9 +359,9 @@ def watch_tick(repo: Repo, args: argparse.Namespace, *, fast_state: FastLoopStat
     # ready worker or from watch, and stays unnotified until a push succeeds, so this read sees either its sender or the post.
     with repo.lock():
         members = repo.load_members()
-        router = members["router"]
+        pushed_to, router = router, members["router"]
         if pushed:
-            router["last_notified_seq"] = max(int(router.get("last_notified_seq", 0)), backlog[-1]["seq"])
+            mark_notified(router, pushed_to, backlog[-1]["seq"])
             repo.save_members(members)
         statuses = [w.get("status") for w in (members.get("workers") or {}).values()]
         active, ready = statuses.count("active"), statuses.count("ready")
@@ -485,8 +485,7 @@ def watch_fast_tick(repo: Repo, args: argparse.Namespace, *,
             if pushed:
                 with repo.lock():
                     members = repo.load_members()
-                    r = members["router"]
-                    r["last_notified_seq"] = max(int(r.get("last_notified_seq", 0)), backlog[-1]["seq"])
+                    mark_notified(members["router"], router, backlog[-1]["seq"])
                     repo.save_members(members)
                 state_tracker.reset()
             else:
