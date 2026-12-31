@@ -131,7 +131,13 @@ superagent.py set-role --project $P --stage 01-x --role perf-review --kind revie
 - 方向不明時，Router 提出不同解法，說明取捨並推薦一個方向。
 - 關鍵決策未定時，按需載入 `grill-me`。需同步更新文件時選 `grill-me-with-doc`。若對應 skill 未安裝或無法載入，由 Router 直接訪談。
 
-目標與成功條件明確後，直接執行 `stage-new`。將目標、交付範圍與驗收方式寫入 `brief.md`。
+目標與成功條件明確後，先拆 Stage，再逐一執行 `stage-new`，將目標、交付範圍與驗收方式寫入 `brief.md`。拆解的目的是讓 Stage 同時進行：
+
+- **拆不拆**：一位 worker 讀得完、做得完就是一個 Stage。要讀的內容加上過程預計超過 20 萬 token 時，依功能目錄切開。實作時間比審查還短的，併回去。
+- **共用的先做**：兩個以上 Stage 都會改的元件，抽成前面的 Stage；其他 Stage 從它通過 `verify-gate` 的 commit 開始，同時進行。
+- **共用文件最後改**：各 Stage 把要補的內容寫進報告，由最後的 Stage 統一更新。
+- **File Scope 寫到功能目錄**，例如 `src/features/login/**`。範圍重疊的 Stage 依序做，不重疊的同時派工。
+- **brief 要自足**：直接附上需要的規格段落，讓 worker 不必讀整份文件。
 
 ## 2. Brief 與 Pre-Work Review（開工前審查）
 
