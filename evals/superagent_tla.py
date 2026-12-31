@@ -57,7 +57,7 @@ def check(run: tuple[str, tuple[str, str], str | None]) -> tuple[bool, str]:
         config = Path(tmp) / "run.cfg"
         config.write_text(cfg, encoding="utf-8")
         out = subprocess.run([os.environ.get("JAVA", "java"), "-XX:+UseParallelGC", "-Xmx2g", "-cp", os.environ["TLA2TOOLS"], "tlc2.TLC",
-                              "-workers", "2", "-metadir", tmp, "-config", str(config), str(SPECS / f"{module}.tla")],
+                              "-workers", "2", "-noGenerateSpecTE", "-metadir", tmp, "-config", str(config), str(SPECS / f"{module}.tla")],
                              capture_output=True, text=True, timeout=600).stdout
     broken = re.search(r"Invariant (\w+) is violated|Temporal propert(?:y (\w+) was|ies were) violated", out)
     got = broken and (broken[1] or broken[2] or LIVE)
