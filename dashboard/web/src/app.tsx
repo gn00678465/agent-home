@@ -16,14 +16,21 @@ import {
 import { Members, Missing, Overview, ProjectPage, StagePage } from "./pages";
 import { Icon, Status } from "./ui";
 
-/** 各狀態的成員數量，Coordinator 也算一位。 */
+/** 各狀態的成員數量。Coordinator 也算一位，帶幾個專案都只算一次。 */
 function Tally() {
   const location = useLocation();
   const count = createMemo(() => {
     const n: Partial<Record<State, number>> = {};
+    const leads = new Set<string>();
     for (const p of active()) {
       if (p.error) continue;
-      for (const s of [p.lead.s, ...p.stages.flatMap((x) => x.live.map((m) => m.s))])
+      const { s: lead, ref } = p.lead;
+      const again = ref !== null && leads.has(ref);
+      if (ref !== null) leads.add(ref);
+      for (const s of [
+        ...(again ? [] : [lead]),
+        ...p.stages.flatMap((x) => x.live.map((m) => m.s)),
+      ])
         n[s] = (n[s] ?? 0) + 1;
     }
     return n;

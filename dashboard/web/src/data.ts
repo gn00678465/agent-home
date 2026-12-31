@@ -48,7 +48,8 @@ export type Project = {
   stages: Stage[];
   asks: Ask[];
   posts: number;
-  lead: { s: State; doing: string; last: Last };
+  /** ref：所在的 terminal。同一位 Coordinator 帶幾個專案時，各專案的 ref 相同。 */
+  lead: { s: State; doing: string; last: Last; ref: string | null };
   watch: { s: "on" | "off" | "unknown"; every: number; last: Last };
 };
 export type Post = {

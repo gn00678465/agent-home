@@ -390,11 +390,13 @@ def project_view(store: Path, name: str, terms: dict[str, Any], hc_up: bool) -> 
         p = next((p for p in reversed(shown) if (p.get("by") or p["from"]) == author), None)
         return p and {"seq": p["seq"], "text": excerpt(p["text"], 160)}
 
-    lead, lead_doing = LEAD.get(lead_state(members.get("router") or {}, terms, hc_up), LEAD["unknown"])
+    router = members.get("router") or {}
+    lead, lead_doing = LEAD.get(lead_state(router, terms, hc_up), LEAD["unknown"])
     watchdog = {**DEFAULT_WATCHDOG, **(config.get("watchdog") or {})}
     view = {
         "id": store.name, "name": name, "stages": stages, "asks": asks, "posts": len(shown),
-        "lead": {"s": lead, "doing": lead_doing, "last": last(ROUTER)},
+        "lead": {"s": lead, "doing": lead_doing, "last": last(ROUTER),
+                 "ref": f"{router['ade']}:{router['ref']}" if router.get("ref") else None},
         "watch": {"s": watch_state(members.get("watcher") or {}, config.get("project_root"), terms, hc_up),
                   "every": watchdog["poll_interval_sec"], "last": last(WATCHER)},
     }

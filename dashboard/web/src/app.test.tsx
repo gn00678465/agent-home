@@ -106,7 +106,7 @@ test("狀態改變時只換文字，不重建該列", async () => {
       clash: [],
       dirs: [],
     };
-    const lead = { s: "standby", doing: "", last: null };
+    const lead = { s: "standby", doing: "", last: null, ref: null };
     const project = {
       id: "p",
       name: "P",
@@ -164,6 +164,7 @@ test("Stage 頁只突出使用中的成員，已關閉的收合，並說明上�
       s: "standby",
       doing: "",
       last: null,
+      ref: null,
     },
     watch: {
       s: "off",
@@ -203,4 +204,42 @@ test("Stage 頁只突出使用中的成員，已關閉的收合，並說明上�
     stop();
     root.remove();
   }
+});
+
+test("同一位 Coordinator 帶幾個專案都只算一次，沒登記 terminal 的分開算", async () => {
+  const project = (id: string, ref: string | null) => ({
+    id,
+    name: id,
+    asks: [],
+    posts: 0,
+    lead: { s: "standby", doing: "", last: null, ref },
+    watch: { s: "off", every: 1, last: null },
+    stages: [
+      {
+        id: "s",
+        goal: "",
+        live: [],
+        closed: [],
+        s: "idle",
+        why: "",
+        scope: [],
+        clash: [],
+        dirs: [],
+      },
+    ],
+  });
+  const projs = [
+    project("a", "hc:t1"),
+    project("b", "hc:t1"),
+    project("c", "hc:t2"),
+    project("d", null),
+    project("e", null),
+  ];
+  vi.stubGlobal("fetch", async () => Response.json({ hc: true, projs }));
+  await poll();
+  const root = document.body.appendChild(document.createElement("div"));
+  const stop = render(() => <App />, root);
+  await vi.waitFor(() => expect(root.querySelector(".tally")?.textContent).toBe("待命4"));
+  stop();
+  root.remove();
 });

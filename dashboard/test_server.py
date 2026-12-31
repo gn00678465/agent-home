@@ -213,6 +213,12 @@ class Store(unittest.TestCase):
         self.terms = None
         self.assertEqual(self.project()["stages"][0]["s"], "unknown")
 
+    def test_projects_of_one_coordinator_share_its_ref(self) -> None:
+        for key, router in (("p1", {"ade": "hc", "ref": "t1"}), ("p2", {"ade": "hc", "ref": "t1"}), ("p3", {"ade": "none", "ref": None})):
+            store = self.write(key)
+            (store / "members.json").write_text(json.dumps({"router": router, "workers": {}}))
+        self.assertEqual([self.project(k)["lead"]["ref"] for k in ("p1", "p2", "p3", "demo")], ["hc:t1", "hc:t1", None, None])
+
     def test_stage_without_members(self) -> None:
         self.workers = {"a": worker("a", status="closed", closed_at=AT)}
         self.posts.append(post(4, "a", "done", "VERDICT: FAIL\n修正後\nVERDICT: PASS"))
