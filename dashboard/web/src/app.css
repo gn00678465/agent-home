@@ -423,7 +423,7 @@ main {
 .head .state {
   display: flex;
   flex-wrap: wrap;
-  align-items: center;
+  align-items: baseline;
   gap: 8px;
   margin-top: 4px;
 }

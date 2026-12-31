@@ -222,6 +222,28 @@ class Store(unittest.TestCase):
             s = self.project()["stages"][0]
             self.assertEqual((s["s"], s["live"], s["closed"][0]["result"]), (want, [], "PASS"))
 
+    def test_a_member_kept_for_the_next_round_is_shown_in_it(self) -> None:
+        """Coordinator 讓同一位成員接著做下一輪時，成員紀錄的輪次不會更新。"""
+        self.stages["s1"]["round"] = 2
+        self.workers = {"a": worker("a", status="ready"), "b": worker("b", status="ready"),
+                        "c": worker("c", status="closed"), "d": worker("d", attempt=2)}
+        self.posts += [post(4, "router", "ruling", "接著做第 2 輪", to=["a", "c", "d"], round=2),
+                       post(5, "router", "ruling", "給整個 Stage", to=[], round=2)]
+        self.write()
+        s = self.project()["stages"][0]
+        self.assertEqual({m["id"]: m["round"] for m in s["live"] + s["closed"]}, {"a": 2, "b": 1, "c": 2, "d": 1})
+
+    def test_workspaces_of_members_in_use(self) -> None:
+        self.workers = {"a": worker("a", workdir="/w/impl"), "b": worker("b", workdir="/w/review"),
+                        "c": worker("c", workdir="/w/impl"),
+                        "d": worker("d", status="closed", workdir="/w/old", started_at="2099-01-01T00:00:00Z")}
+        self.write()
+        self.assertEqual(self.project()["stages"][0]["dirs"], ["/w/impl", "/w/review"])
+        for w in self.workers.values():
+            w["status"] = "closed"
+        self.write()
+        self.assertEqual(self.project()["stages"][0]["dirs"], ["/w/old"])
+
     def test_scope_clash_ignores_stages_waiting_to_merge(self) -> None:
         gate = {"pass": True, "commit": "abc", "round": 1, "attempt": 1}
         self.workers = {}

@@ -37,7 +37,7 @@ export type Stage = {
   scope: string[];
   clash: string[];
   gate: { pass: boolean; commit: string | null } | null;
-  dir: string | null;
+  dirs: string[];
 };
 export type Last = { seq: number; text: string } | null;
 export type Ask = { seq: number; from: string; stage: string; text: string };

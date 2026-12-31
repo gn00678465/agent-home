@@ -237,6 +237,14 @@ def excerpt(text: str, limit: int) -> str:
     return next((ln.strip("# ") for ln in text.splitlines() if ln.strip()), "")[:limit]
 
 
+def member_round(w: dict[str, Any], posts: list[dict[str, Any]]) -> int:
+    """成員做到第幾輪。接著做下一輪時成員紀錄不會更新，要看 Coordinator 在哪一輪還有指派它。"""
+    return max([int(w.get("round") or 1)] + [
+        int(p.get("round") or 1) for p in posts
+        if p["from"] == ROUTER and w["id"] in (p.get("to") or ()) and p.get("stage") == w.get("stage")
+        and p.get("attempt", 1) == w.get("attempt", 1)])
+
+
 def member_view(w: dict[str, Any], posts: list[dict[str, Any]], s: str, doing: str = "",
                 ask: dict[str, Any] | None = None) -> dict[str, Any]:
     done = next((p for p in reversed(posts) if p["from"] == w["id"] and p["kind"] == "done"
@@ -248,7 +256,7 @@ def member_view(w: dict[str, Any], posts: list[dict[str, Any]], s: str, doing: s
         kind = "review" if w.get("kind") == "review" else "write"
     return {
         "id": w["id"], "cli": w.get("cli") or "", "kind": kind, "s": s, "doing": doing,
-        "round": int(w.get("round") or 1),
+        "round": member_round(w, posts),
         "model": " ".join(filter(None, (w.get("cli"), w.get("model"), w.get("effort")))),
         "start": ms(w.get("started_at")),
         "end": ms(w.get("completed_at")) or ms(w.get("closed_at")) if s == "closed" else None,
@@ -281,7 +289,9 @@ def stage_view(store: Path, sid: str, rec: dict[str, Any], workers: list[dict[st
         why = f"{reason}，已關閉成員 {len(closed)} 人" if workers else "還沒派工"
 
     gate = rec.get("last_gate")
-    dirs = [w["workdir"] for w in workers if w.get("workdir")]
+    placed = sorted((w for w in workers if w.get("workdir")), key=lambda w: w.get("started_at") or "")
+    used = [w for w in placed if w.get("status") != "closed"] or placed[-1:]
+    dirs = dict.fromkeys(w["workdir"].replace(str(Path.home()), "~", 1) for w in used)
     brief = Path(rec.get("brief_path") or store / "stages" / sid / "brief.md")
     return {
         "id": sid, "goal": rec.get("goal") or "",
@@ -289,7 +299,7 @@ def stage_view(store: Path, sid: str, rec: dict[str, Any], workers: list[dict[st
         "live": live, "closed": closed, "s": s, "why": why,
         "scope": cache.file(brief, parse_scope, []), "clash": [],
         "gate": gate and {"pass": bool(gate.get("pass")), "commit": gate.get("commit")},
-        "dir": dirs[-1].replace(str(Path.home()), "~", 1) if dirs else None,
+        "dirs": list(dirs),
     }
 
 

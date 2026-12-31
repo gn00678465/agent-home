@@ -1,6 +1,6 @@
 import { useLocation, useParams } from "@solidjs/router";
 import type { JSX } from "@solidjs/web";
-import { createEffect, createMemo, For, Show } from "solid-js";
+import { createEffect, createMemo, For, Show, untrack } from "solid-js";
 import {
   active,
   boardUrl,
@@ -12,6 +12,7 @@ import {
   overlapping,
   postUrl,
   projectUrl,
+  ROLE,
   stageUrl,
   state,
   summary,
@@ -379,7 +380,7 @@ function ClosedRow(props: { project: string; m: Member }) {
       </span>
       <MemberName project={props.project} m={props.m} />
       <span class="doing">
-        已關閉{" "}
+        第 {props.m.round} 輪{" "}
         <Show when={props.m.done}>
           {(seq) => <a href={postUrl(props.project, seq())}>看 #{seq()}</a>}
         </Show>
@@ -393,11 +394,13 @@ function ClosedRow(props: { project: string; m: Member }) {
 }
 
 function StageBody(props: { p: Project; s: Stage }) {
-  const rounds = createMemo(() =>
-    [...new Set([...props.s.live, ...props.s.closed].map((m) => m.round))].sort((a, b) => b - a),
-  );
-  const live = (r: number) => props.s.live.filter((m) => m.round === r);
-  const closed = (r: number) => props.s.closed.filter((m) => m.round === r);
+  // 正在做第 2 輪，是因為第 1 輪的審查沒通過
+  const failed = () =>
+    props.s.live.length
+      ? props.s.closed.find((m) => m.round === props.s.round - 1 && m.result === "FAIL" && m.done)
+      : undefined;
+  // 沒有人在做時，這一頁剩下的就是已關閉的成員，所以進頁時先展開
+  const open = untrack(() => !props.s.live.length);
   return (
     <>
       <header class="head">
@@ -413,8 +416,19 @@ function StageBody(props: { p: Project; s: Stage }) {
         <p>{props.s.goal}</p>
         <p class="state">
           <Status s={props.s.s} />
+          <Show when={props.s.live.length || props.s.closed.length}>
+            <span class="muted">第 {props.s.round} 輪</span>
+          </Show>
           <Show when={!props.s.live.length}>
             <span class="muted">{props.s.why}</span>
+          </Show>
+          <Show when={failed()}>
+            {(m) => (
+              <span class="muted">
+                第 {m().round} 輪{ROLE[m().kind]}沒通過，
+                <a href={postUrl(props.p.id, m().done!)}>看 #{m().done}</a>
+              </span>
+            )}
           </Show>
         </p>
       </header>
@@ -442,8 +456,16 @@ function StageBody(props: { p: Project; s: Stage }) {
         <div>
           <dt>Workspace</dt>
           <dd>
-            <Show when={props.s.dir} fallback="派工時建立">
-              <code>{props.s.dir}</code>
+            <Show when={props.s.dirs.length} fallback="派工時建立">
+              <ul>
+                <For each={props.s.dirs}>
+                  {(x) => (
+                    <li>
+                      <code>{x}</code>
+                    </li>
+                  )}
+                </For>
+              </ul>
             </Show>
           </dd>
         </div>
@@ -463,26 +485,30 @@ function StageBody(props: { p: Project; s: Stage }) {
           </dd>
         </div>
       </dl>
-      <section class="group">
-        <div class="group-head">
-          <h2>
-            成員 <span class="num">{props.s.live.length + props.s.closed.length}</span>
-          </h2>
-          <p>
-            使用中 {props.s.live.length} 人，已關閉 {props.s.closed.length} 人
-          </p>
-        </div>
-        <For each={rounds()} fallback={<p class="muted">還沒派工。</p>}>
-          {(r) => (
-            <Frame title={`第 ${r} 輪`}>
-              <ul>
-                <For each={live(r)}>{(m) => <MemberRow project={props.p.id} m={m} model />}</For>
-                <For each={closed(r)}>{(m) => <ClosedRow project={props.p.id} m={m} />}</For>
-              </ul>
-            </Frame>
-          )}
-        </For>
-      </section>
+      <Show when={props.s.live.length}>
+        <Frame
+          top
+          title={
+            <>
+              使用中 <span class="num">{props.s.live.length}</span>
+            </>
+          }
+        >
+          <ul>
+            <For each={props.s.live}>{(m) => <MemberRow project={props.p.id} m={m} model />}</For>
+          </ul>
+        </Frame>
+      </Show>
+      <Show when={props.s.closed.length}>
+        <details class="closed" open={open}>
+          <summary>
+            已關閉的成員 <span class="num">{props.s.closed.length}</span>
+          </summary>
+          <ul>
+            <For each={props.s.closed}>{(m) => <ClosedRow project={props.p.id} m={m} />}</For>
+          </ul>
+        </details>
+      </Show>
     </>
   );
 }

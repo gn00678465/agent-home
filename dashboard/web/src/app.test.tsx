@@ -104,6 +104,7 @@ test("狀態改變時只換文字，不重建該列", async () => {
       why: "",
       scope: [],
       clash: [],
+      dirs: [],
     };
     const lead = { s: "standby", doing: "", last: null };
     const project = {
@@ -126,4 +127,71 @@ test("狀態改變時只換文字，不重建該列", async () => {
   await reply("human");
   await vi.waitFor(() => expect(root.querySelector(".row .status")?.textContent).toBe("等人處理"));
   expect(root.querySelector(".row")).toBe(row);
+});
+
+test("Stage 頁只突出使用中的成員，已關閉的收合，並說明上一輪為什麼沒通過", async () => {
+  const member = (id: string, s: string, round: number, extra = {}) => ({
+    id,
+    cli: "claude",
+    kind: "write",
+    s,
+    doing: "",
+    model: "",
+    start: 1,
+    round,
+    ...extra,
+  });
+  const closed = [member("rev", "closed", 1, { kind: "review", result: "FAIL", done: 7, end: 2 })];
+  const stage = (id: string, live: object[]) => ({
+    id,
+    goal: "g",
+    round: 2,
+    attempt: 1,
+    live,
+    closed,
+    s: live.length ? "working" : "idle",
+    why: "",
+    scope: [],
+    clash: [],
+    dirs: ["/a", "/b"],
+  });
+  const project = {
+    id: "p",
+    name: "P",
+    asks: [],
+    posts: 0,
+    lead: {
+      s: "standby",
+      doing: "",
+      last: null,
+    },
+    watch: {
+      s: "off",
+      every: 1,
+      last: null,
+    },
+    stages: [stage("busy", [member("impl", "working", 2)]), stage("done", [])],
+  };
+  vi.stubGlobal("fetch", async () => Response.json({ hc: true, projs: [project] }));
+  await poll();
+  for (const [id, frames, open, why] of [
+    ["busy", 1, false, "/p/p/board#7"],
+    ["done", 0, true, undefined],
+  ] as const) {
+    history.replaceState(null, "", `/p/p/${id}`);
+    const root = document.body.appendChild(document.createElement("div"));
+    const stop = render(() => <App />, root);
+    await vi.waitFor(() => expect(root.querySelector("main h1")?.textContent).toBe(id));
+    const main = root.querySelector("main")!;
+    expect(main.querySelectorAll(".frame").length).toBe(frames);
+    expect(main.querySelector("details")!.open).toBe(open);
+    expect(main.querySelector(".state")!.textContent).toContain("第 2 輪");
+    expect(main.querySelector(".state a")?.getAttribute("href")).toBe(why);
+    expect([...main.querySelectorAll(".facts code")].map((c) => c.textContent)).toEqual([
+      "/a",
+      "/b",
+    ]);
+    stop();
+    root.remove();
+  }
 });
