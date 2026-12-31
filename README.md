@@ -64,7 +64,7 @@
 python3 dashboard/server.py
 ```
 
-開啟 <http://127.0.0.1:7420>。port 被佔用時加 `--port <編號>`。只需要 Python 3.10 以上，成員的即時狀態來自 `hc`。
+開啟 <http://127.0.0.1:7420>。port 被佔用時加 `--port <編號>`。成員的即時狀態來自 `hc`。
 
 修改前端時，在 `dashboard/web` 執行：
 
