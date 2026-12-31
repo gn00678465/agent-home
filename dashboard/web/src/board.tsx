@@ -23,9 +23,10 @@ import {
   type Post,
   type Project,
 } from "./data";
+import { Avatar } from "./avatar";
 import { ProjectFrame } from "./pages";
 import { rich } from "./rich";
-import { Avatar, Empty, Icon } from "./ui";
+import { Empty, Icon } from "./ui";
 
 const ALL = "*";
 const byline = (p: Post) => p.by ?? p.from;

@@ -17,6 +17,8 @@ export default defineConfig({
       },
     },
   },
-  lint: { options: { typeAware: true, typeCheck: true } },
+  // src/bloub/ 是原樣複製的外部程式
+  fmt: { ignorePatterns: ["src/bloub/**"] },
+  lint: { ignorePatterns: ["src/bloub/**"], options: { typeAware: true, typeCheck: true } },
   test: { environment: "jsdom" },
 });

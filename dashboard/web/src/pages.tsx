@@ -22,7 +22,8 @@ import {
   type Stage,
   type State,
 } from "./data";
-import { Avatar, cliName, Doing, Empty, Frame, Icon, MemberName, Since, Status, Who } from "./ui";
+import { Avatar } from "./avatar";
+import { cliName, Doing, Empty, Frame, Icon, MemberName, Since, Status, Who } from "./ui";
 
 export function useTitle(title: () => string) {
   createEffect(title, (t) => {
@@ -62,8 +63,10 @@ export function ProjectFrame(props: {
     >
       {(p) => (
         <>
-          <header class="head">
-            <h1 tabindex="-1">{p.name}</h1>
+          <header class="head hero">
+            <h1 tabindex="-1" title={p.name}>
+              {p.name}
+            </h1>
             <nav class="tabs" aria-label="專案頁面">
               <a href={projectUrl(p.id)} aria-current={at("stages")}>
                 總覽
@@ -232,7 +235,7 @@ function Control(props: { p: Project }) {
       <div>
         <div class="between">
           <Who
-            avatar={<Avatar project={props.p.id} id="coordinator" />}
+            avatar={<Avatar project={props.p.id} id="coordinator" s={props.p.lead.s} />}
             name="Coordinator"
             id={props.p.lead.doing || "調度與裁定"}
           />

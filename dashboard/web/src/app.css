@@ -22,6 +22,17 @@
     sans-serif;
   --mono: "Geist Mono", "JetBrainsMono Nerd Font", "JetBrains Mono", ui-monospace, monospace;
   scrollbar-color: var(--border) transparent;
+  --aside: 272px;
+  --gutter: 32px;
+  /* 專案標題列吸頂後的高度：內距 12、標題、間距 8、分頁 */
+  --bar: calc(12px + 1.75rem + 8px + 1.3125rem + 18px);
+}
+/* 跳到留言或用鍵盤移動焦點時，不要停在吸頂列底下 */
+:root:has(.hero) {
+  scroll-padding-top: var(--bar);
+}
+:root:has(.toolbar) {
+  scroll-padding-block: calc(var(--bar) + 56px) 48px;
 }
 
 /* ---- 基礎 ---- */
@@ -36,7 +47,7 @@
 }
 body {
   display: grid;
-  grid-template-columns: 272px minmax(0, 1fr);
+  grid-template-columns: var(--aside) minmax(0, 1fr);
   min-height: 100vh;
   background: var(--bg);
   color: var(--text);
@@ -114,14 +125,17 @@ input {
 .muted {
   color: var(--muted);
 }
+/* 畫布比 28px 的頭像大一圈，給軌道環和 zzz 用 */
 .avatar {
   flex: none;
-  width: 28px;
-  height: 28px;
-  fill: var(--muted);
+  width: 44px;
+  height: 44px;
+  margin: -8px;
+  color: var(--muted);
+  pointer-events: none;
 }
-.avatar .eye {
-  fill: var(--bg);
+.avatar:is([data-s="human"], [data-s="error"], [data-s="stopped"]) {
+  color: var(--c);
 }
 .icon {
   flex: none;
@@ -347,7 +361,10 @@ main {
   gap: 32px;
   width: 100%;
   max-width: 1120px;
-  padding: 24px 32px 48px;
+  padding: 24px var(--gutter) 48px;
+  /* 標題縮小的時間軸：main 的上緣碰到畫面上緣時開始 */
+  view-timeline: --page block;
+  view-timeline-inset: 0;
 }
 .head {
   display: grid;
@@ -356,6 +373,44 @@ main {
 }
 .head > :is(.between, .tabs) {
   justify-self: stretch;
+}
+/* ---- 專案標題與分頁：吸頂，往下捲時標題由 32px 縮到 20px ---- */
+.hero {
+  position: sticky;
+  z-index: 3;
+  top: 0;
+  gap: 0;
+  margin: -24px calc(-1 * var(--gutter)) 0;
+  padding: 12px var(--gutter) 0;
+  background: var(--bg);
+}
+.hero h1 {
+  overflow: hidden;
+  max-width: 100%;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+@supports ((animation-timeline: scroll()) and (animation-range: 0% 100%)) {
+  @media (prefers-reduced-motion: no-preference) {
+    .hero {
+      /* 展開比吸頂後多出的高度；吸頂時留在畫面外，所以版面高度不變 */
+      --extra: calc(12px + 1.05rem);
+      top: calc(-1 * var(--extra));
+      padding-top: 24px;
+    }
+    .hero h1 {
+      font-size: 2rem;
+      transform-origin: left bottom;
+      animation: shrink linear both;
+      animation-timeline: --page;
+      animation-range: exit-crossing 0% exit-crossing var(--extra);
+    }
+  }
+}
+@keyframes shrink {
+  to {
+    transform: scale(0.625);
+  }
 }
 .head nav[aria-label="所在位置"] a {
   color: var(--muted);
@@ -602,13 +657,13 @@ main {
 .toolbar {
   position: sticky;
   z-index: 2;
-  top: 0;
+  top: var(--bar);
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
-  margin: -16px 0;
-  padding: 12px 0;
+  margin: -16px calc(-1 * var(--gutter));
+  padding: 12px var(--gutter);
   background: var(--bg);
 }
 .search {
@@ -669,6 +724,39 @@ main {
 [data-slot="select-item"][data-highlighted] {
   background: var(--hover);
 }
+/* 留言捲到上下邊緣時淡出；那個方向沒有內容了就不淡 */
+@supports ((animation-timeline: scroll()) and (animation-range: 0% 100%)) {
+  .toolbar::after,
+  .feed::after {
+    content: "";
+    pointer-events: none;
+    background: linear-gradient(var(--to, to bottom), var(--bg), transparent);
+    opacity: 0;
+    animation: fade-edge linear both;
+  }
+  .toolbar::after {
+    position: absolute;
+    inset: 100% 0 auto;
+    height: 24px;
+    animation-timeline: --page;
+    animation-range: exit-crossing 48px exit-crossing 72px;
+  }
+  .feed::after {
+    --to: to top;
+    position: fixed;
+    z-index: 1;
+    inset: auto 0 0 var(--aside);
+    height: 48px;
+    animation-direction: reverse;
+    animation-timeline: scroll(root);
+    animation-range: calc(100% - 48px) 100%;
+  }
+}
+@keyframes fade-edge {
+  to {
+    opacity: 1;
+  }
+}
 /* 往前補留言時由程式維持位置，瀏覽器不要再調一次 */
 .feed {
   overflow-anchor: none;
@@ -697,7 +785,7 @@ main {
   margin: 8px -12px 0;
   padding: 8px 12px;
   border-radius: 10px;
-  scroll-margin-top: 64px;
+  scroll-margin-top: 8px;
 }
 .post header {
   display: flex;
@@ -741,7 +829,7 @@ main {
   color: var(--link);
   font-size: 0.75rem;
   font-weight: 500;
-  scroll-margin-top: 64px;
+  scroll-margin-top: 8px;
 }
 .new::after {
   content: "";
@@ -824,11 +912,9 @@ main {
 
 /* ---- 較窄的畫面 ---- */
 @media (max-width: 1080px) {
-  body {
-    grid-template-columns: 224px minmax(0, 1fr);
-  }
-  main {
-    padding-inline: 24px;
+  :root {
+    --aside: 224px;
+    --gutter: 24px;
   }
   .row,
   .row[data-model] {
@@ -885,6 +971,13 @@ main {
   }
 }
 @media (max-width: 600px) {
+  :root {
+    --aside: 0px;
+    --gutter: 16px;
+  }
+  :root:has(.toolbar) {
+    scroll-padding-top: var(--bar);
+  }
   body {
     display: block;
   }
@@ -912,10 +1005,19 @@ main {
   }
   main {
     gap: 24px;
-    padding: 16px 16px 48px;
+    padding-top: 16px;
   }
+  .hero {
+    margin-top: -16px;
+  }
+  /* 搜尋列很高，不吸頂；淡出改接在分頁下方 */
   .toolbar {
-    position: static;
+    position: relative;
+    top: 0;
+  }
+  .toolbar::after {
+    position: fixed;
+    inset: var(--bar) 0 auto;
   }
   .search {
     flex-basis: 100%;
@@ -928,10 +1030,6 @@ main {
     min-width: 0;
     max-width: none;
     justify-content: space-between;
-  }
-  .post,
-  .new {
-    scroll-margin-top: 8px;
   }
 }
 @media (prefers-reduced-motion: no-preference) {

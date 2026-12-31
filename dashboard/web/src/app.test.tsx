@@ -4,7 +4,7 @@ import { App } from "./app";
 import { group } from "./board";
 import { poll, type Post } from "./data";
 import { rich } from "./rich";
-import { look } from "./ui";
+import { CALL, look, nextMove, WORK } from "./avatar";
 
 const post = (seq: number, stage = "a", round = 1): Post => ({
   seq,
@@ -28,10 +28,37 @@ test("連續、同一 Stage 同一輪的留言放在一組", () => {
   expect(groups.map((g) => g.posts.map((p) => p.seq))).toEqual([[1, 2], [3], [4], [5]]);
 });
 
+const ids = Array.from({ length: 2000 }, (_, i) => look("p", `impl-${i}`));
+
 test("成員外型固定，名稱不同時會散開", () => {
-  expect(look("p/impl-a")).toEqual(look("p/impl-a"));
-  const seen = new Set(Array.from({ length: 200 }, (_, i) => JSON.stringify(look(`p/impl-${i}`))));
-  expect(seen.size).toBeGreaterThan(80);
+  expect(look("p", "impl-a")).toEqual(look("p", "impl-a"));
+  expect(new Set(ids.map((l) => l.shape.id + l.face.id)).size).toBe(7 * 15);
+});
+
+test("Coordinator 的外型固定，其他成員不會用到", () => {
+  const lead = look("p", "coordinator");
+  expect(look("q", "coordinator")).toEqual(lead);
+  expect(ids.some((l) => l.shape === lead.shape)).toBe(false);
+});
+
+test("頭像的動作由狀態決定，做完回到原樣", () => {
+  expect(nextMove("human", "idle")[0]).toBe("alert");
+  expect(nextMove("error", "idle")[0]).toBe("exclaim");
+  expect(nextMove("stopped", "idle")[0]).toBe("notify");
+  for (const s of ["standby", "unknown", "closed"] as const)
+    expect(nextMove(s, "idle")[0]).toBe("idle");
+  expect(nextMove("working", "orbit")[0]).toBe("idle");
+});
+
+test("工作中隨機輪流，不連續重複，也不會出現其他狀態的動作", () => {
+  const seen = new Set<string>();
+  for (let i = 0; i < 500; i++) {
+    const [move] = nextMove("working", "idle", "orbit");
+    expect(move).not.toBe("orbit");
+    seen.add(move);
+  }
+  expect([...seen, "orbit"].sort()).toEqual([...WORK].sort());
+  expect(WORK.filter((m) => Object.values(CALL).includes(m))).toEqual([]);
 });
 
 test("前面補進更早的留言時，同一組沿用原本的 key", () => {

@@ -1,6 +1,6 @@
 import type { JSX } from "@solidjs/web";
-import { For, Show } from "solid-js";
-import { BLOUB } from "./bloub";
+import { Show } from "solid-js";
+import { Avatar } from "./avatar";
 import { duration, fullTime, LABEL, now, postUrl, ROLE, type Member, type State } from "./data";
 
 const PATH = {
@@ -24,25 +24,6 @@ export function Icon(props: { name: keyof typeof PATH }) {
       aria-hidden="true"
     >
       <path d={PATH[props.name]} />
-    </svg>
-  );
-}
-
-/** 同一個名稱永遠得到同一個外型，重新整理或換頁都不變（FNV-1a）。 */
-export function look(seed: string) {
-  let h = 0x811c9dc5;
-  for (const c of seed) h = Math.imul(h ^ c.codePointAt(0)!, 0x01000193);
-  h = (h ^ (h >>> 15)) >>> 0;
-  const { body, faces } = BLOUB[h % BLOUB.length]!;
-  return { body, eyes: faces[(h >>> 8) % faces.length]! };
-}
-
-export function Avatar(props: { project: string; id: string }) {
-  const it = () => look(`${props.project}/${props.id}`);
-  return (
-    <svg class="avatar" viewBox="-116 -116 232 232" aria-hidden="true">
-      <path d={it().body} />
-      <For each={it().eyes}>{(eye) => <path class="eye" d={eye[0]} transform={eye[1]} />}</For>
     </svg>
   );
 }
@@ -83,7 +64,7 @@ export function Who(props: { avatar: JSX.Element; name: string; role?: string; i
 
 export const MemberName = (props: { project: string; m: Member }) => (
   <Who
-    avatar={<Avatar project={props.project} id={props.m.id} />}
+    avatar={<Avatar project={props.project} id={props.m.id} s={props.m.s} />}
     name={cliName(props.m)}
     role={ROLE[props.m.kind]}
     id={props.m.id}
