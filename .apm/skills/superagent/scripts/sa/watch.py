@@ -78,12 +78,20 @@ def _worker_identity(w: dict[str, Any]) -> tuple[Any, Any, Any, Any]:
     return (w.get("stage"), w.get("attempt"), w.get("round"), w.get("dispatch_seq"))
 
 
+def _mid_turn(w: dict[str, Any], mock_probes: dict[str, Any] | None = None) -> bool:
+    """A member may draft its report, marker included, while its checks still run; the marker counts once the turn ends."""
+    if mock_probes and w["id"] in mock_probes:
+        return mock_probes[w["id"]].get("agent_status") in ("working", "blocked")
+    adaptor, ref = ADAPTORS.get(w.get("ade") or ""), w.get("backend_ref")
+    return bool(adaptor and ref and adaptor.mid_turn(ref))
+
+
 def _probe_snapshot(snap: dict[str, Any], stage_logs_dir: Path, mock_probes: dict[str, Any] | None) -> dict[str, Any]:
     """Run report-marker precheck, external backend probe, and log snapshot outside repo.lock()."""
     if not snap.get("done_seq"):
-        found, _ = check_report_marker(Path(snap["report_path"]), snap.get("expected_marker"))
-        if found:
-            return {"skipped_for_marker": True}
+        found, line = check_report_marker(Path(snap["report_path"]), snap.get("expected_marker"))
+        if found and not _mid_turn(snap, mock_probes):
+            return {"finished_marker": line}
     if snap.get("ade") in ADAPTORS and not ADAPTORS[snap["ade"]].can_probe:
         return {"skipped_unprobeable": True}
     probe = probe_worker(snap, mock_probes)
@@ -215,26 +223,24 @@ def watch_tick(repo: Repo, args: argparse.Namespace, *, fast_state: FastLoopStat
         workers = members.get("workers") or {}
         for w in [w for w in workers.values() if w.get("status") == "active"]:
             wid, stage = w["id"], w["stage"]
-            # A worker with done_seq was reactivated after finishing (e.g. for ruling ack); its old report already has the marker.
-            if not w.get("done_seq"):
-                found, line = check_report_marker(Path(w["report_path"]), w.get("expected_marker"))
-                if found:
-                    # The worker finished but skipped `post`: report for it so the Coordinator's single inbox stays the board.
-                    marker_posts.append((
-                        wid,
-                        f"(watch) 報告已有完成標記 `{line}`，但 member 沒有 post。報告：{w['report_path']}",
-                        _worker_identity(w),
-                    ))
-                    events.append({"worker_id": wid, "event": "MARKER_WITHOUT_POST", "tier": 0, "should_notify": True})
-                    continue
             snap = snapshots.get(wid)
             res = probe_results.get(wid)
             if snap is None or res is None:
                 continue  # newly dispatched during probing; will be probed on next tick
-            if res.get("skipped_for_marker") or res.get("skipped_unprobeable"):
+            if res.get("skipped_unprobeable"):
                 continue
             # Discard stale probe if worker was re-dispatched (including same-second via dispatch_seq) or received done mid-probe.
             if _worker_identity(w) != _worker_identity(snap) or w.get("done_seq") != snap.get("done_seq"):
+                continue
+            # Never set for a worker with done_seq: it was reactivated (e.g. for ruling ack) and its old report has the marker.
+            if line := res.get("finished_marker"):
+                # The worker finished but skipped `post`: report for it so the Coordinator's single inbox stays the board.
+                marker_posts.append((
+                    wid,
+                    f"(watch) 報告已有完成標記 `{line}`，但 member 沒有 post。報告：{w['report_path']}",
+                    _worker_identity(w),
+                ))
+                events.append({"worker_id": wid, "event": "MARKER_WITHOUT_POST", "tier": 0, "should_notify": True})
                 continue
             probe = res["probe"]
             logs, log_sig = res["logs"], res["log_sig"]
@@ -407,7 +413,10 @@ def watch_fast_tick(repo: Repo, args: argparse.Namespace, *,
                 age = now_ts - rpath.stat().st_mtime
             except OSError:
                 continue
-            if age >= marker_grace:
+            adaptor = ADAPTORS.get(snap.get("ade") or "")
+            if adaptor and adaptor.can_probe and not adaptor.quick_status:
+                continue  # asking whether the turn is over is slow here; the full tick does it
+            if age >= marker_grace and not _mid_turn(snap, mock):
                 marker_candidates.append((snap["id"], snap, line))
 
     marker_posts: list[tuple[str, str, tuple[Any, Any, Any, Any]]] = []

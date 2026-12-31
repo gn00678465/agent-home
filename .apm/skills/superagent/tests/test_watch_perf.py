@@ -411,6 +411,59 @@ class LocklessParallelProbingTests(WatchPerfBase):
         self.assertEqual(w1.get("alert_count", 0), 0)
         self.assertNotIn("WORKER_EXITED_NO_POST", [e["event"] for e in res["events"]])
 
+    def test_marker_in_a_draft_report_waits_until_the_turn_ends(self) -> None:
+        """A member drafts its report, marker included, while its checks still run: that is not a finished member."""
+        hc = "sa.adaptors.hc_adaptor.HcAdaptor.get"
+        # (hc answer, posted?). No status or no terminal says nothing about a running turn, so watch still reports for it.
+        cases = [({"state": "live", "status": {"state": "working"}}, False),
+                 ({"state": "live", "status": {"state": "blocked"}}, False),
+                 ({"state": "live", "status": {"state": "idle"}}, True),
+                 ({"state": "live", "status": {"state": "done"}}, True),
+                 ({"state": "live", "status": {"state": "error"}}, True),
+                 ({"state": "live"}, True),
+                 ({"state": "finished", "status": {"state": "working"}}, True),
+                 (None, True)]
+        for i, (mode, (info, posted)) in enumerate((m, c) for m in ("fast", "slow") for c in cases):
+            with self.subTest(mode=mode, info=info):
+                wid = f"w-{i}"
+                report = self.add_worker(wid)
+                report.write_text("draft\nIMPL DONE\n", encoding="utf-8")
+                os.utime(report, (time.time() - 60,) * 2)
+
+                def tick() -> None:
+                    if mode == "fast":
+                        sa_watch.watch_fast_tick(self.repo, self.watch_args(), fast_state=sa_watch.FastLoopState())
+                    else:
+                        sa_watch.watch_tick(self.repo, self.watch_args())
+
+                with mock.patch("sa.watch.probe_worker",
+                                return_value=probe_result("ok", backend_state="live", agent_status="working")) as probe:
+                    with mock.patch(hc, return_value=info):
+                        tick()
+                    self.assertEqual(self.repo.load_members()["workers"][wid]["status"], "ready" if posted else "active")
+                    if mode == "slow":  # a running member keeps its stall checks
+                        self.assertEqual(probe.called, not posted)
+                    with mock.patch(hc, return_value={"state": "live", "status": {"state": "done"}}):
+                        tick()
+                done = [p for p in self.repo.read_board() if p["from"] == wid and p["kind"] == "done"]
+                self.assertEqual(len(done), 1)
+
+    def test_orca_marker_is_left_to_the_full_tick(self) -> None:
+        orca = "sa.adaptors.orca_adaptor.OrcaAdaptor.mid_turn"
+        report = self.add_worker("w-orca", ade="orca")
+        report.write_text("draft\nIMPL DONE\n", encoding="utf-8")
+        os.utime(report, (time.time() - 60,) * 2)
+        status = lambda: self.repo.load_members()["workers"]["w-orca"]["status"]  # noqa: E731
+        with mock.patch(orca, return_value=True) as m, \
+                mock.patch("sa.watch.probe_worker", return_value=probe_result("ok", backend_state="live", agent_status="working")):
+            sa_watch.watch_fast_tick(self.repo, self.watch_args(), fast_state=sa_watch.FastLoopState())
+            m.assert_not_called()
+            sa_watch.watch_tick(self.repo, self.watch_args())
+            self.assertEqual(status(), "active")
+            m.return_value = False
+            sa_watch.watch_tick(self.repo, self.watch_args())
+        self.assertEqual(status(), "ready")
+
     def test_fast_and_slow_loop_marker_post_rejects_same_name_redispatch_toctou(self) -> None:
         """#8 P1: Re-dispatching same-name worker between watch identity check and post_message must NOT mark new worker ready."""
         for mode in ("fast", "slow"):
