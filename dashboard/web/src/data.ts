@@ -246,7 +246,7 @@ export function summary(stages: Stage[]) {
     const key = s.live.length ? "進行中" : LABEL[s.s];
     n[key] = (n[key] ?? 0) + 1;
   }
-  return ["進行中", "等人處理", "待合併", "閒置"]
+  return ["進行中", "等人處理", "異常", "待合併", "閒置"]
     .filter((k) => n[k])
     .map((k) => `${n[k]} 個${k}`)
     .join("，");

@@ -29,6 +29,7 @@ class LaunchPlan:
     command: list[str] | None = None  # run by dispatch; None means the Coordinator spawns it (native)
     native_spawn: dict[str, Any] | None = None
     timeout: float = 20.0
+    terminal: str | None = None  # its name on the ADE, when that is not the worker id
 
 
 class Adaptor:

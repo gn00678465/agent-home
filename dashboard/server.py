@@ -299,6 +299,11 @@ def stage_view(store: Path, sid: str, rec: dict[str, Any], workers: list[dict[st
         reason = "verify-gate 通過" if s == "tomerge" else "沒有使用中的成員"
         why = f"{reason}，已關閉成員 {len(closed)} 人" if workers else "還沒派工"
 
+    # 最近一次派工沒有啟動成功。下一次派工成功就會清掉
+    if (failed := rec.get("dispatch_error")) and s != "tomerge" and not stopped:
+        why = f"派工失敗：{failed['worker_id']} 沒有啟動（{failed['reason']}）"
+        s = min(s, "error", key=lambda x: RANK.index(x) if x in RANK else len(RANK))
+
     gate = rec.get("last_gate")
     placed = sorted((w for w in workers if w.get("workdir")), key=lambda w: w.get("started_at") or "")
     used = [w for w in placed if w.get("status") != "closed"] or placed[-1:]

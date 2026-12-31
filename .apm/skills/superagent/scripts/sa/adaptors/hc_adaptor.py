@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import json
 import os
 import shutil
@@ -52,7 +53,9 @@ class HcAdaptor(Adaptor):
         # Without a herdr.space label the terminal stays hidden from the Herdr window.
         label = f"herdr.space={req.herdr_space}" if req.herdr_space else None
         argv = build_cli_argv(req.cli, short_prompt, req.extra_dirs, req.model, req.effort, req.settings_file)
-        return LaunchPlan(command=self.run_background(req.wid, str(req.workdir), argv, label=label))
+        # hc names are unique per machine, worker ids only per project; the prompt path tells the projects apart.
+        name = f"{req.wid[:25]}-{hashlib.sha1(str(req.prompt_file).encode()).hexdigest()[:6]}"
+        return LaunchPlan(command=self.run_background(name, str(req.workdir), argv, label=label), terminal=name)
 
     def parse_ref(self, stdout: str, wid: str) -> str | None:
         with contextlib.suppress(json.JSONDecodeError, AttributeError):

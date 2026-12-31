@@ -33,6 +33,10 @@ class WatchPerfBase(Base):
     def setUp(self) -> None:
         super().setUp()
         self.set_router("hc", "t-test-router")
+        # These tests are about notices, so the commands they run come from whoever is recorded.
+        caller = mock.patch("sa.ade.detect_router", side_effect=lambda: self.repo.load_members()["router"])
+        caller.start()
+        self.addCleanup(caller.stop)
 
     def set_router(self, ade: str, ref: str | None) -> None:
         with self.repo.lock():

@@ -202,6 +202,10 @@ def cmd_stage_new(args: argparse.Namespace) -> int:
         if prior.get("status") == ROUND_LIMIT_STATUS:
             print(f"Error: stage '{stage}' used all its review rounds; redo it via `reset-stage --reason`.", file=sys.stderr)
             return 1
+        if prior and prior.get("goal") != args.goal and not args.force:
+            return emit(args, {"ok": False, "error_code": "STAGE_EXISTS", "stage": stage, "goal": prior.get("goal")},
+                        [f"Error [STAGE_EXISTS]: stage '{stage}' is open with another goal: {prior.get('goal')}",
+                         "Use a new stage name; --force rewrites this stage's goal and brief."], exit_code=1)
         stage_roles: dict[str, Any] | None = dict(prior["roles"]) if "roles" in prior else None
         if with_default_roles:
             proposed_roles, err = _check_default_roles(stage, cfg, state.get("approved_default_roles"), confirm_roles)

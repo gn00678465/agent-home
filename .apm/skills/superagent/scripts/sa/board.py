@@ -43,6 +43,12 @@ def member_endpoint(members: dict[str, Any], name: str) -> tuple[str | None, str
     return w.get("ade"), w.get("backend_ref")
 
 
+def mark_notified(rec: dict[str, Any], pushed_to: dict[str, Any], seq: int) -> None:
+    """Advance the Coordinator's notice cursor, unless another one took over while the push was under way: that one was not told."""
+    if all(rec.get(k) == pushed_to.get(k) for k in ("ade", "ref", "session")):
+        rec["last_notified_seq"] = max(int(rec.get("last_notified_seq", 0)), seq)
+
+
 def follow_new_refs(members: dict[str, Any], results: dict[str, dict[str, Any]]) -> None:
     """Repoint a worker whose ADE answered a push with a new backend ref (Orca reopens a settled worker)."""
     for name, res in results.items():
@@ -342,12 +348,17 @@ def post_message(repo: Repo, sender: str, to: list[str], kind: str, text: str, *
             # Only the Coordinator defers: watch re-pushes its unnotified posts, while nothing re-pushes a worker's.
             results[name] = notify(ade, ref, notice_text(repo, post, name), dry_run=dry_run, defer_busy=name == ROUTER,
                                    repo=repo, to=name, seq=post["seq"])
+        pushed_to = members.get("router") or {}
         with repo.lock():
             members = repo.load_members()
             for name, res in results.items():
                 # A stage-close that ran during the push may have removed the recipient; the post already stands.
                 rec = members["router"] if name == ROUTER else (members.get("workers") or {}).get(name)
-                if res.get("sent") and rec is not None:
+                if not res.get("sent") or rec is None:
+                    continue
+                if name == ROUTER:
+                    mark_notified(rec, pushed_to, post["seq"])
+                else:
                     rec["last_notified_seq"] = max(int(rec.get("last_notified_seq", 0)), post["seq"])
             follow_new_refs(members, results)
             repo.save_members(members)

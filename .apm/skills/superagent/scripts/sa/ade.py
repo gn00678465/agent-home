@@ -5,6 +5,7 @@ from __future__ import annotations
 import contextlib
 import hashlib
 import json
+import os
 from typing import Any
 
 from .adaptors import ADAPTORS, ROUTER_ORDER, get_adaptor
@@ -15,12 +16,33 @@ from .store import SCRIPT, Repo, default_home, hc_name, home_env_argv, iso_str, 
 
 
 def detect_router() -> dict[str, Any]:
-    """Where the Coordinator (whatever harness runs this skill) can be reached by push."""
+    """Where the Coordinator (whatever harness runs this skill) can be reached by push, and which session it is."""
+    session = {"session": os.environ.get("CLAUDE_CODE_SESSION_ID")}
     for name in ROUTER_ORDER:
         endpoint = ADAPTORS[name].detect_router()
         if endpoint:
-            return endpoint
-    return {"ade": "none", "ref": None}
+            return {**endpoint, **session}
+    return {"ade": "none", "ref": None, **session}
+
+
+def same_router(recorded: dict[str, Any], caller: dict[str, Any]) -> bool:
+    if (recorded.get("ade"), recorded.get("ref")) != (caller.get("ade"), caller.get("ref")):
+        return False
+    # Without a terminal only the session tells two Coordinators apart; one recorded without it cannot be checked.
+    return bool(caller.get("ref")) or recorded.get("session") in (None, caller.get("session"))
+
+
+def router_conflict(repo: Repo, caller: dict[str, Any]) -> str | None:
+    """Why this caller may not act as the project's Coordinator. Two of them would share one read cursor and one push
+    target, so each would miss the other's member reports."""
+    recorded = repo.load_members().get("router") or {}
+    if not recorded.get("ade") or same_router(recorded, caller):
+        return None
+    where = f"{recorded['ade']}:{recorded.get('ref') or recorded.get('session') or 'unknown session'}"
+    return (f"Error [ROUTER_CONFLICT]: '{repo.key}' is run by another Coordinator ({where}, "
+            f"attached_at={recorded.get('attached_at')}); nothing done.\n"
+            "If that is an earlier session of yours, run `init` first. While the other one is still running, "
+            "ask the Owner before `init --takeover`.")
 
 
 def is_router_live(ade: str | None, ref: str | None) -> bool:
@@ -67,7 +89,9 @@ def probe_worker(worker: dict[str, Any], mock_probes: dict[str, Any] | None = No
 
 def watcher_name(repo: Repo) -> str:
     # Two homes (SUPERAGENT_HOME) for one repo must not share a watcher, or the second store goes unwatched.
-    tag = "" if repo.home == default_home() else "-" + hashlib.sha1(str(repo.home).encode()).hexdigest()[:6]
+    # Nor may two projects whose long keys start alike: the second would look already watched.
+    plain = repo.home == default_home() and len(repo.key) <= 32 - 9
+    tag = "" if plain else "-" + hashlib.sha1(str(repo.dir).encode()).hexdigest()[:6]
     return hc_name(f"sa-watch-{repo.key[:32 - 9 - len(tag)]}{tag}")
 
 

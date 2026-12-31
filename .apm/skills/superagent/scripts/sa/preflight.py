@@ -51,7 +51,7 @@ def _probe_role(repo: Repo, role: dict[str, Any], commands: list[str], workdir: 
     res = run_cmd(plan.command or [], cwd=workdir, timeout=plan.timeout)
     if not res["ok"]:
         return [f"cannot start: {(res['stderr'] or res['stdout']).strip()[:200]}"]
-    ref = adaptor.parse_ref(res["stdout"], wid) or wid
+    ref = adaptor.parse_ref(res["stdout"], plan.terminal or wid) or wid
     try:
         deadline, prompts = time.monotonic() + timeout, 0
         while time.monotonic() < deadline:

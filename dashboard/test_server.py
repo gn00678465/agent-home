@@ -213,6 +213,18 @@ class Store(unittest.TestCase):
         self.terms = None
         self.assertEqual(self.project()["stages"][0]["s"], "unknown")
 
+    def test_a_failed_dispatch_is_shown_with_its_reason(self) -> None:
+        error = {"at": AT, "worker_id": "b", "reason": "名稱已被使用"}
+        gate = {"pass": True, "commit": "abc", "round": 1, "attempt": 1}
+        self.stages = {"s1": {"dispatch_error": error}, "s2": {"dispatch_error": error},
+                       "s3": {"dispatch_error": error, "last_gate": gate}, "s4": {"dispatch_error": error, "status": "halted:x"}}
+        self.write()
+        got = {s["id"]: (s["s"], s["why"]) for s in self.project()["stages"]}
+        text = "派工失敗：b 沒有啟動（名稱已被使用）"
+        self.assertEqual((got["s1"], got["s2"]), (("human", text), ("error", text)))  # s1 的成員在提問
+        self.assertIn("等 Owner 決定", got["s4"][1])
+        self.assertEqual(got["s3"][0], "tomerge")
+
     def test_projects_of_one_coordinator_share_its_ref(self) -> None:
         for key, router in (("p1", {"ade": "hc", "ref": "t1"}), ("p2", {"ade": "hc", "ref": "t1"}), ("p3", {"ade": "none", "ref": None})):
             store = self.write(key)

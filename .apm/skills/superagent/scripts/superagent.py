@@ -14,18 +14,19 @@ from __future__ import annotations
 import argparse
 import sys
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
+from sa import ade
 from sa.adaptors import ADAPTORS
 from sa.commands import cmd_board, cmd_close_worker, cmd_dispatch, cmd_init, cmd_post, cmd_read, cmd_set_role
-from sa.constants import CLI_CHOICES, EFFORT_CHOICES, POST_KINDS, ROLE_KINDS
+from sa.constants import CLI_CHOICES, EFFORT_CHOICES, POST_KINDS, ROLE_KINDS, ROUTER
 from sa.heavy import cmd_heavy
 from sa.hooks import cmd_hook_stop
 from sa.overview import cmd_overview
 from sa.preflight import cmd_preflight
 from sa.stage import (cmd_mark_user_visible, cmd_next_round, cmd_reset_stage, cmd_stage_close, cmd_stage_new,
                       cmd_verify_gate)
-from sa.store import superagent_home
+from sa.store import Refused, Repo, emit, superagent_home
 from sa.watch import cmd_diagnose, cmd_watch, cmd_watch_start
 
 if hasattr(sys.stdout, "reconfigure"):
@@ -186,6 +187,28 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 
+COORDINATOR_COMMANDS = ("stage-new", "mark-user-visible", "set-role", "dispatch", "verify-gate", "next-round", "reset-stage",
+                        "stage-close", "close-worker", "preflight")
+
+
+def admission(args: argparse.Namespace) -> Callable[[], None] | None:
+    """The check that raises Refused when the command must not run here."""
+    if args.command in ("overview", "heavy", "hook-stop"):  # no single store; a hook must never trap the member
+        return None
+    repo = Repo(args.project)
+    as_router = args.command in COORDINATOR_COMMANDS or getattr(args, "as_", None) == ROUTER
+    caller = ade.detect_router() if as_router else None
+
+    def check() -> None:
+        if owner := repo.other_owner():
+            raise Refused("STORE_CONFLICT", f"Error [STORE_CONFLICT]: '{repo.key}' already holds the records of {owner}; nothing done.\n"
+                                            f"{repo.project} has the same folder name and one of the two has no `origin`. "
+                                            "Add a remote or rename the folder.")
+        if caller and (conflict := ade.router_conflict(repo, caller)):
+            raise Refused("ROUTER_CONFLICT", conflict)
+    return check
+
+
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     try:
@@ -196,10 +219,18 @@ def main(argv: list[str] | None = None) -> int:
             if target.is_relative_to(store):
                 print(f"Error: --output {target} is inside the superagent store {store}; nothing done.", file=sys.stderr)
                 return 1
+        # Twice: now, before anything outside the lock happens, and again under the command's first lock.
+        if check := admission(args):
+            check()
+        Repo.on_first_lock = check
         return int(args.func(args))
+    except Refused as exc:
+        return emit(args, {"ok": False, "error_code": exc.args[0]}, [exc.args[1]], exit_code=2)
     except Exception as exc:  # noqa: BLE001
         print(f"Error: {exc}", file=sys.stderr)
         return 1
+    finally:
+        Repo.on_first_lock = None
 
 
 if __name__ == "__main__":

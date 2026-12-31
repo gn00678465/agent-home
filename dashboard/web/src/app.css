@@ -533,6 +533,10 @@ main {
 .row {
   grid-template-columns: 104px 184px minmax(0, 1fr) 96px;
 }
+/* 沒有成員的說明列，文字用滿整列 */
+p.row > .doing {
+  grid-column: 2 / -1;
+}
 .row[data-model] {
   grid-template-columns: 104px 184px minmax(0, 1fr) 128px 96px;
 }
