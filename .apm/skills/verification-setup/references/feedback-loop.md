@@ -1,0 +1,89 @@
+# 讓同樣的錯誤不再發生
+
+合併後才發現的問題，和跨模型檢查擋下的問題，都登記在 `verification/replay.json`。每一條要留下三樣東西：
+
+1. 一條永久的測試。
+2. 一題重播：拿掉修正，這條測試會失敗。
+3. 一個類型。同一類出現第二條時，這一類要有規則。
+
+檢查程式強制這三樣。登記不完整、第二條沒有規則、`fix:` commit 沒有登記時，`classify` 都不通過。
+
+## 登記簿
+
+```json
+{
+  "version": 1,
+  "classes": {
+    "deletes-what-it-did-not-write": {
+      "mistake": "一句話：做錯了什麼",
+      "rule": {
+        "paths": ["src/**"],
+        "added_lines": "\\brmSync\\(|\\bunlink\\(",
+        "always": ["src/uninstall.ts"],
+        "ask": "怎麼確定要刪的東西是這個程式寫的？",
+        "run": "npx vitest run uninstall"
+      }
+    }
+  },
+  "cases": [
+    {
+      "id": "42-1",
+      "pull_request": 42,
+      "class": "deletes-what-it-did-not-write",
+      "found": "user",
+      "status": "fixed",
+      "problem": "一句話：使用者看到什麼",
+      "incident": 57,
+      "tests": [{"path": "src/uninstall.test.ts", "name": "keeps the files of the user"}]
+    }
+  ]
+}
+```
+
+| 欄位 | 內容 |
+|---|---|
+| `pull_request` | 造成問題的 PR，不是修好它的 PR。查不到寫 `"unknown"` |
+| `found` | `review` 審查時、`main_ci` 預設分支的 CI、`smoke` 實跑、`later_work` 後續工作、`user` 使用者回報 |
+| `status` | `fixed` 已修，要有測試。`open` 還沒修，只登記。`accepted` 決定不修，要有 `note` 寫明誰決定、為什麼 |
+| `incident` | 對應的 issue 編號，沒有就省略 |
+| `broken_commit`、`fixed_commit` | 補登舊問題時才寫。這次的改動會用起點和 HEAD |
+
+## 分類
+
+類型寫「做錯了什麼」，不寫「哪個功能壞掉」。判斷方法：換一個功能，同樣的錯會不會再犯？會，就是同一類。「移除套件時刪掉使用者的檔案」和「還原時刪掉使用者的資料夾」是同一類。
+
+同一個 PR 的不同輪也各算一條。修好一處又在另一處找到，代表規則早就該寫了。
+
+## 寫規則
+
+- `added_lines` 比對新增的程式碼。搬動的行和測試檔不算。
+- `always` 列出改了任何一行都算的檔案，通常是決定「這是不是我寫的」的那幾個。
+- `ask` 是實作者開工前和改完後要回答的問題。問具體的事，答案才有用。
+- `run` 是這一類現有的測試。
+- 在 `proof-contract.md` 的 `recurring-mistakes` 加一行 `<類型>: <填寫：問題>`。
+
+能寫成既有檢查工具的規則時，優先寫在那裡，例如 lint。它不用人回答，也不會漏。
+
+寫完用舊 PR 試算。**登記過的問題要命中，命中的 PR 要少於三分之二**。每個 PR 都命中的規則，實作者很快就會隨手填。太吵時先縮小 `paths`，再縮小 `added_lines`。
+
+## 設定
+
+`config.json` 有三個欄位：
+
+| 欄位 | 內容 | Go | vitest | pytest |
+|---|---|---|---|---|
+| `run_test` | 只跑一條測試的指令。`{name}`、`{path}`、`{dir}` 會換成實際的值 | `go test -count=1 -run '^{name}$' ./{dir}` | `npx vitest run {path} -t '{name}'` | `python -m pytest {path} -k '{name}'` |
+| `did_not_build` | 測試沒有真的跑起來時的輸出。拿掉修正後出現它，不算證明 | `\\[(?:build\|setup) failed\\]` | `SyntaxError\|does not provide an export` | `ImportError\|SyntaxError` |
+| `fix_commits` | 修 bug 的 commit 標題 | `^fix(?:\\([^)]*\\))?!?:` | 同左 | 同左 |
+
+重播會另外建立暫時的 worktree。專案要先安裝相依套件才能測試時，把安裝指令寫在 `run_test` 前面。
+
+## commit 裡的標記
+
+| 標記 | 什麼時候寫 |
+|---|---|
+| `Recurrence-Check: <類型> -- <測試名稱>` | 改動碰到某一類的規則。`prove` 會跑這條測試。改寫原因時，這個 PR 一定要做跨模型檢查 |
+| `Escaped: <條目的 id>` | 這個修正屬於已經登記的條目 |
+| `Escaped: none -- <原因>` | 修的問題沒有進過預設分支 |
+
+刪掉條目或改動規則，和改弱測試一樣，要在 commit 寫 `Test-Change-Reason: verification/replay.json -- <原因>`。
