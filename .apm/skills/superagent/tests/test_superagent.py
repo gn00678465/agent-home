@@ -1778,7 +1778,7 @@ class GateChecks(Base):
         self.assertEqual(self.repo.load_state()["stages"]["s1"]["last_gate"]["commit"], sha)  # the commit FAIL stands
         code, res = self.close()
         self.assertEqual(code, 1)
-        self.assertIn("verify-gate --commit", res["reasons"][0])
+        self.assertIn("proof-gate --commit", res["reasons"][0])
         with self.repo.lock():  # a pass recorded without a commit does not count either
             st = self.repo.load_state()
             st["stages"]["s1"]["last_gate"] = {"pass": True, "round": 1, "attempt": 1}

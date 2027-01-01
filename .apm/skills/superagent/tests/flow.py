@@ -12,15 +12,16 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
-ASSETS = Path(__file__).resolve().parents[2] / "verification-setup" / "assets" / "verification"
 CONFIG = {
-    "version": 1, "ci_jobs": [], "static_checks": [], "ran_nothing": "", "ran_something": "",
-    "protected_tests": [{"path": "contract/**", "why": "recorded output"}], "required_proofs": [],
-    "tamper": {"test_files": ["tests/**"], "functions": [r"^def (test_\w+)"], "assertions": [r"^\s*assert\b"], "skips": [r"\bskip\b"],
-               "suppressions": ["# noqa"], "source_files": ["**/*.py"]},
-    "risk": {"security": {"why": "logins", "paths": ["auth/**"]},
-             **{k: {"why": "no such surface", "none": True} for k in ("schema", "cross_module", "public_api", "core_ui")}},
+    "preset": "python", "max_probe_rounds": "2", "fast_loop": [], "ran_nothing": "", "ran_something": "", "fix_commits": "",
+    "protected_tests": ["contract/**"], "high_risk_paths": ["auth/**"],
+    "tamper_test_files": ["tests/**"], "tamper_functions": [r"^def (test_\w+)"], "tamper_assertions": [r"^\s*assert\b"], "tamper_skips": [r"\bskip\b"],
 }
+
+
+def yaml(config: dict[str, Any]) -> str:
+    return "".join(f"{k}:\n" + "".join(f"  - {json.dumps(x)}\n" for x in v) if isinstance(v, list) else f"{k}: {json.dumps(str(v))}\n" for k, v in config.items())
+
 
 SETTINGS_FILES = ("contract/keep.txt", "tests/keep.txt", "auth/keep.txt")
 
@@ -32,15 +33,15 @@ def git(project: Path, *argv: str) -> str:
 
 def install(project: Path, **config: Any) -> str:
     """Commit the flow on the project's default branch and return that commit."""
-    folder = project / "verification"
-    shutil.copytree(ASSETS, folder, ignore=shutil.ignore_patterns("__pycache__"))
-    (folder / "config.json").write_text(json.dumps({**CONFIG, **config}), encoding="utf-8")
+    (project / "VERIFY.yaml").write_text(yaml({**CONFIG, **config}), encoding="utf-8")
+    (project / "verification").mkdir(exist_ok=True)
+    (project / "verification/replay.json").write_text('{"classes": {}, "cases": []}', encoding="utf-8")
     # Every path the settings name has to exist, or the gate says the settings are out of date.
     for name in SETTINGS_FILES:
         (project / name).parent.mkdir(exist_ok=True)
         (project / name).touch()
     git(project, "checkout", "-q", "-B", "main")
-    git(project, "add", "-A", "verification", *SETTINGS_FILES)
+    git(project, "add", "-A", "VERIFY.yaml", "verification", *SETTINGS_FILES)
     git(project, "commit", "-q", "-m", "verification flow")
     return git(project, "rev-parse", "HEAD")
 
@@ -63,7 +64,7 @@ def fill_contract(brief: Path, risk: str = "low") -> None:
     """Fill what stage-new leaves for a person: the contract, and `none` for the CI this project does not have."""
     text = brief.read_text(encoding="utf-8")
     text = re.sub(r"^```proof-commands\n<填寫.*?^```", "```proof-commands\ntrue\n```", text, flags=re.M | re.S)
-    text = re.sub(r"^```risk\n<填寫.*?^```", f"```risk\n{risk}\n```", text, flags=re.M | re.S)
+    text = re.sub(r"^```risk\n.*?^```", f"```risk\n{risk}\n```", text, flags=re.M | re.S)
     text = re.sub(r"<填寫[^>]*>", "輸入是數字，輸出是它的兩倍，例如 2 得到 4。", text)
     brief.write_text(text.replace("```ci\n```", "```ci\nnone: demo\n```"), encoding="utf-8")
 

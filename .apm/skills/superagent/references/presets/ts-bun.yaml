@@ -1,0 +1,47 @@
+# PROTOTYPE. Projects that run on bun.
+fast_loop:
+  - 'if [ -f biome.json ] || [ -f biome.jsonc ]; then bunx --no-install biome check .; elif ls eslint.config.* >/dev/null 2>&1; then bunx --no-install eslint --cache --cache-location node_modules/.cache/eslint/ .; else echo "no linter is set up"; fi'
+  - 'bunx --no-install tsc --noEmit'
+contract_e2e:
+  - 'bun test'
+robust: []
+protected_tests:
+  - '**/e2e/**'
+  - '**/contracts/**'
+  - '**/__snapshots__/**'
+high_risk_paths:
+  - '**/auth/**'
+  - '**/migrations/**'
+run_test: 'bun test {path} -t "{name}"'
+ran_nothing: 'No tests found|0 pass'
+ran_something: '^\s*[1-9]\d* pass'
+did_not_build: 'Cannot find module|SyntaxError'
+tamper_test_files:
+  - '**/*.test.ts'
+  - '**/*.spec.ts'
+  - '**/*.test.tsx'
+  - '**/*.spec.tsx'
+  - '**/*.test.js'
+  - '**/*.spec.js'
+tamper_source_files:
+  - '**/*.ts'
+  - '**/*.tsx'
+  - '**/*.js'
+  - '**/*.jsx'
+tamper_functions:
+  - '^\s*(?:it|test)(?:\.\w+)*\(\s*(?:''([^'']+)''|"([^"]+)"|`([^`]+)`)'
+tamper_assertions:
+  - '\bexpect\('
+  - '\bassert(?:\.\w+)?\('
+tamper_skips:
+  - '\b(?:it|test|describe)\.(?:skip|only|todo|fixme)\b'
+  - '\bx(?:it|describe)\('
+tamper_suppressions:
+  - '\bmock\.module\('
+  - 'eslint-disable'
+  - '@ts-ignore'
+  - '@ts-expect-error'
+  - '@ts-nocheck'
+  - 'biome-ignore'
+  - 'oxlint-disable'
+fix_commits: '^fix(?:\([^)]*\))?!?:'

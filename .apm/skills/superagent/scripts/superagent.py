@@ -37,12 +37,16 @@ if hasattr(sys.stderr, "reconfigure"):
 
 
 
+# The gate under its name and the names it had before.
+GATE = ("proof-gate", "verify-gate", "review-gate")
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(description="superagent: board-based Coordinator-Member orchestration")
     sub = p.add_subparsers(dest="command", required=True)
 
-    def add(name: str, func: Any, help_: str) -> argparse.ArgumentParser:
-        sp = sub.add_parser(name, help=help_)
+    def add(name: str, func: Any, help_: str, aliases: tuple[str, ...] = ()) -> argparse.ArgumentParser:
+        sp = sub.add_parser(name, help=help_, aliases=aliases)
         sp.add_argument("--project", required=True, help="Target project path (its origin decides .superagent/<owner>-<repo>)")
         sp.add_argument("--output", help="Also write the full JSON result here")
         sp.set_defaults(func=func)
@@ -58,7 +62,7 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--base")
     sp.add_argument("--force", action="store_true")
     sp.add_argument("--user-visible", action="store_true",
-                    help="The Owner sees this stage's result; verify-gate --commit then requires stages/<s>/acceptance.json")
+                    help="The Owner sees this stage's result; proof-gate --commit then requires stages/<s>/acceptance.json")
     sp.add_argument("--with-default-roles", action="store_true",
                     help="Register the impl role from config.json kinds; the Owner approves the review role with it, for when a change needs the cross-model check")
     sp.add_argument("--confirm", action="store_true",
@@ -124,8 +128,10 @@ def build_parser() -> argparse.ArgumentParser:
     sp = add("verify-proof", cmd_verify_proof, "Members: run the project's own checks in the worktree and keep the proof in the stage")
     sp.add_argument("--stage", required=True)
     sp.add_argument("--worktree", help="Where the change is (default: the current directory)")
+    sp.add_argument("--probe", action="store_true", help="Ask for the cross-model check whatever the risk")
 
-    sp = add("verify-gate", cmd_verify_gate, "Check the report, logs, proof, risk, scope, CI, acceptance and the cross-model check of a commit")
+    sp = add("proof-gate", cmd_verify_gate, "Check the report, logs, proof, risk, scope, CI, acceptance and the cross-model check of a commit",
+             aliases=GATE[1:])
     sp.add_argument("--stage", required=True)
     sp.add_argument("--report", required=True)
     sp.add_argument("--marker", required=True)
@@ -167,7 +173,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     sp = add("stage-close", cmd_stage_close, "Archive a finished stage and remove its linked worktree(s)")
     sp.add_argument("--stage", required=True)
-    sp.add_argument("--owner-ack", help="Owner ruling to close a stage whose last verify-gate did not pass")
+    sp.add_argument("--owner-ack", help="Owner ruling to close a stage whose last proof-gate did not pass")
     sp.add_argument("--keep-worktree", action="store_true", help="Keep the stage's linked git worktree(s) instead of removing them")
     sp.add_argument("--force-remove-worktree", action="store_true", help="Force-remove dirty linked git worktree(s) on close")
 
@@ -196,7 +202,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 
-COORDINATOR_COMMANDS = ("stage-new", "mark-user-visible", "set-role", "dispatch", "verify-gate", "next-round", "reset-stage",
+COORDINATOR_COMMANDS = ("stage-new", "mark-user-visible", "set-role", "dispatch", *GATE, "next-round", "reset-stage",
                         "stage-close", "close-worker", "preflight")
 
 

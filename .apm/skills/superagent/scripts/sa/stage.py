@@ -18,21 +18,21 @@ from .board import post_message
 from .constants import (DEFAULT_KINDS, DEFAULT_MAX_REVIEW_ROUNDS, DEFAULT_MAX_STAGE_RESETS, PLACEHOLDER_RE,
                         ROUND_LIMIT_STATUS, ROUND_LOG_RE, ROUTER)
 from .metrics import record_merge
-from .proof import (FlowError, check_probe, check_verification, contract_section, proof_dir, read_flow,
+from .proof import (FlowError, check_probe, check_verification, contract_section, proof_dir, read_flow, write_bundle,
                     read_proofs)
 from .store import Repo, atomic_write_json, emit, iso_str, parse_iso, read_json, refuse_closed, run_cmd, stage_phase, utc_now
 from .watch import check_report_marker
 
 
-SCOPE_RULE = ("`verify-gate --commit` 拿 base 到 commit 的 diff 比對下面的 `scope` 區塊：一行一個 glob，相對 worktree 根目錄，"
+SCOPE_RULE = ("`proof-gate --commit` 拿 base 到 commit 的 diff 比對下面的 `scope` 區塊：一行一個 glob，相對 worktree 根目錄，"
               "`**` 跨目錄，`*` 不跨 `/`，結尾 `/` 代表整個目錄。區塊外的檔案逐一列名後擋下；區塊留空代表不允許改任何檔案。")
 SCOPE_BLOCK_RE = re.compile(r"^```scope[ \t]*\n(.*?)^```", re.M | re.S)
 STATES_BLOCK_RE = re.compile(r"^```states[ \t]*\n(.*?)^```", re.M | re.S)
 STATES_NONE_RE = re.compile(r"^none(?:\s*[:：]\s*(.*))?$", re.I)
-STATES_RULE = ("`verify-gate --commit` 拿 `acceptance.json` 的 `states` 比對下面的 `states` 區塊：一行一個必驗設計稿狀態名稱，"
+STATES_RULE = ("`proof-gate --commit` 拿 `acceptance.json` 的 `states` 比對下面的 `states` 區塊：一行一個必驗設計稿狀態名稱，"
                "`#` 開頭是註解；區塊留空即 FAIL。無設計稿的 CLI／部署階段單獨寫一行 `none: <理由>`（不可與其他狀態混列）。")
 CI_BLOCK_RE = re.compile(r"^```ci[ \t]*\n(.*?)^```", re.M | re.S)
-CI_RULE = ("`verify-gate --commit` 向 GitHub 查同一個 commit 的 CI：下面的 `ci` 區塊一行一個 job 名稱，`#` 開頭是註解，"
+CI_RULE = ("`proof-gate --commit` 向 GitHub 查同一個 commit 的 CI：下面的 `ci` 區塊一行一個 job 名稱，`#` 開頭是註解，"
            "列出的 job 都要成功；區塊留空即 FAIL。這些 job 會跑的檢查，本機不再整套重跑，只跑這次改到的測試和 CI 沒有的檢查。"
            "專案沒有 CI 時單獨寫一行 `none: <理由>`，全部檢查照舊在本機跑。")
 GITHUB_SLUG_RE = re.compile(r"(?:^|[@/])github\.com(?::\d+/|[:/])([\w.-]+/[\w.-]+?)(?:\.git)?/?$")
@@ -300,7 +300,7 @@ def cmd_mark_user_visible(args: argparse.Namespace) -> int:
         repo.save_state(state)
     record = repo.stage_dir(args.stage) / ACCEPTANCE_FILE
     return emit(args, {"ok": True, "stage": args.stage, "user_visible": True, "acceptance_record": str(record)},
-                [f"Stage '{args.stage}' is user-visible; `verify-gate --commit` now requires {record}."])
+                [f"Stage '{args.stage}' is user-visible; `proof-gate --commit` now requires {record}."])
 
 
 def glob_regex(pattern: str) -> re.Pattern[str]:
@@ -389,7 +389,7 @@ def check_ci(repo: Repo, rec: dict[str, Any], commit: str) -> dict[str, Any]:
     bad = [f"{n}: {c or s}" for n, s, c in runs if c != "success" and (n in jobs or c not in ("skipped", "neutral"))]
     bad += [f"{j}: no run on this commit" for j in jobs if j not in names]
     return {**out, "pass": not bad, "sha": sha, "jobs": jobs, "runs": len(runs), "failures": bad,
-            "hint": [f"CI on {sha}:", *(f"  {b}" for b in bad), "Push the commit, wait for CI or fix it, then rerun verify-gate."]}
+            "hint": [f"CI on {sha}:", *(f"  {b}" for b in bad), "Push the commit, wait for CI or fix it, then rerun proof-gate."]}
 
 
 def gate_snapshot(rec: dict[str, Any]) -> tuple[Any, ...]:
@@ -781,7 +781,7 @@ def cmd_verify_gate(args: argparse.Namespace) -> int:
     stage_rec = state["stages"][args.stage]
     cur_rnd = int(stage_rec.get("round", 1))
     if args.commit and args.round is not None and args.round != cur_rnd:
-        print(f"Error: --commit verify-gate must run on current round {cur_rnd} (got --round {args.round})", file=sys.stderr)
+        print(f"Error: --commit proof-gate must run on current round {cur_rnd} (got --round {args.round})", file=sys.stderr)
         return 1
     rnd = args.round or cur_rnd
     attempt = int(stage_rec.get("attempt", 1))
@@ -811,6 +811,8 @@ def cmd_verify_gate(args: argparse.Namespace) -> int:
         if stage_rec.get("user_visible"):
             checks.append(check_acceptance(repo, args.stage, args.commit, stage_rec=stage_rec,
                                            members=members, attempt=attempt, rnd=rnd))
+            if judged["proof"]:
+                write_bundle({**json.loads(Path(judged["proof"]).read_text(encoding="utf-8")), "path": judged["proof"]}, checks[-1])
         checks.append(evaluate_ui_reviews(repo, members, args.stage, attempt, rnd))
         # Last, and only offered when all of the above passes: it must not find what a command finds for nothing.
         if all(c["pass"] for c in checks):
@@ -838,7 +840,7 @@ def cmd_verify_gate(args: argparse.Namespace) -> int:
                 all_pass = False
                 checks.append({"name": "stage_unchanged", "pass": False,
                                "hint": ["user_visible, attempt, base, brief or dispatch state changed (or a dispatch is in-flight) "
-                                        "while the gate ran; result not recorded, rerun verify-gate"]})
+                                        "while the gate ran; result not recorded, rerun proof-gate"]})
             else:
                 now_rec["last_gate"] = {
                     "pass": all_pass, "round": rnd, "attempt": attempt, "report": str(report), "at": iso_str(utc_now()),
@@ -850,7 +852,7 @@ def cmd_verify_gate(args: argparse.Namespace) -> int:
                 if probe_ready:
                     now_rec["probe_ready"] = probe_ready
                 repo.save_state(state)
-    lines = [f"Verify-gate for stage '{args.stage}' round {rnd}: {'PASS' if all_pass else 'FAIL'}"]
+    lines = [f"Proof-gate for stage '{args.stage}' round {rnd}: {'PASS' if all_pass else 'FAIL'}"]
     for c in checks:
         lines.append(f"  - {c['name']}: {'ok' if c['pass'] else 'FAIL'}")
         lines += [f"      {h}" for h in (c.get("hint") or []) if not c["pass"]]
@@ -1043,7 +1045,7 @@ def cmd_reset_stage(args: argparse.Namespace) -> int:
 
 
 def gate_closable(rec: dict[str, Any]) -> bool:
-    """The last verify-gate --commit passed for the stage's current round and attempt."""
+    """The last proof-gate --commit passed for the stage's current round and attempt."""
     g = rec.get("last_gate") or {}
     return (bool(g.get("pass")) and bool(g.get("commit")) and g.get("round") == int(rec.get("round", 1))
             and g.get("attempt") == int(rec.get("attempt", 1)))
@@ -1173,7 +1175,7 @@ def cmd_stage_close(args: argparse.Namespace) -> int:
                 if not owner_ack:
                     reasons.append(f"stage is {stopped}; closing a stopped stage requires --owner-ack \"<裁定>\"")
             elif not (gate_closable(rec) or owner_ack):
-                reasons.append("no passing `verify-gate --commit <merge commit>` for the current round and attempt "
+                reasons.append("no passing `proof-gate --commit <merge commit>` for the current round and attempt "
                                "(a gate without --commit does not count); run it, or close with --owner-ack \"<裁定>\"")
             stage_wts = stage_linked_worktrees(repo, mine, in_use_elsewhere)
             dirty_wts = dirty_worktrees(stage_wts) if (not keep_wt and not force_wt and stage_wts) else []

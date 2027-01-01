@@ -1,0 +1,47 @@
+# PROTOTYPE. Web front ends with vitest and Playwright.
+fast_loop:
+  - 'npx --no-install oxlint --deny-warnings && npx --no-install eslint --cache --cache-location node_modules/.cache/eslint/ .'
+  - 'npx --no-install tsc --noEmit'
+  - 'npx --no-install vitest run --changed'
+contract_e2e:
+  - 'npx --no-install playwright test --grep @critical'
+robust: []
+protected_tests:
+  - '**/e2e/**'
+  - '**/contracts/**'
+  - '**/__snapshots__/**'
+high_risk_paths:
+  - '**/auth/**'
+  - '**/migrations/**'
+run_test: 'npx --no-install vitest run {path} -t "{name}"'
+ran_nothing: 'No test(?:s| files) found|no tests'
+ran_something: '^\s*Tests?:?\s+.*\b[1-9]\d* passed'
+did_not_build: 'Failed to resolve import|SyntaxError'
+tamper_test_files:
+  - '**/*.test.ts'
+  - '**/*.spec.ts'
+  - '**/*.test.tsx'
+  - '**/*.spec.tsx'
+  - '**/*.test.js'
+  - '**/*.spec.js'
+tamper_source_files:
+  - '**/*.ts'
+  - '**/*.tsx'
+  - '**/*.js'
+  - '**/*.jsx'
+tamper_functions:
+  - '^\s*(?:it|test)(?:\.\w+)*\(\s*(?:''([^'']+)''|"([^"]+)"|`([^`]+)`)'
+tamper_assertions:
+  - '\bexpect\('
+  - '\bassert(?:\.\w+)?\('
+tamper_skips:
+  - '\b(?:it|test|describe)\.(?:skip|only|todo|fixme)\b'
+  - '\bx(?:it|describe)\('
+tamper_suppressions:
+  - 'eslint-disable'
+  - '@ts-ignore'
+  - '@ts-expect-error'
+  - '@ts-nocheck'
+  - 'biome-ignore'
+  - 'oxlint-disable'
+fix_commits: '^fix(?:\([^)]*\))?!?:'

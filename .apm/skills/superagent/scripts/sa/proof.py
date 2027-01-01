@@ -1,7 +1,6 @@
-"""The project's own verification flow (`verification/`): read it from the default branch, run it, judge its records.
+"""PROTOTYPE. The engine lives here; a project only has VERIFY.yaml, or nothing when a language preset fits it.
 
-Nothing here decides what is risky or which test is protected; the project's files do. They are always read from the
-default branch, so a change cannot rewrite the rules that judge it.
+The settings are always read from the default branch, so a change cannot rewrite the rules that judge it.
 """
 
 from __future__ import annotations
@@ -16,16 +15,16 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
-from .constants import MAX_PROBES
 from .store import Repo, emit, foreign_repo, refuse_closed, run_cmd, stage_phase
+from .change import UsageError
+from .verify_yaml import CONFIG, settings
 from .watch import check_report_marker
 
-VERIFY = "verification/verify.py"
-CONFIG = "verification/config.json"
-CONTRACT = "verification/proof-contract.md"
-PROBE = "verification/blind-spot-probe.md"
+ENGINE = Path(__file__).resolve().parents[1] / "verify_engine.py"
+REFERENCES = ENGINE.parents[1] / "references"
+CONTRACT = REFERENCES / "PROOF_CONTRACT.template.md"
+PROBE = REFERENCES / "BLIND_SPOT_PROBE.template.md"
 REGISTER = "verification/replay.json"
-PROTECTED_BLOCK_RE = re.compile(r"^```protected-tests[ \t]*\n.*?^```", re.M | re.S)
 CONTRACT_SECTION_RE = re.compile(r"^## Proof Contract[ \t]*$.*", re.M | re.S)
 VERDICTS = "VERDICT: PASS|VERDICT: FAIL"
 # The member that writes brief.md, and with it the contract, starts before there is one.
@@ -45,41 +44,55 @@ def rules_ref(project: Path) -> str:
     raise FlowError(f"{project} has no main or master branch to read {CONFIG} from")
 
 
-def read_file(project: Path, ref: str, path: str) -> str:
+def show(project: Path, ref: str, path: str) -> str | None:
     res = run_cmd(["git", "-C", str(project), "show", f"{ref}:{path}"], timeout=10.0)
-    if not res["ok"]:
-        raise FlowError(f"{ref} of {project} has no {path}. Set up the project's verification flow with the "
-                        "`verification-setup` skill, merge it, fetch, then rerun")
-    return res["stdout"]
+    return res["stdout"] if res["ok"] else None
 
 
 def read_flow(project: Path) -> dict[str, Any]:
+    """The project's VERIFY.yaml on its preset, or the preset its files point to, and the class rules of its register."""
     ref = rules_ref(project)
-    texts = {path: read_file(project, ref, path) for path in (CONFIG, VERIFY, CONTRACT, PROBE)}
+    listing = run_cmd(["git", "-C", str(project), "ls-tree", "--name-only", ref], timeout=10.0)
     try:
-        cfg = json.loads(texts[CONFIG])
-    except ValueError as exc:
-        raise FlowError(f"{ref}:{CONFIG} is not valid JSON: {exc}") from None
-    return {"ref": ref, "config": cfg, "contract": texts[CONTRACT], "probe": texts[PROBE]}
+        cfg, source = settings(show(project, ref, CONFIG), listing["stdout"].splitlines(), f"{ref}:{CONFIG}")
+        register = json.loads(show(project, ref, REGISTER) or "{}")
+    except (UsageError, ValueError) as exc:
+        raise FlowError(f"{project}: {exc}") from None
+    return {"ref": ref, "config": cfg, "source": source, "contract": CONTRACT.read_text(encoding="utf-8"), "probe": PROBE.read_text(encoding="utf-8"),
+            "asks": {name: c["rule"]["ask"] for name, c in register.get("classes", {}).items() if c.get("rule")}}
+
+
+def probe_limit(project: Path) -> int:
+    try:
+        return read_flow(project)["config"]["max_probe_rounds"]
+    except FlowError:
+        return 1
 
 
 def contract_section(flow: dict[str, Any]) -> str:
-    """The template's `## Proof Contract`, with the project's protected tests already listed."""
-    found = CONTRACT_SECTION_RE.search(flow["contract"])
-    if not found or not PROTECTED_BLOCK_RE.search(found.group(0)):
-        raise FlowError(f"{flow['ref']}:{CONTRACT} has no `## Proof Contract` section with a protected-tests block")
-    paths = "".join(f"{e['path']}\n" for e in flow["config"].get("protected_tests") or [])
-    return PROTECTED_BLOCK_RE.sub(lambda _: f"```protected-tests\n{paths}```", found.group(0)).rstrip() + "\n"
+    """The template's `## Proof Contract`, filled with what the project's settings and register already say."""
+    cfg = flow["config"]
+    blocks = {
+        "proof-commands": cfg["contract_e2e"],
+        "risk": ["low"],
+        "protected-tests": [e["path"] for e in cfg["protected_tests"]],
+        "high-risk-paths": cfg["high_risk_paths"],
+        "recurring-mistakes": [f"{name}: <填寫：{ask}>" for name, ask in flow["asks"].items()],
+    }
+    text = CONTRACT_SECTION_RE.search(flow["contract"]).group(0)
+    for name, lines in blocks.items():
+        if lines:
+            text = re.sub(rf"^```{name}[ \t]*\n.*?^```", lambda _, n=name, body=lines: "\n".join([f"```{n}", *body, "```"]), text, flags=re.M | re.S)
+    return text.rstrip() + "\n"
 
 
 def run_verify(project: Path, ref: str, *argv: str) -> dict[str, Any]:
-    """Run the default branch's verify.py in `project`; `data` is its JSON result."""
+    """Run the engine in `project`, judged by the settings on `ref`; `data` is its JSON result."""
     with tempfile.TemporaryDirectory() as tmp:
-        script, out = Path(tmp) / "verify.py", Path(tmp) / "out.json"
-        script.write_text(read_file(project, ref, VERIFY), encoding="utf-8")
-        res = run_cmd([sys.executable, str(script), argv[0], "--base", ref, "--json", str(out), *argv[1:]], cwd=project, timeout=180.0)
+        out = Path(tmp) / "out.json"
+        res = run_cmd([sys.executable, str(ENGINE), argv[0], "--base", ref, "--json", str(out), *argv[1:]], cwd=project, timeout=180.0)
         if res["returncode"] not in (0, 1) or not out.is_file():
-            raise FlowError(f"verify.py {argv[0]} could not run: {(res['stderr'] or res['stdout']).strip()[-600:]}")
+            raise FlowError(f"{ENGINE.name} {argv[0]} could not run: {(res['stderr'] or res['stdout']).strip()[-600:]}")
         return {"pass": res["ok"], "data": json.loads(out.read_text(encoding="utf-8")),
                 "lines": [ln for ln in res["stdout"].splitlines() if ln.startswith(("contract:", "tamper:", "recurring:", "fix:"))]}
 
@@ -114,6 +127,12 @@ def read_proofs(folder: Path) -> list[dict[str, Any]]:
     return out
 
 
+def write_bundle(proof: dict[str, Any], ui_evidence: dict[str, Any] | None) -> None:
+    """proof_bundle.json is the newest proof; the numbered ones stay, because a flag in an earlier one never goes away."""
+    made = {**proof, "ui_evidence": ui_evidence}
+    Path(proof["path"]).with_name("proof_bundle.json").write_text(json.dumps(made, ensure_ascii=False, indent=2) + "\n", encoding="utf-8", newline="\n")
+
+
 def cmd_verify_proof(args: argparse.Namespace) -> int:
     """Run the project's `prove` in the member's worktree; the proof stays in the stage folder."""
     repo = Repo(args.project)
@@ -135,16 +154,14 @@ def cmd_verify_proof(args: argparse.Namespace) -> int:
     folder = proof_dir(repo, args.stage)
     try:
         ref = rules_ref(repo.project)
-        source = read_file(repo.project, ref, VERIFY)
     except FlowError as exc:
         return emit(args, {"ok": False, "error_code": "PROJECT_FLOW_MISSING"}, [f"Error [PROJECT_FLOW_MISSING]: {exc}."], exit_code=2)
-    with tempfile.TemporaryDirectory() as tmp:
-        script = Path(tmp) / "verify.py"
-        script.write_text(source, encoding="utf-8")
-        # Not captured: the checks run for minutes and the member needs to see which one it is on.
-        code = subprocess.run([sys.executable, str(script), "prove", "--base", ref, "--contract", str(brief_path(repo, rec)),
-                               "--contract-sha256", rec["contract_sha256"], "--out", str(folder)], cwd=workdir).returncode
+    # Not captured: the checks run for minutes and the member needs to see which one it is on.
+    code = subprocess.run([sys.executable, str(ENGINE), "prove", "--base", ref, "--contract", str(brief_path(repo, rec)),
+                           "--contract-sha256", rec["contract_sha256"], "--out", str(folder), *(["--probe"] if args.probe else [])], cwd=workdir).returncode
     made = read_proofs(folder)
+    if made:
+        write_bundle(made[-1], None)
     return emit(args, {"ok": code == 0, "stage": args.stage, "proof": made[-1] if made else None}, [], exit_code=code)
 
 
@@ -221,8 +238,8 @@ def check_probe(repo: Repo, rec: dict[str, Any], workers: dict[str, Any], judged
                 unreproduced: str | None, owner_ack: str | None) -> dict[str, Any]:
     """Whether the one-shot cross-model check lets this commit through. Only its FAIL, a data loss, security or contract
     problem with a failing test, blocks; the count never restarts, or redoing the stage would lift the limit."""
-    done = finished_probes(rec)
-    out: dict[str, Any] = {"name": "cross_model_check", "pass": False, "count": len(done), "limit": MAX_PROBES}
+    done, limit = finished_probes(rec), probe_limit(repo.project)
+    out: dict[str, Any] = {"name": "cross_model_check", "pass": False, "count": len(done), "limit": limit}
     if wid := running_probe(rec, workers):
         return {**out, "hint": [f"{wid} is still checking"]}
     if owner_ack:
@@ -232,7 +249,7 @@ def check_probe(repo: Repo, rec: dict[str, Any], workers: dict[str, Any], judged
         if reasons:
             return {**out, "needed": True, "hint": [*(f"needed: {r}" for r in reasons),
                                                      "when every other check passes, dispatch the `review` role without --brief"]}
-        return {**out, "pass": bool(judged["pass"]), "notes": ["not needed: low risk"] if judged["pass"] else [],
+        return {**out, "pass": bool(judged["pass"]), "notes": ["READY_TO_SHIP: low risk and no weakened test"] if judged["pass"] else [],
                 "hint": ["unknown until project_verification passes"]}
     last = done[-1]
     try:
@@ -250,13 +267,13 @@ def check_probe(repo: Repo, rec: dict[str, Any], workers: dict[str, Any], judged
             ok, text = unreproduced_log(unreproduced)
             return {**out, "pass": ok, "unreproduced": text if ok else None, "hint": [text],
                     "notes": [f"the reported tests do not fail on this commit: {text}"] if ok else []}
-        fix = "fix it with `next-round`" if len(done) < MAX_PROBES else f"both cross-model checks are used: {ask}"
+        fix = "fix it with `next-round`" if len(done) < limit else f"all {limit} cross-model check(s) are used. Fix it with `next-round`, then {ask}"
         return {**out, "hint": [f"{last['report']} reports a blocking problem. Run its tests on {last['commit'][:9]}: if they pass, "
                                 f"rerun with --probe-unreproduced <log>; if they fail, {fix}"]}
-    if len(done) < MAX_PROBES:
-        return {**out, "needed": True, "hint": ["the fix needs the second and last cross-model check; when every other check "
+    if len(done) < limit:
+        return {**out, "needed": True, "hint": ["the fix needs another cross-model check; when every other check "
                                                 "passes, dispatch the `review` role without --brief"]}
-    return {**out, "hint": [f"both cross-model checks are used and the change is different since; {ask}"]}
+    return {**out, "hint": [f"all {limit} cross-model check(s) are used and the change is different since; {ask}"]}
 
 
 def same_model(a: dict[str, Any], b: dict[str, Any]) -> bool:
@@ -271,18 +288,18 @@ def probe_blocker(repo: Repo, rec: dict[str, Any], workers: dict[str, Any], role
     """Why the cross-model check may not start: (error code, reason)."""
     ready = rec.get("probe_ready") or {}
     if (ready.get("attempt"), ready.get("round")) != (int(rec.get("attempt", 1)), int(rec.get("round", 1))):
-        return "PROBE_TOO_EARLY", "it is the last step: `verify-gate --commit` must pass everything else for the current round first"
+        return "PROBE_TOO_EARLY", "it is the last step: `proof-gate --commit` must pass everything else for the current round first"
     if wid := running_probe(rec, workers):
         return "PROBE_RUNNING", f"{wid} is still checking"
     writers = [w for w in workers.values() if w.get("stage") == rec["stage"] and w.get("kind") == "write" and w.get("role") != BRIEF_ROLE]
     writers = writers or [r for n, r in (rec.get("roles") or {}).items() if r.get("kind") == "write" and n != BRIEF_ROLE]
     if any(same_model(role, w) for w in writers):
         return "PROBE_SAME_MODEL", f"model {role.get('model')} wrote this change; the check needs a different one (`set-role`)"
-    done = finished_probes(rec)
+    done, limit = finished_probes(rec), probe_limit(repo.project)
     if not done:
         return None
-    if len(done) >= MAX_PROBES:
-        return "PROBE_LIMIT", f"both checks are used ({MAX_PROBES} in total, redoing the stage included); ask the Owner"
+    if len(done) >= limit:
+        return "PROBE_LIMIT", f"every check is used ({limit} in total, redoing the stage included); ask the Owner"
     if done[-1]["verdict"] == "PASS":
         return "PROBE_LIMIT", "only a check that found a blocking problem is followed by a second one"
     since = run_verify(repo.project, rules_ref(repo.project), "classify", "--commit", ready["commit"], "--since", done[-1]["commit"])
@@ -298,9 +315,9 @@ def probe_brief_text(repo: Repo, rec: dict[str, Any]) -> str:
     flow = read_flow(repo.project)
     commit, ref, done = rec["probe_ready"]["commit"], flow["ref"], finished_probes(rec)
     git = f"git -C {repo.project.as_posix()}"
-    again = (f"- **這是第二次，也是最後一次**。上一次的報告：`{done[-1]['report']}`\n"
+    again = (f"- **這是再次檢查**。上一次的報告：`{done[-1]['report']}`\n"
              f"- **只看這些修正**：`{git} diff {done[-1]['commit']} {commit}`\n" if done else "")
-    return (f"# 階段 {rec['stage']}：跨模型檢查（第 {len(done) + 1} 次，總共最多 {MAX_PROBES} 次）\n\n"
+    return (f"# 階段 {rec['stage']}：跨模型檢查（第 {len(done) + 1} 次，總共最多 {flow['config']['max_probe_rounds']} 次）\n\n"
             f"- **驗收條件**：`{brief_path(repo, rec)}` 的 `## Proof Contract`。其他段落不用讀\n"
             f"- **改動**：`{git} diff {ref}...{commit}`\n"
             f"- **證明檔**：`{rec['probe_ready']['proof']}`\n{again}\n"

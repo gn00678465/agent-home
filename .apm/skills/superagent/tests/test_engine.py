@@ -8,8 +8,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-ASSETS = Path(__file__).resolve().parents[1] / "assets" / "verification"
-VERIFY = ASSETS / "verify.py"
+VERIFY = Path(__file__).resolve().parents[1] / "scripts" / "verify_engine.py"
 
 CONFIG = {
     "version": 1,
@@ -66,6 +65,17 @@ anything
 """
 
 
+def as_yaml(text: str) -> str:
+    """The settings of these tests were written for config.json; say the same in VERIFY.yaml as far as it can."""
+    old = json.loads(text)
+    new = {"preset": "go", "fast_loop": [s["run"] for s in old.get("static_checks", [])], "contract_e2e": [], "ci_jobs": old.get("ci_jobs", []),
+           "robust": [e["run"] for e in old.get("required_proofs", [])], "protected_tests": [e["path"] for e in old.get("protected_tests", [])],
+           "high_risk_paths": [p for r in old.get("risk", {}).values() for p in r.get("paths", [])],
+           **{f"tamper_{k}": v for k, v in old.get("tamper", {}).items() if k in ("test_files", "source_files", "functions", "assertions", "skips", "suppressions")},
+           **{k: str(old.get(k, "")) for k in ("run_test", "did_not_build", "fix_commits", "ran_nothing", "ran_something", "timeout_sec")}}
+    return "".join(f"{k}:\n" + "".join(f"  - {json.dumps(x)}\n" for x in v) if isinstance(v, list) else f"{k}: {json.dumps(v)}\n" for k, v in new.items())
+
+
 class Case(unittest.TestCase):
     def setUp(self) -> None:
         tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
@@ -94,6 +104,8 @@ class Case(unittest.TestCase):
         return subprocess.run(["git", "-c", "core.autocrlf=false", *args], cwd=self.root, env=self.env, check=True, capture_output=True).stdout.decode("utf-8").strip()
 
     def write(self, path: str, text: str) -> None:
+        if path == "verification/config.json":
+            path, text = "VERIFY.yaml", as_yaml(text)
         target = self.root / path
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes(text.encode("utf-8"))
@@ -103,7 +115,7 @@ class Case(unittest.TestCase):
         self.git("commit", "-q", "-m", message)
         return self.git("rev-parse", "HEAD")
 
-    def contract(self, commands: str = "echo ok demo", risk: str = "low", protected: str = "golden/**") -> None:
+    def contract(self, commands: str = "echo ok demo", risk: str = "low", protected: str = "golden/**\n**/testdata/**") -> None:
         self.brief.write_text(CONTRACT.format(commands=commands, risk=risk, protected=protected), encoding="utf-8")
 
     def run_verify(self, *args: str) -> tuple[int, dict, str]:
@@ -225,7 +237,7 @@ class Risk(Case):
         self.write("auth/key.go", "package auth\n\nvar k = 1\n")
         self.commit()
         _, result, _ = self.classify("--commit", "HEAD")
-        self.assertEqual((result["risk"]["categories"], result["rule_files"]), (["security"], ["verification/config.json"]))
+        self.assertEqual((result["risk"]["categories"], result["rule_files"]), (["high_risk_paths"], ["VERIFY.yaml"]))
 
     def test_the_probe_can_be_asked_for(self) -> None:
         _, result, _ = self.classify("--probe")
@@ -355,7 +367,7 @@ class Register(Case):
         self.assertEqual(self.classify("--commit", "HEAD")[0], 0)
 
     def contract_with(self, answers: str) -> None:
-        text = CONTRACT.format(commands="echo ok demo", risk="low", protected="golden/**")
+        text = CONTRACT.format(commands="echo ok demo", risk="low", protected="golden/**\n**/testdata/**")
         self.brief.write_text(text.replace("## Scope", f"```recurring-mistakes\n{answers}\n```\n\n## Scope"), encoding="utf-8")
 
     def test_the_contract_answers_every_class_with_a_rule(self) -> None:

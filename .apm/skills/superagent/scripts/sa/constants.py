@@ -68,9 +68,6 @@ DEFAULT_MAX_STAGE_RESETS = 2
 DEFAULT_MAX_REVIEW_ROUNDS = 2
 ROUND_LIMIT_STATUS = "round_limit"
 
-# Cross-model checks per stage, counted apart from rounds: a fix for CI or a PR comment must not use one up.
-MAX_PROBES = 2
-
 # Max dispatches per (stage, attempt, round, role) before requiring Owner --owner-ack (prevents autonomous dispatch loops).
 DEFAULT_MAX_DISPATCHES_PER_ROUND = 3
 

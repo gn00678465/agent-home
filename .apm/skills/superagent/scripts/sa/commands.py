@@ -17,11 +17,11 @@ from .adaptors import ADAPTORS, LaunchRequest, get_adaptor
 from .ade import detect_router, ensure_watcher, is_router_live, same_router
 from .board import orca_sessions, post_message, stage_rulings, worker_instructions
 from .constants import (DEFAULT_KINDS, DEFAULT_MAX_DISPATCHES_PER_ROUND, DEFAULT_MAX_REVIEW_ROUNDS,
-                        DEFAULT_MAX_STAGE_RESETS, DEFAULT_WATCHDOG, MAX_PROBES, ROLE_NAME_RE, ROUND_LIMIT_STATUS,
+                        DEFAULT_MAX_STAGE_RESETS, DEFAULT_WATCHDOG, ROLE_NAME_RE, ROUND_LIMIT_STATUS,
                         ROUTER)
 from .hooks import write_claude_settings
 from .preflight import dispatch_blocker
-from .proof import BRIEF_ROLE, FlowError, check_contract, finished_probes, probe_blocker, probe_brief_text
+from .proof import BRIEF_ROLE, FlowError, check_contract, finished_probes, probe_blocker, probe_brief_text, probe_limit
 from .stage import (_default_roles_snapshot, display_status, is_ui_review_worker, local_done_check, reap_stale_reservations,
                     workdirs_in_use_elsewhere)
 from .store import (Repo, atomic_write_json, default_worktree_path, emit, ensure_home_ignored,
@@ -258,7 +258,7 @@ def cmd_dispatch(args: argparse.Namespace) -> int:
         workdir = default_worktree_path(repo.project, args.stage)
     else:
         workdir = repo.project
-    # verify-gate and stage-close run git in --project, so work done in another repository can never pass or be cleaned up.
+    # proof-gate and stage-close run git in --project, so work done in another repository can never pass or be cleaned up.
     if other := foreign_repo(repo.project, workdir):
         return emit(args, {"ok": False, "error_code": "FOREIGN_WORKTREE", "workdir": str(workdir), "belongs_to": str(other)},
                     [f"Error [FOREIGN_WORKTREE]: {workdir} belongs to {other}, not to {repo.project}; nothing done.",
@@ -309,7 +309,7 @@ def cmd_dispatch(args: argparse.Namespace) -> int:
                     [f"[dry-run] Would dispatch {wid} via {ade} ({cli}).", f"Brief: {brief}", f"Report: {report}"])
 
     # Pre-launch atomic reservation: enforce per-round dispatch cap, invalidate last_gate, bump monotonic dispatch_seq,
-    # and mark an in-flight reservation before launching any external process so verify-gate / stage-close cannot race.
+    # and mark an in-flight reservation before launching any external process so proof-gate / stage-close cannot race.
     with repo.lock():
         cfg = repo.load_config()
         state = repo.load_state()
@@ -666,7 +666,7 @@ def cmd_board(args: argparse.Namespace) -> int:
         c = r["worker_counts"]
         lines.append(f"  {r['stage']}: {r['status']} | round {r['round']}/{cap} | attempt {r['attempt']} | gate {gate_label(r['last_gate'])} | "
                      f"workers {c['active']}/{c['ready']}/{c['closed']} (active/ready/closed) | "
-                     f"cross-model checks {r['cross_model_checks']}/{MAX_PROBES}")
+                     f"cross-model checks {r['cross_model_checks']}/{probe_limit(repo.project)}")
     if args.stage:
         detail = [{k: w.get(k) for k in ("id", "role", "cli", "status", "last_post_seq", "alert_count", "last_incident_path")}
                   for w in workers if w.get("stage") == args.stage]

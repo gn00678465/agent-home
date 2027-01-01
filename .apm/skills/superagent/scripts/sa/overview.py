@@ -19,7 +19,7 @@ from .store import emit, iso_str, parse_iso, read_json, run_cmd, store_key, supe
 LIGHTS = {
     "owner": "🟣 待 Owner 拍板",
     "stuck": "🔴 卡住/ROUND_LIMIT",
-    "merge": "🟢 已過 verify-gate 待合併",
+    "merge": "🟢 已過 proof-gate 待合併",
     "review": "🟡 待驗收",
     "running": "🔵 執行中",
     "idle": "⚪ 閒置",
@@ -138,7 +138,7 @@ def stage_light(rec: dict[str, Any], workers: list[dict[str, Any]], posts: list[
         return "merge"
     if active:
         return "running"
-    # A ready worker has reported; the next move (verify-gate, review, close-worker) is the Coordinator's.
+    # A ready worker has reported; the next move (proof-gate, review, close-worker) is the Coordinator's.
     return "review" if any(w.get("status") == "ready" for w in workers) else "idle"
 
 
@@ -155,7 +155,7 @@ def stage_next_summary(rec: dict[str, Any], light: str, asks: list[dict[str, Any
         commit = (rec.get("last_gate") or {}).get("commit") or ""
         return f"待合併 {commit}".strip()
     if light == "review":
-        return "待跑 verify-gate"
+        return "待跑 proof-gate"
     if light == "running":
         active_ids = [w.get("id") or w.get("role") or "worker" for w in workers if w.get("status") == "active"]
         return f"{active_ids[0]} 執行中" if active_ids else "執行中"

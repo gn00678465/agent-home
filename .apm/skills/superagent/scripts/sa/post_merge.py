@@ -71,7 +71,7 @@ def merged_pull(repo: str, sha: str) -> int | None:
 
 
 def verify(*args: str) -> subprocess.CompletedProcess[str]:
-    return run(sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), "verify.py"), *args)
+    return run(sys.executable, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "verify_engine.py"), *args)
 
 
 def reasons_for_tests(base: str, title: str) -> str:

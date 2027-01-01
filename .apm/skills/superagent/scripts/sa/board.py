@@ -245,7 +245,7 @@ def worker_instructions(repo: Repo, wid: str, role: str, brief: Path, report: Pa
     prove = f"{cli_cmd('heavy', repo, '--')} {cli_cmd('verify-proof', repo, '--stage', prove_stage)}" if prove_stage else ""
     prove_step = (
         f"   回報前先證明自己的改動。在你的 worktree 執行下面這行，結果只有過或不過。邊改邊跑；commit 之後再跑一次，"
-        f"`verify-gate` 只認那個 commit 的證明：\n\n   ```\n   {prove}\n   ```\n\n"
+        f"`proof-gate` 只認那個 commit 的證明：\n\n   ```\n   {prove}\n   ```\n\n"
         f"   `brief.md` 的 `## Proof Contract` 已鎖定，不要改。它指出既有測試被改弱時，把測試改回來；"
         f"確實要改就在 commit 訊息加一行 `Test-Change-Reason: <路徑> -- <理由>`。\n\n" if prove else ""
     )

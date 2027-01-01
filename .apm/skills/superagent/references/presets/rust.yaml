@@ -1,0 +1,32 @@
+# PROTOTYPE. Cargo workspaces.
+fast_loop:
+  - 'cargo check --workspace --all-targets'
+  - 'cargo clippy --workspace -- -D warnings'
+  - 'if cargo nextest --version >/dev/null 2>&1; then cargo nextest run --lib; else cargo test --workspace --lib; fi'
+contract_e2e:
+  - 'cargo test --workspace --tests'
+robust: []
+protected_tests:
+  - '**/snapshots/**'
+high_risk_paths:
+  - '**/auth/**'
+  - '**/migrations/**'
+tamper_test_files:
+  - 'tests/**'
+  - '**/tests/**'
+tamper_source_files:
+  - '**/*.rs'
+tamper_functions:
+  - '^\s*(?:pub )?(?:async )?fn (\w+)'
+tamper_assertions:
+  - '\b(?:debug_)?assert(?:_eq|_ne|_matches)?!'
+  - '\bpanic!'
+tamper_skips:
+  - '#\[ignore\b'
+tamper_suppressions:
+  - '#!?\[allow\('
+run_test: 'cargo test --workspace {name}'
+ran_nothing: 'running 0 tests'
+ran_something: '^test result: ok\. [1-9]\d* passed'
+did_not_build: '^error(?:\[E\d+\])?: '
+fix_commits: '^fix(?:\([^)]*\))?!?:'

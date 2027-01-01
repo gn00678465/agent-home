@@ -79,7 +79,7 @@ class FlowBase(Base):
 
 class Contract(FlowBase):
     def test_a_project_without_the_flow_cannot_open_a_stage(self) -> None:
-        flow.git(self.proj, "rm", "-rq", "verification/blind-spot-probe.md")
+        flow.git(self.proj, "rm", "-q", "VERIFY.yaml")
         flow.git(self.proj, "commit", "-q", "-m", "drop")
         code, res = self.cli("stage-new", "--stage", "s2", "--goal", "g")
         self.assertEqual((code, res["error_code"]), (1, "PROJECT_FLOW_MISSING"))
@@ -88,15 +88,15 @@ class Contract(FlowBase):
 
     def test_the_brief_is_filled_from_the_default_branch_only(self) -> None:
         flow.git(self.proj, "checkout", "-q", "-b", "feat/x")
-        self.commit({"verification/config.json": json.dumps({**flow.CONFIG, "ci_jobs": ["unit"], "protected_tests": []})})
+        self.commit({"VERIFY.yaml": flow.yaml({**flow.CONFIG, "ci_jobs": ["unit"], "protected_tests": []})})
         self.assertEqual(self.cli("stage-new", "--stage", "s2", "--goal", "g")[0], 0)
-        self.assertIn("```protected-tests\ncontract/**\n```", (self.repo.stage_dir("s2") / "brief.md").read_text(encoding="utf-8"))
+        self.assertIn("```protected-tests\n**/snapshots/**\ncontract/**\n```", (self.repo.stage_dir("s2") / "brief.md").read_text(encoding="utf-8"))
         flow.git(self.proj, "checkout", "-q", "main")
         flow.git(self.proj, "merge", "-q", "--ff-only", "feat/x")
         self.assertEqual(self.cli("stage-new", "--stage", "s3", "--goal", "g")[0], 0)
         text = (self.repo.stage_dir("s3") / "brief.md").read_text(encoding="utf-8")
         self.assertIn("```ci\nunit\n```", text)
-        self.assertIn("```protected-tests\n```", text)
+        self.assertIn("```protected-tests\n**/snapshots/**\n```", text)
 
     def test_work_cannot_start_until_the_contract_is_filled(self) -> None:
         self.approve_roles()
@@ -146,7 +146,7 @@ class Proof(FlowBase):
         self.assertEqual((code, res["proof"]["pass"], res["proof"]["dirty"]), (0, True, False))
         code, checks = self.gate(sha)
         self.assertEqual(code, 0, checks)
-        self.assertEqual(checks["cross_model_check"]["notes"], ["not needed: low risk"])
+        self.assertEqual(checks["cross_model_check"]["notes"], ["READY_TO_SHIP: low risk and no weakened test"])
         self.assertEqual((self.stage()["last_gate"]["risk_tier"], self.stage()["last_gate"]["tamper_flags"]), ("low", 0))
         later = self.commit({"a.py": "x = 2\n"})
         self.assertIn(f"no proof of {later}", self.gate(later)[1]["project_verification"]["hint"][0])
@@ -180,16 +180,10 @@ class Proof(FlowBase):
 
     def test_the_gate_shows_a_module_nobody_sorted_and_stops_settings_that_match_nothing(self) -> None:
         self.start_writer()
-        path = self.proj / "verification/config.json"
-        cfg = json.loads(path.read_text(encoding="utf-8"))
-        sha = self.commit({"verification/config.json": json.dumps({**cfg, "modules": ["pkg/*"]}), "pkg/new/a.py": "x = 1\n"})
-        check = self.gate(sha)[1]["project_verification"]
-        self.assertIn("warning: pkg/new is in no risk category", check["notes"][0])
-        low = [{"paths": ["pkg/old/**"], "why": "x"}]
-        sha = self.commit({"verification/config.json": json.dumps({**cfg, "low_risk": low})})
+        sha = self.commit({"VERIFY.yaml": flow.yaml({**flow.CONFIG, "high_risk_paths": ["pkg/old/**"]})})
         check = self.gate(sha)[1]["project_verification"]
         self.assertFalse(check["pass"])
-        self.assertIn("low_risk names pkg/old/**, and no file matches it", " ".join(check["hint"]))
+        self.assertIn("names pkg/old/**, and no file matches it", " ".join(check["hint"]))
 
 
 class CrossModelCheck(FlowBase):
@@ -252,10 +246,22 @@ class CrossModelCheck(FlowBase):
         self.assertEqual((len(rec["probes"]), "contract_sha256" in rec), (2, False))
         self.assertEqual(self.cli("dispatch", "--stage", "s1", "--role", "impl", "--name", "impl-2")[0], 0)
         redone = self.risky("x = 4\n")
-        self.assertIn("both cross-model checks are used", self.gate(redone)[1]["cross_model_check"]["hint"][0])
+        self.assertIn("all 2 cross-model check(s) are used", self.gate(redone)[1]["cross_model_check"]["hint"][0])
         self.assertEqual(self.probe("--name", "p3")[1]["error_code"], "PROBE_LIMIT")
         code, _ = self.gate(redone, "--probe-ack", "負責人接受")
         self.assertEqual((code, self.stage()["last_gate"]["probe_owner_ack"]), (0, "負責人接受"))
+
+    def test_one_check_unless_the_project_asks_for_more(self) -> None:
+        flow.git(self.proj, "checkout", "-q", "main")
+        self.commit({"VERIFY.yaml": flow.yaml({k: v for k, v in flow.CONFIG.items() if k != "max_probe_rounds"})})
+        flow.git(self.proj, "checkout", "-q", "-B", "work")
+        self.start_writer()
+        self.gate(self.risky())
+        self.assertEqual(self.probe()[0], 0)
+        self.check_done("review-s1", "FAIL")
+        _, checks = self.gate(self.risky("x = 2\n", tests__login="def test_login():\n    assert 1\n"))
+        self.assertEqual((checks["cross_model_check"]["count"], checks["cross_model_check"]["limit"]), (1, 1))
+        self.assertEqual(self.probe("--name", "p2")[1]["error_code"], "PROBE_LIMIT")
 
     def test_a_report_whose_tests_pass_does_not_block(self) -> None:
         self.start_writer()
