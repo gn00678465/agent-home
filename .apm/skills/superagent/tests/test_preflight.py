@@ -5,6 +5,7 @@ from __future__ import annotations
 import contextlib
 import io
 import json
+import shutil
 import sys
 import unittest
 from pathlib import Path
@@ -40,7 +41,8 @@ class Preflight(Base):
 
     def launch(self, req) -> LaunchPlan:
         self.dirs = req.extra_dirs
-        return LaunchPlan(command=["true"] if self.screen else ["bash", str(req.prompt_file.with_suffix(".sh"))])
+        # By name alone Windows starts the WSL bash, which has no C: paths.
+        return LaunchPlan(command=["true"] if self.screen else [shutil.which("bash"), req.prompt_file.with_suffix(".sh").as_posix()])
 
     def out(self, *argv: str) -> tuple[int, str]:
         buf = io.StringIO()

@@ -44,7 +44,7 @@ def _probe_role(repo: Repo, role: dict[str, Any], commands: list[str], workdir: 
     out = shlex.quote(str(result))
     script.write_text("".join(f"o=$(timeout 60 bash -c {shlex.quote(c)} 2>&1 </dev/null); echo \"{i} $? $(printf %s \"$o\" | tail -n 1)\" >> {out}\n"
                               for i, c in enumerate(commands)) + f"echo {DONE} >> {out}\n", encoding="utf-8")
-    text = f"這是派工前檢查。只執行 `bash {script}` 一次，不改任何檔案，不修復失敗的項目，執行完就結束。"
+    text = f"這是派工前檢查。只執行 `bash {shlex.quote(script.as_posix())}` 一次，不改任何檔案，不修復失敗的項目，執行完就結束。"
     prompt.write_text(text, encoding="utf-8")
     plan = adaptor.launch(LaunchRequest(wid=wid, role=wid, stage="preflight", workdir=workdir, prompt_file=prompt, instructions=text,
                                         cli=role["cli"], model=role["model"], effort=role["effort"], extra_dirs=worker_dirs(repo)))
