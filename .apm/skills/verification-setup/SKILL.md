@@ -29,7 +29,7 @@ disable-model-invocation: true
 | `verification/blind-spot-probe.md` | 跨模型檢查者的說明 |
 | `.github/workflows/post-merge.yml` | 什麼時候執行 `post_merge.py` |
 
-`<SKILL>` 是本檔所在目錄。專案已有 `verification/` 時，逐檔和 `<SKILL>/assets/` 比對，列出差異問使用者要更新哪些，再從第 3 步開始。
+`<SKILL>` 是本檔所在目錄。專案已有 `verification/` 時，這次是更新：重構後、加了新模組，或 `classify` 說設定對不到檔案時都算。照 [`references/drift.md`](references/drift.md) 做，不從第 1 步重來。
 
 ## 1. 盤點
 
@@ -50,6 +50,7 @@ disable-model-invocation: true
 - `static_checks`：改完程式一定要過的檢查，總時間壓在 2 分鐘內。
 - `required_proofs`：改到某些路徑就一定要加跑的測試。來源是 `replay.json` 的問題類型，以及既有的性質測試。
 - `protected_tests`：端到端測試、契約測試、錄下來的輸出。
+- `modules`：專案的模組放在哪一層，例如 `internal/*`。`low_risk` 列出確定是低風險的模組和原因。兩者讓之後新增的模組不會沒人分類。
 - `run_test`、`did_not_build`、`fix_commits` 和 `replay.json`：照 [`references/feedback-loop.md`](references/feedback-loop.md)，從舊的審查紀錄和修 bug 的 PR 登記嚴重問題。
 
 完成條件：`python verification/verify.py replay` 通過，代表每條登記的測試拿掉修正就會失敗。同一類有兩條以上的都有規則。`python verification/verify.py classify` 的結束碼是 0 或 1，不是 2。五類風險各有路徑，或寫明 `"none": true` 和原因。
@@ -99,6 +100,8 @@ python <SKILL>/scripts/trial.py --config verification/config.json --register ver
 | 只改內部邏輯並補測試 | 通過，`probe: not required` |
 | 五類風險各改一處 | 通過，`probe: required` |
 | 驗收條件少一段 | `contract` 不通過 |
+| 把高風險的資料夾改名，設定不改 | 不通過，指出對不到的路徑 |
+| 新增一個沒分類的模組 | 通過，印出 `warn:` |
 | 讓測試失敗；讓指令篩不到任何測試 | `prove` 不通過 |
 | 寫一個和登記過的問題同類的新改動 | 不通過，印出要回答的問題 |
 | 同一個改動，commit 寫上 `Recurrence-Check:` 和測試名稱 | 通過，`prove` 有跑這條測試 |

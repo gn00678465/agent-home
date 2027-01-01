@@ -9,6 +9,8 @@
   "fix_commits": "",
   "ran_nothing": "",
   "ran_something": "",
+  "modules": [],
+  "low_risk": [],
   "protected_tests": [],
   "required_proofs": [],
   "risk": {

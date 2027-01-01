@@ -1041,7 +1041,7 @@ deployments:
   owners:
   - .
   active_owner: .
-  content_hash: sha256:4df3599077f6f32da93ec6e00bd97eafba571afef301d1a3da8b9ef8883876f6
+  content_hash: sha256:3947e2afe88d9d94af1c8edf502eca22446acbe895bbe32d6b191cf07489a71d
 - kind: project-relative
   target: claude
   value: .claude/skills/verification-setup/agents/openai.yaml
@@ -1077,7 +1077,7 @@ deployments:
   owners:
   - .
   active_owner: .
-  content_hash: sha256:4e43205ffc93bd36eb5b0b34bf0a2c6a288b18d32aa5c235e731cdaff611469c
+  content_hash: sha256:f78378c8518df572c4d56cb9cea4733ab1727d7df5abe74fc88e275b9fb9147c
 - kind: project-relative
   target: claude
   value: .claude/skills/verification-setup/assets/verification/post_merge.py
@@ -1113,7 +1113,16 @@ deployments:
   owners:
   - .
   active_owner: .
-  content_hash: sha256:e4fb2f93969129ff24a271efacd55091acd7a57db44c58a4e8295cd56c2a1c4f
+  content_hash: sha256:6888d167087bfd406f1f5b04ff2486a25e746bdb550e4d3687c394fbd6a1fb98
+- kind: project-relative
+  target: claude
+  value: .claude/skills/verification-setup/references/drift.md
+  runtime: null
+  scope: project
+  owners:
+  - .
+  active_owner: .
+  content_hash: sha256:26292a7d6777044100648b15de26e0d3d57de9718e256cddf2031d9cef2c646a
 - kind: project-relative
   target: claude
   value: .claude/skills/verification-setup/references/feedback-loop.md
@@ -1122,7 +1131,7 @@ deployments:
   owners:
   - .
   active_owner: .
-  content_hash: sha256:43cd6f90dddc1ae2dcd8e64f9591b5bda7e0c573575fc25141317c666fdb203b
+  content_hash: sha256:f0068c6ebced3b9a14a4227a02b6c48ee1afefc7267b22dcee45122c481be216
 - kind: project-relative
   target: claude
   value: .claude/skills/verification-setup/references/post-merge.md
@@ -1176,7 +1185,7 @@ deployments:
   owners:
   - .
   active_owner: .
-  content_hash: sha256:b092e72d5b0f294350a26ba6040813e709ae41404b203235c5481a70da408c64
+  content_hash: sha256:c737c40c60c0daf3a40981aae6f14c3cd453dc7f924b88a3ee089142a2d2af31
 - kind: project-relative
   target: codex
   value: .agents/skills/be-delusional
@@ -2184,7 +2193,7 @@ deployments:
   owners:
   - .
   active_owner: .
-  content_hash: sha256:4df3599077f6f32da93ec6e00bd97eafba571afef301d1a3da8b9ef8883876f6
+  content_hash: sha256:3947e2afe88d9d94af1c8edf502eca22446acbe895bbe32d6b191cf07489a71d
 - kind: project-relative
   target: codex
   value: .agents/skills/verification-setup/agents/openai.yaml
@@ -2220,7 +2229,7 @@ deployments:
   owners:
   - .
   active_owner: .
-  content_hash: sha256:4e43205ffc93bd36eb5b0b34bf0a2c6a288b18d32aa5c235e731cdaff611469c
+  content_hash: sha256:f78378c8518df572c4d56cb9cea4733ab1727d7df5abe74fc88e275b9fb9147c
 - kind: project-relative
   target: codex
   value: .agents/skills/verification-setup/assets/verification/post_merge.py
@@ -2256,7 +2265,16 @@ deployments:
   owners:
   - .
   active_owner: .
-  content_hash: sha256:e4fb2f93969129ff24a271efacd55091acd7a57db44c58a4e8295cd56c2a1c4f
+  content_hash: sha256:6888d167087bfd406f1f5b04ff2486a25e746bdb550e4d3687c394fbd6a1fb98
+- kind: project-relative
+  target: codex
+  value: .agents/skills/verification-setup/references/drift.md
+  runtime: null
+  scope: project
+  owners:
+  - .
+  active_owner: .
+  content_hash: sha256:26292a7d6777044100648b15de26e0d3d57de9718e256cddf2031d9cef2c646a
 - kind: project-relative
   target: codex
   value: .agents/skills/verification-setup/references/feedback-loop.md
@@ -2265,7 +2283,7 @@ deployments:
   owners:
   - .
   active_owner: .
-  content_hash: sha256:43cd6f90dddc1ae2dcd8e64f9591b5bda7e0c573575fc25141317c666fdb203b
+  content_hash: sha256:f0068c6ebced3b9a14a4227a02b6c48ee1afefc7267b22dcee45122c481be216
 - kind: project-relative
   target: codex
   value: .agents/skills/verification-setup/references/post-merge.md
@@ -2319,7 +2337,7 @@ deployments:
   owners:
   - .
   active_owner: .
-  content_hash: sha256:b092e72d5b0f294350a26ba6040813e709ae41404b203235c5481a70da408c64
+  content_hash: sha256:c737c40c60c0daf3a40981aae6f14c3cd453dc7f924b88a3ee089142a2d2af31
 - kind: project-relative
   target: codex
   value: .codex/agents/subtractive-brake.toml
@@ -2447,6 +2465,7 @@ local_deployed_files:
 - .agents/skills/verification-setup/assets/verification/proof-contract.md
 - .agents/skills/verification-setup/assets/verification/replay.json
 - .agents/skills/verification-setup/assets/verification/verify.py
+- .agents/skills/verification-setup/references/drift.md
 - .agents/skills/verification-setup/references/feedback-loop.md
 - .agents/skills/verification-setup/references/post-merge.md
 - .agents/skills/verification-setup/references/risk-mapping.md
@@ -2572,6 +2591,7 @@ local_deployed_files:
 - .claude/skills/verification-setup/assets/verification/proof-contract.md
 - .claude/skills/verification-setup/assets/verification/replay.json
 - .claude/skills/verification-setup/assets/verification/verify.py
+- .claude/skills/verification-setup/references/drift.md
 - .claude/skills/verification-setup/references/feedback-loop.md
 - .claude/skills/verification-setup/references/post-merge.md
 - .claude/skills/verification-setup/references/risk-mapping.md
@@ -2677,22 +2697,23 @@ local_deployed_file_hashes:
   .agents/skills/ui-design/agents/openai.yaml: sha256:0903c5d1c67a30d364db76cd079de3d12aaa020d0ac9f93cb78cd71f04d5b701
   .agents/skills/ui-design/references/DESIGN.template.md: sha256:c329508b4f999e7cd1287efab9d0ca1bcfc8347781acaba24e2ff348ad1f0080
   .agents/skills/ui-design/references/ui-review.md: sha256:e8d22cdc2b7022023e68e3873ac8824e9cc4c71964314941ff685c0bbad64827
-  .agents/skills/verification-setup/SKILL.md: sha256:4df3599077f6f32da93ec6e00bd97eafba571afef301d1a3da8b9ef8883876f6
+  .agents/skills/verification-setup/SKILL.md: sha256:3947e2afe88d9d94af1c8edf502eca22446acbe895bbe32d6b191cf07489a71d
   .agents/skills/verification-setup/agents/openai.yaml: sha256:6f3c0309cd7f0a3cfe7c5d0f6ba61020be0521a32e3916ceaf7a72dd29ad72ac
   .agents/skills/verification-setup/assets/.github/workflows/post-merge.yml: sha256:30c709151113bcee9f5a6a947f50c1846cb901e6d534eb16709557120174ba86
   .agents/skills/verification-setup/assets/verification/blind-spot-probe.md: sha256:0286b05bba3c8b16a8d2c4d2f5e2a25138d05917df68caa67beb73a4d898989c
-  .agents/skills/verification-setup/assets/verification/config.json: sha256:4e43205ffc93bd36eb5b0b34bf0a2c6a288b18d32aa5c235e731cdaff611469c
+  .agents/skills/verification-setup/assets/verification/config.json: sha256:f78378c8518df572c4d56cb9cea4733ab1727d7df5abe74fc88e275b9fb9147c
   .agents/skills/verification-setup/assets/verification/post_merge.py: sha256:fcdf3abc058b921f9bc9a7fa70a2edf2e9eb0d516d77683363ddc7bb5cd44db1
   .agents/skills/verification-setup/assets/verification/proof-contract.md: sha256:29fda5ad7951bda51d440a72a4e4c10425d191f93ee0b81cf2eca1902ca1c0ba
   .agents/skills/verification-setup/assets/verification/replay.json: sha256:83b6256bb857f05ecea648125aa204bd7f4d5e976e75c7e76249bdcdd48e93a6
-  .agents/skills/verification-setup/assets/verification/verify.py: sha256:e4fb2f93969129ff24a271efacd55091acd7a57db44c58a4e8295cd56c2a1c4f
-  .agents/skills/verification-setup/references/feedback-loop.md: sha256:43cd6f90dddc1ae2dcd8e64f9591b5bda7e0c573575fc25141317c666fdb203b
+  .agents/skills/verification-setup/assets/verification/verify.py: sha256:6888d167087bfd406f1f5b04ff2486a25e746bdb550e4d3687c394fbd6a1fb98
+  .agents/skills/verification-setup/references/drift.md: sha256:26292a7d6777044100648b15de26e0d3d57de9718e256cddf2031d9cef2c646a
+  .agents/skills/verification-setup/references/feedback-loop.md: sha256:f0068c6ebced3b9a14a4227a02b6c48ee1afefc7267b22dcee45122c481be216
   .agents/skills/verification-setup/references/post-merge.md: sha256:f77b6a22f71e443bc577876580221782e71b44da3e9a45d49ecf9fda53a4a2b6
   .agents/skills/verification-setup/references/risk-mapping.md: sha256:53f5a32427c1e017c95d9d1349c4defbb544aa38bff26d260872752e42e9f06f
   .agents/skills/verification-setup/references/tamper-patterns.md: sha256:2f9498795a3f34a478e208a64e6da30312eff18727253b470d02e261ce72fe99
   .agents/skills/verification-setup/scripts/trial.py: sha256:7bfceb6dc120983a7d138294955651e86dcd5889a64096b5a5086fc3f6a46b60
   .agents/skills/verification-setup/tests/test_post_merge.py: sha256:8fea00a86ddc3de97eb4eea129b63687b31e56560c48d8ddb0e509ed88610313
-  .agents/skills/verification-setup/tests/test_verify.py: sha256:b092e72d5b0f294350a26ba6040813e709ae41404b203235c5481a70da408c64
+  .agents/skills/verification-setup/tests/test_verify.py: sha256:c737c40c60c0daf3a40981aae6f14c3cd453dc7f924b88a3ee089142a2d2af31
   .claude/agents/subtractive-brake.md: sha256:b063f12a1c34fddcc489680019bd302fa4051ba3167c9c10592f01b7bd1f5d23
   .claude/skills/be-delusional/SKILL.md: sha256:e79faa21a1e51481938edf56e969a6a3803e6236a5b849f5ed07a87afe38cb41
   .claude/skills/be-delusional/agents/openai.yaml: sha256:b9c8547bf5203b34a97f4d83a0aa5e8c3bf246bce507dc99fad901126a8986fe
@@ -2790,20 +2811,21 @@ local_deployed_file_hashes:
   .claude/skills/ui-design/agents/openai.yaml: sha256:0903c5d1c67a30d364db76cd079de3d12aaa020d0ac9f93cb78cd71f04d5b701
   .claude/skills/ui-design/references/DESIGN.template.md: sha256:c329508b4f999e7cd1287efab9d0ca1bcfc8347781acaba24e2ff348ad1f0080
   .claude/skills/ui-design/references/ui-review.md: sha256:e8d22cdc2b7022023e68e3873ac8824e9cc4c71964314941ff685c0bbad64827
-  .claude/skills/verification-setup/SKILL.md: sha256:4df3599077f6f32da93ec6e00bd97eafba571afef301d1a3da8b9ef8883876f6
+  .claude/skills/verification-setup/SKILL.md: sha256:3947e2afe88d9d94af1c8edf502eca22446acbe895bbe32d6b191cf07489a71d
   .claude/skills/verification-setup/agents/openai.yaml: sha256:6f3c0309cd7f0a3cfe7c5d0f6ba61020be0521a32e3916ceaf7a72dd29ad72ac
   .claude/skills/verification-setup/assets/.github/workflows/post-merge.yml: sha256:30c709151113bcee9f5a6a947f50c1846cb901e6d534eb16709557120174ba86
   .claude/skills/verification-setup/assets/verification/blind-spot-probe.md: sha256:0286b05bba3c8b16a8d2c4d2f5e2a25138d05917df68caa67beb73a4d898989c
-  .claude/skills/verification-setup/assets/verification/config.json: sha256:4e43205ffc93bd36eb5b0b34bf0a2c6a288b18d32aa5c235e731cdaff611469c
+  .claude/skills/verification-setup/assets/verification/config.json: sha256:f78378c8518df572c4d56cb9cea4733ab1727d7df5abe74fc88e275b9fb9147c
   .claude/skills/verification-setup/assets/verification/post_merge.py: sha256:fcdf3abc058b921f9bc9a7fa70a2edf2e9eb0d516d77683363ddc7bb5cd44db1
   .claude/skills/verification-setup/assets/verification/proof-contract.md: sha256:29fda5ad7951bda51d440a72a4e4c10425d191f93ee0b81cf2eca1902ca1c0ba
   .claude/skills/verification-setup/assets/verification/replay.json: sha256:83b6256bb857f05ecea648125aa204bd7f4d5e976e75c7e76249bdcdd48e93a6
-  .claude/skills/verification-setup/assets/verification/verify.py: sha256:e4fb2f93969129ff24a271efacd55091acd7a57db44c58a4e8295cd56c2a1c4f
-  .claude/skills/verification-setup/references/feedback-loop.md: sha256:43cd6f90dddc1ae2dcd8e64f9591b5bda7e0c573575fc25141317c666fdb203b
+  .claude/skills/verification-setup/assets/verification/verify.py: sha256:6888d167087bfd406f1f5b04ff2486a25e746bdb550e4d3687c394fbd6a1fb98
+  .claude/skills/verification-setup/references/drift.md: sha256:26292a7d6777044100648b15de26e0d3d57de9718e256cddf2031d9cef2c646a
+  .claude/skills/verification-setup/references/feedback-loop.md: sha256:f0068c6ebced3b9a14a4227a02b6c48ee1afefc7267b22dcee45122c481be216
   .claude/skills/verification-setup/references/post-merge.md: sha256:f77b6a22f71e443bc577876580221782e71b44da3e9a45d49ecf9fda53a4a2b6
   .claude/skills/verification-setup/references/risk-mapping.md: sha256:53f5a32427c1e017c95d9d1349c4defbb544aa38bff26d260872752e42e9f06f
   .claude/skills/verification-setup/references/tamper-patterns.md: sha256:2f9498795a3f34a478e208a64e6da30312eff18727253b470d02e261ce72fe99
   .claude/skills/verification-setup/scripts/trial.py: sha256:7bfceb6dc120983a7d138294955651e86dcd5889a64096b5a5086fc3f6a46b60
   .claude/skills/verification-setup/tests/test_post_merge.py: sha256:8fea00a86ddc3de97eb4eea129b63687b31e56560c48d8ddb0e509ed88610313
-  .claude/skills/verification-setup/tests/test_verify.py: sha256:b092e72d5b0f294350a26ba6040813e709ae41404b203235c5481a70da408c64
+  .claude/skills/verification-setup/tests/test_verify.py: sha256:c737c40c60c0daf3a40981aae6f14c3cd453dc7f924b88a3ee089142a2d2af31
   .codex/agents/subtractive-brake.toml: sha256:2a5a3a1729c67fb0d212b6d71e6e4d1c378ca33e597c3c30cb03851cba153e02

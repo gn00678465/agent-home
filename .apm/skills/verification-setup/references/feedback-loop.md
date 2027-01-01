@@ -46,7 +46,7 @@
 | `found` | `review` 審查時、`main_ci` 預設分支的 CI、`smoke` 實跑、`later_work` 後續工作、`user` 使用者回報 |
 | `status` | `fixed` 已修，要有測試。`open` 還沒修，只登記。`accepted` 決定不修，要有 `note` 寫明誰決定、為什麼 |
 | `incident` | 對應的 issue 編號，沒有就省略 |
-| `broken_commit`、`fixed_commit` | 補登舊問題時才寫。這次的改動會用起點和 HEAD |
+| `broken_commit`、`fixed_commit` | 補登舊問題時才寫。這次的改動用起點和 HEAD；合併之後，程式自己找出帶進修正的那個合併 commit |
 
 ## 分類
 

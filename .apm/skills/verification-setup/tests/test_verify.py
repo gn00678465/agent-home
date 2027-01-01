@@ -84,6 +84,8 @@ class Case(unittest.TestCase):
         self.write("lib/api.go", "func Open() {}\nfunc inner() {}\n")
         self.write("auth/key.go", "package auth\n")
         self.write("golden/out.txt", "hello\n")
+        self.write("parser/keep.txt", "")
+        self.write("ui/keep.txt", "")
         self.commit("init")
         self.git("switch", "-q", "-c", "work")
         self.contract()
@@ -410,6 +412,22 @@ class Replay(Case):
         rc, _, out = self.run_verify("replay", "--case", "2-1")
         self.assertEqual(rc, 0, out)
 
+    def test_a_merged_fix_is_replayed_from_the_commit_that_brought_it(self) -> None:
+        self.fix(status="open", tests=[])
+        self.git("switch", "-q", "main")
+        self.git("merge", "-q", "--no-ff", "-m", "merge the record", "work")
+        self.write("cmd/run.go", "package cmd\nc.Flags().Bool(x)\nvar y = 1\n")
+        self.commit("still broken")
+        self.git("switch", "-q", "-c", "repair")
+        self.fix()
+        self.git("switch", "-q", "main")
+        self.git("merge", "-q", "--no-ff", "-m", "merge the fix", "repair")
+        self.git("switch", "-q", "-c", "later")
+        self.write("lib/api.go", "func Open() {}\n")
+        self.commit("later")
+        rc, _, out = self.run_verify("replay", "--case", "2-1")
+        self.assertEqual(rc, 0, out)
+
     def test_an_older_problem_names_its_commits(self) -> None:
         self.fix()
         fixed = self.git("rev-parse", "HEAD")
@@ -417,6 +435,66 @@ class Replay(Case):
         self.write("cmd/run.go", "package cmd\nrewritten fixed\n")
         self.fix(fixed_commit=fixed, broken_commit=broken)
         self.assertEqual(self.run_verify("replay", "--case", "2-1")[0], 0)
+
+
+class Drift(Case):
+    """Settings that no longer match the project protect nothing, so they stop the change that leaves them behind."""
+
+    def rules(self, **changes: object) -> None:
+        self.write("verification/config.json", json.dumps({**CONFIG, **changes}))
+
+    def test_a_moved_module_takes_its_settings_along(self) -> None:
+        (self.root / "auth").rename(self.root / "login")
+        rc, result, out = self.classify()
+        self.assertEqual((rc, result["risk"]["categories"]), (1, ["security"]))
+        self.assertIn("risk.security names auth/**, and no file matches it", out)
+        self.rules(risk={**CONFIG["risk"], "security": {"paths": ["login/**"], "why": "secrets"}})
+        self.assertEqual(self.classify()[0], 0)
+        self.commit("move")
+        self.assertEqual(self.classify("--commit", "HEAD")[0], 0)
+
+    def test_every_kind_of_path_is_checked(self) -> None:
+        gone = ["gone/**"]
+        cases = {
+            "protected_tests": {"protected_tests": [{"path": "gone/**", "why": "x"}]},
+            "required_proofs": {"required_proofs": [{"paths": gone, "run": "true", "why": "x"}]},
+            "low_risk": {"low_risk": [{"paths": gone, "why": "x"}]},
+            "risk.cross_module": {"risk": {**CONFIG["risk"], "cross_module": {"removed_lines": [{"paths": gone, "pattern": "x"}], "why": "x"}}},
+        }
+        for where, changes in cases.items():
+            with self.subTest(where):
+                self.rules(**changes)
+                self.assertIn(f"{where} names gone/**", self.classify()[2])
+        self.rules(tamper={**CONFIG["tamper"], "test_files": gone})
+        self.assertIn("tamper.test_files matches no file", self.classify()[2])
+        self.rules(protected_tests=[{"path": "gone/**", "why": "x", "may_be_empty": True}])
+        self.assertEqual(self.classify()[1]["drift"]["problems"], [])
+        self.rules()
+        classes = {"deletes": {"mistake": "x", "rule": {**RULE, "always": ["cmd/gone.go"]}}}
+        self.write("verification/replay.json", json.dumps({**REPLAY, "classes": classes}))
+        self.assertIn("the rule of class deletes names cmd/gone.go", self.classify()[2])
+
+    def test_a_new_module_nobody_sorted_is_a_warning(self) -> None:
+        self.rules(modules=["*"], low_risk=[{"paths": ["lib/**", "cmd/**", "parser/**", "verification/**"], "why": "inner code"}])
+        self.assertEqual(self.classify()[1]["drift"], {"problems": [], "warnings": []})
+        self.write("billing/pay.go", "package billing\n")
+        rc, result, out = self.classify()
+        self.assertEqual((rc, len(result["drift"]["warnings"])), (0, 1))
+        self.assertIn("warn: billing is in no risk category", out)
+
+    def test_the_contract_template_lists_the_protected_tests(self) -> None:
+        for lines, text in (("", "has golden/**, but"), ("golden/**\nold/**\n", "lists old/**, but"), ("golden/**\n", ""), ("<填寫：路徑>\n", "")):
+            with self.subTest(lines):
+                self.write("verification/proof-contract.md", f"```protected-tests\n{lines}```\n")
+                rc, _, out = self.classify()
+                self.assertEqual(rc, 1 if text else 0)
+                self.assertIn(text, out)
+
+    def test_settings_that_cannot_be_read_are_a_setup_error(self) -> None:
+        self.write("verification/config.json", "{}")
+        self.assertEqual(self.classify()[0], 2)
+        (self.root / "verification/config.json").unlink()
+        self.assertEqual(self.classify()[0], 1)
 
 
 class Contract(Case):
