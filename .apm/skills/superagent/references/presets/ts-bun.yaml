@@ -1,7 +1,7 @@
 # PROTOTYPE. Projects that run on bun.
 fast_loop:
-  - 'if [ -f biome.json ] || [ -f biome.jsonc ]; then bunx --no-install biome check .; elif ls eslint.config.* >/dev/null 2>&1; then bunx --no-install eslint --cache --cache-location node_modules/.cache/eslint/ .; else echo "no linter is set up"; fi'
-  - 'bunx --no-install tsc --noEmit'
+  - 'has() { [ -e "node_modules/.bin/$1" ]; }; if has biome; then bunx --no-install biome check .; elif has eslint; then bunx --no-install eslint --cache --cache-location node_modules/.cache/eslint/ .; else echo "no linter is installed"; fi'
+  - 'has() { [ -e "node_modules/.bin/$1" ]; }; if has tsc; then bunx --no-install tsc --noEmit; else echo "typescript is not installed; no type check"; fi'
 contract_e2e:
   - 'bun test'
 robust: []
@@ -9,8 +9,12 @@ protected_tests:
   - '**/e2e/**'
   - '**/contracts/**'
   - '**/__snapshots__/**'
+# 只列登入、秘密處理和會動到既有資料的遷移。為什麼不放更多，見 references/verify-yaml.md。
 high_risk_paths:
   - '**/auth/**'
+  - '**/auth.*'
+  - '**/credentials/**'
+  - '**/secrets/**'
   - '**/migrations/**'
 run_test: 'bun test {path} -t "{name}"'
 ran_nothing: 'No tests found|0 pass'

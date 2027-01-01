@@ -17,7 +17,7 @@ from typing import Any
 
 from .store import Repo, emit, foreign_repo, refuse_closed, run_cmd, stage_phase
 from .change import UsageError
-from .verify_yaml import CONFIG, settings
+from .verify_yaml import CONFIG, EXTRAS, settings, split_clauses
 from .watch import check_report_marker
 
 ENGINE = Path(__file__).resolve().parents[1] / "verify_engine.py"
@@ -56,9 +56,14 @@ def read_flow(project: Path) -> dict[str, Any]:
     try:
         cfg, source = settings(show(project, ref, CONFIG), listing["stdout"].splitlines(), f"{ref}:{CONFIG}")
         register = json.loads(show(project, ref, REGISTER) or "{}")
+        extras = {k: show(project, ref, cfg[k]) if cfg[k] else "" for k in EXTRAS}
+        if gone := [cfg[k] for k, text in extras.items() if text is None]:
+            raise UsageError(f"{CONFIG} names {', '.join(gone)}, and {ref} has no such file")
+        locked, later = split_clauses(extras["contract_extra"], cfg["contract_extra"])
     except (UsageError, ValueError) as exc:
         raise FlowError(f"{project}: {exc}") from None
     return {"ref": ref, "config": cfg, "source": source, "contract": CONTRACT.read_text(encoding="utf-8"), "probe": PROBE.read_text(encoding="utf-8"),
+            "locked": locked, "later": later, "probe_extra": extras["probe_extra"].strip(),
             "asks": {name: c["rule"]["ask"] for name, c in register.get("classes", {}).items() if c.get("rule")}}
 
 
@@ -73,7 +78,8 @@ def contract_section(flow: dict[str, Any]) -> str:
     """The template's `## Proof Contract`, filled with what the project's settings and register already say."""
     cfg = flow["config"]
     blocks = {
-        "proof-commands": cfg["contract_e2e"],
+        "proof-commands": [e["run"] for e in cfg["contract_e2e"] if not e["paths"]],
+        "conditional-commands": [f"{', '.join(e['paths'])} => {e['run']}" for e in cfg["contract_e2e"] if e["paths"]],
         "risk": ["low"],
         "protected-tests": [e["path"] for e in cfg["protected_tests"]],
         "high-risk-paths": cfg["high_risk_paths"],
@@ -83,7 +89,11 @@ def contract_section(flow: dict[str, Any]) -> str:
     for name, lines in blocks.items():
         if lines:
             text = re.sub(rf"^```{name}[ \t]*\n.*?^```", lambda _, n=name, body=lines: "\n".join([f"```{n}", *body, "```"]), text, flags=re.M | re.S)
-    return text.rstrip() + "\n"
+    if not blocks["conditional-commands"]:
+        text = re.sub(r"^```conditional-commands\n```\n\n", "", text, flags=re.M)
+    if flow["locked"]:
+        text = text.replace("\n```proof-commands\n", f"\n{flow['locked']}\n\n```proof-commands\n", 1)
+    return text.rstrip() + "\n" + (f"\n{flow['later']}\n" if flow["later"] else "")
 
 
 def run_verify(project: Path, ref: str, *argv: str) -> dict[str, Any]:
@@ -322,4 +332,4 @@ def probe_brief_text(repo: Repo, rec: dict[str, Any]) -> str:
             f"- **改動**：`{git} diff {ref}...{commit}`\n"
             f"- **證明檔**：`{rec['probe_ready']['proof']}`\n{again}\n"
             "這是唯讀的工作：不改檔案，不 commit，不 push。報告路徑和回報指令在你的 prompt 檔。\n\n"
-            f"{flow['probe'].strip()}\n")
+            + flow["probe"].strip().replace("\n## 報告\n", f"\n## 這個專案另外要看的\n\n{flow['probe_extra']}\n\n## 報告\n" if flow["probe_extra"] else "\n## 報告\n", 1) + "\n")

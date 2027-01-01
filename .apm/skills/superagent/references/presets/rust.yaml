@@ -1,26 +1,37 @@
 # PROTOTYPE. Cargo workspaces.
 fast_loop:
   - 'cargo check --workspace --all-targets'
-  - 'cargo clippy --workspace -- -D warnings'
-  - 'if cargo nextest --version >/dev/null 2>&1; then cargo nextest run --lib; else cargo test --workspace --lib; fi'
+  - 'if cargo clippy --version >/dev/null 2>&1; then cargo clippy --workspace --all-targets -- -D warnings; else echo "clippy is not installed; cargo check only"; fi'
 contract_e2e:
-  - 'cargo test --workspace --tests'
+  # 不用 `--lib`：只有執行檔的專案會因此失敗。
+  - 'if cargo nextest --version >/dev/null 2>&1; then cargo nextest run --workspace; else cargo test --workspace; fi'
 robust: []
 protected_tests:
   - '**/snapshots/**'
+# 只列登入、秘密處理和會動到既有資料的遷移。為什麼不放更多，見 references/verify-yaml.md。
 high_risk_paths:
   - '**/auth/**'
+  - '**/auth.*'
+  - '**/credentials/**'
+  - '**/secrets/**'
   - '**/migrations/**'
 tamper_test_files:
   - 'tests/**'
   - '**/tests/**'
+  - '**/tests.rs'
+  - '**/*_test.rs'
+  - '**/*_tests.rs'
 tamper_source_files:
   - '**/*.rs'
+# 寫在 src/ 裡的單元測試：從這一行起，到它的項目結束。
+tamper_inline_tests: '^[ \t]*#\[cfg\((?:all\(\s*)?test\b'
 tamper_functions:
-  - '^\s*(?:pub )?(?:async )?fn (\w+)'
+  - '^\s*(?:pub )?(?:async )?(?:unsafe )?fn (\w+)'
 tamper_assertions:
   - '\b(?:debug_)?assert(?:_eq|_ne|_matches)?!'
+  - '\bprop_assert(?:_eq|_ne)?!'
   - '\bpanic!'
+  - '#\[should_panic'
 tamper_skips:
   - '#\[ignore\b'
 tamper_suppressions:
@@ -28,5 +39,5 @@ tamper_suppressions:
 run_test: 'cargo test --workspace {name}'
 ran_nothing: 'running 0 tests'
 ran_something: '^test result: ok\. [1-9]\d* passed'
-did_not_build: '^error(?:\[E\d+\])?: '
+did_not_build: '^error: could not compile|^error\[E\d+\]: '
 fix_commits: '^fix(?:\([^)]*\))?!?:'

@@ -1,4 +1,4 @@
-"""PROTOTYPE. What a change is: its files before and after, read from git. Moved unchanged out of verify.py."""
+"""PROTOTYPE. What a change is: its files before and after, read from git, and which part of them is tests."""
 
 from __future__ import annotations
 
@@ -145,10 +145,43 @@ def split_tests(text: str, functions: re.Pattern[str] | None) -> dict[str, str]:
     for line in text.split("\n"):
         hit = functions.search(line) if functions else None
         if hit:
+            above = blocks[name]
             name = next((g for g in hit.groups() if g), line.strip())
-            blocks.setdefault(name, [])
+            at = len(above)
+            while at and re.match(r"\s*(?:@|#\[)", above[at - 1]):
+                at -= 1
+            marks = above[at:]  # a decorator or attribute, such as a skip, belongs to the function under it
+            del above[at:]
+            blocks.setdefault(name, []).extend(marks)
         blocks[name].append(line)
     return {k: "\n".join(v).rstrip() for k, v in blocks.items()}
+
+
+NOT_CODE = re.compile(r"""//[^\n]*|/\*.*?\*/|(?<!\w)[bc]?r(#*)".*?"\1|"(?:\\.|[^"\\])*"|'(?:\\.[^']*|[^'\\])'""", re.S)
+
+
+def split_inline(path: str, text: str, tamper: dict[str, Any]) -> tuple[str, str]:
+    """(product code, tests) of a file. Rust keeps unit tests in the source file, each item under `#[cfg(test)]`."""
+    if matches(path, tamper["test_files"]):
+        return "", text
+    if not tamper.get("inline_tests") or not matches(path, tamper["source_files"]) or not text:
+        return text, ""
+    # Same length as the text, so that a brace inside a string or comment does not count and positions still fit.
+    code = NOT_CODE.sub(lambda m: re.sub(r"[^\n]", " ", m.group(0)), text)
+    product, tests, at = [], [], 0
+    for start in re.finditer(tamper["inline_tests"], code, re.M):
+        if start.start() < at:
+            continue
+        depth, end = 0, len(code)
+        for i in range(start.start(), len(code)):
+            depth += (code[i] in "([{") - (code[i] in ")]}")
+            if depth <= 0 and (code[i] == "}" or code[i] == ";"):
+                end = i + 1
+                break
+        product.append(text[at:start.start()])
+        tests.append(text[start.start():end])
+        at = end
+    return "".join([*product, text[at:]]), "\n".join(tests)
 
 
 def has_test(text: str, name: str, cfg: dict[str, Any]) -> bool:

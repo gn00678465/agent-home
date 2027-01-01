@@ -1,15 +1,19 @@
 # PROTOTYPE. Go modules.
 fast_loop:
   - 'out=$(git ls-files -z "*.go" | xargs -0 gofmt -l) && echo "$out" && [ -z "$out" ]'
-  - 'if command -v golangci-lint >/dev/null; then golangci-lint run --fast; else echo "golangci-lint is not installed; go vet only" && go vet ./...; fi'
+  - 'if command -v golangci-lint >/dev/null; then if golangci-lint run --help | grep -q -- --fast-only; then golangci-lint run --fast-only; else golangci-lint run --fast; fi; else echo "golangci-lint is not installed; go vet only" && go vet ./...; fi'
   - 'go test -short ./...'
 contract_e2e:
-  - 'go test -race ./...'
+  - 'if [ "$(go env CGO_ENABLED)" = 1 ]; then go test -race ./...; else echo "no C compiler is installed; the tests run without -race" && go test ./...; fi'
 robust: []
 protected_tests:
   - '**/testdata/**'
+# 只列登入、秘密處理和會動到既有資料的遷移。為什麼不放更多，見 references/verify-yaml.md。
 high_risk_paths:
   - '**/auth/**'
+  - '**/auth.*'
+  - '**/credentials/**'
+  - '**/secrets/**'
   - '**/migrations/**'
 tamper_test_files:
   - '**/*_test.go'
@@ -27,6 +31,7 @@ tamper_suppressions:
   - '//\s*nolint'
   - '//\s*lint:ignore'
   - '//\s*#nosec'
+  - '^\s*_ = \w*[eE]rr\w*\s*(?://.*)?$'
 run_test: "go test -count=1 -run '^{name}$' ./{dir}"
 did_not_build: '\[(?:build|setup) failed\]'
 ran_nothing: 'no tests to run|no test files'

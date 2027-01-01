@@ -20,7 +20,18 @@ CONFIG = {
 
 
 def yaml(config: dict[str, Any]) -> str:
-    return "".join(f"{k}:\n" + "".join(f"  - {json.dumps(x)}\n" for x in v) if isinstance(v, list) else f"{k}: {json.dumps(str(v))}\n" for k, v in config.items())
+    out = ""
+    for key, value in config.items():
+        if not isinstance(value, list):
+            out += f"{key}: {json.dumps(str(value))}\n"
+            continue
+        out += f"{key}:\n"
+        for item in value:
+            if isinstance(item, dict):
+                out += f"  - run: {json.dumps(item['run'])}\n    paths:\n" + "".join(f"      - {json.dumps(p)}\n" for p in item["paths"])
+            else:
+                out += f"  - {json.dumps(item)}\n"
+    return out
 
 
 SETTINGS_FILES = ("contract/keep.txt", "tests/keep.txt", "auth/keep.txt")

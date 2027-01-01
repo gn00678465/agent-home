@@ -11,30 +11,20 @@ from pathlib import Path
 VERIFY = Path(__file__).resolve().parents[1] / "scripts" / "verify_engine.py"
 
 CONFIG = {
-    "version": 1,
-    "static_checks": [{"name": "syntax", "run": "test ! -f broken"}],
+    "preset": "go",
+    "fast_loop": ["test ! -f broken"],
+    "contract_e2e": [{"run": "echo ok parser", "paths": ["parser/**"]}],
+    "robust": ["echo ok robust"],
+    "protected_tests": ["golden/**"],
+    "high_risk_paths": ["auth/**", "ui/**"],
     "run_test": "sh {dir}/run.sh {name}",
     "did_not_build": "build failed",
     "fix_commits": "^fix[(:]",
     "ran_nothing": "no tests to run",
     "ran_something": "^ok ",
-    "protected_tests": [{"path": "golden/**", "why": "recorded output"}],
-    "required_proofs": [{"paths": ["parser/**"], "run": "echo ok parser", "why": "it crashed before"}],
-    "risk": {
-        "security": {"paths": ["auth/**"], "why": "secrets"},
-        "schema": {"none": True, "why": "no stored data"},
-        "cross_module": {"removed_lines": [{"paths": ["lib/**"], "pattern": "^func [A-Z]"}], "why": "used by others"},
-        "public_api": {"removed_lines": [{"paths": ["cmd/**"], "pattern": "Flags\\(\\)"}], "why": "flags"},
-        "core_ui": {"paths": ["ui/**"], "why": "screens"},
-    },
-    "tamper": {
-        "test_files": ["**/*_test.go", "golden/**"],
-        "source_files": ["**/*.go"],
-        "functions": ["^func (\\w+)\\("],
-        "assertions": ["t\\.Error"],
-        "skips": ["t\\.Skip"],
-        "suppressions": ["//nolint"],
-    },
+    "tamper_test_files": ["golden/**"],
+    "tamper_assertions": ["t\\.Error"],
+    "tamper_skips": ["t\\.Skip"],
 }
 CASE = {"id": "1-3", "pull_request": 1, "class": "deletes", "found": "review", "status": "fixed", "problem": "it deleted a file",
         "tests": [{"path": "a_test.go", "name": "TestReplay"}]}
@@ -65,15 +55,19 @@ anything
 """
 
 
-def as_yaml(text: str) -> str:
-    """The settings of these tests were written for config.json; say the same in VERIFY.yaml as far as it can."""
-    old = json.loads(text)
-    new = {"preset": "go", "fast_loop": [s["run"] for s in old.get("static_checks", [])], "contract_e2e": [], "ci_jobs": old.get("ci_jobs", []),
-           "robust": [e["run"] for e in old.get("required_proofs", [])], "protected_tests": [e["path"] for e in old.get("protected_tests", [])],
-           "high_risk_paths": [p for r in old.get("risk", {}).values() for p in r.get("paths", [])],
-           **{f"tamper_{k}": v for k, v in old.get("tamper", {}).items() if k in ("test_files", "source_files", "functions", "assertions", "skips", "suppressions")},
-           **{k: str(old.get(k, "")) for k in ("run_test", "did_not_build", "fix_commits", "ran_nothing", "ran_something", "timeout_sec")}}
-    return "".join(f"{k}:\n" + "".join(f"  - {json.dumps(x)}\n" for x in v) if isinstance(v, list) else f"{k}: {json.dumps(v)}\n" for k, v in new.items())
+def as_yaml(settings: dict) -> str:
+    out = ""
+    for key, value in settings.items():
+        if not isinstance(value, list):
+            out += f"{key}: {json.dumps(str(value), ensure_ascii=False)}\n"
+            continue
+        out += f"{key}:\n"
+        for item in value:
+            if isinstance(item, dict):
+                out += f"  - run: {json.dumps(item['run'])}\n    paths:\n" + "".join(f"      - {json.dumps(p)}\n" for p in item["paths"])
+            else:
+                out += f"  - {json.dumps(item)}\n"
+    return out
 
 
 class Case(unittest.TestCase):
@@ -87,7 +81,7 @@ class Case(unittest.TestCase):
         self.env = {**os.environ, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1", "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.com",
                     "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@example.com"}
         self.git("init", "-q", "-b", "main")
-        self.write("verification/config.json", json.dumps(CONFIG))
+        self.write("VERIFY.yaml", as_yaml(CONFIG))
         self.write("verification/replay.json", json.dumps(REPLAY))
         self.write("a_test.go", TEST)
         self.write("cmd/run.go", "package cmd\nc.Flags().Bool(x)\nvar y = 1\n")
@@ -104,8 +98,6 @@ class Case(unittest.TestCase):
         return subprocess.run(["git", "-c", "core.autocrlf=false", *args], cwd=self.root, env=self.env, check=True, capture_output=True).stdout.decode("utf-8").strip()
 
     def write(self, path: str, text: str) -> None:
-        if path == "verification/config.json":
-            path, text = "VERIFY.yaml", as_yaml(text)
         target = self.root / path
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes(text.encode("utf-8"))
@@ -214,16 +206,27 @@ class Risk(Case):
         self.assertEqual((rc, result["risk"]["tier"], result["probe"]["required"]), (0, "low", False))
         self.assertIn("risk_tier: low\nprobe: not required\nresult: PASS\n", self.classify()[2])
 
-    def test_what_is_high(self) -> None:
-        cases = {"security": ("auth/key.go", "package auth\n\nvar k = 1\n"), "core_ui": ("ui/new.go", "package ui\n"),
-                 "public_api": ("cmd/run.go", "package cmd\nvar y = 1\n"), "cross_module": ("lib/api.go", "func inner() {}\n")}
-        for category, (path, text) in cases.items():
-            with self.subTest(category):
+    def test_a_high_risk_path_is_high_and_runs_the_deep_tests(self) -> None:
+        for path, text in (("auth/key.go", "package auth\n\nvar k = 1\n"), ("ui/new.go", "package ui\n")):
+            with self.subTest(path):
                 self.git("checkout", "-q", "--", ".")
                 self.git("clean", "-fdq")
                 self.write(path, text)
                 rc, result, _ = self.classify()
-                self.assertEqual((rc, result["risk"]["categories"], result["probe"]["required"]), (0, [category], True))
+                self.assertEqual((rc, result["risk"]["categories"], result["risk"]["tier"], result["probe"]["required"]), (0, ["high_risk_paths"], "high", True))
+                self.assertIn("echo ok robust", [s["run"] for s in self.prove()[1]["contract_e2e"]["steps"]])
+
+    def test_a_removed_function_or_flag_is_high_only_when_the_contract_says_so(self) -> None:
+        self.write("lib/api.go", "func inner() {}\n")
+        self.write("cmd/run.go", "package cmd\nvar y = 1\n")
+        self.assertEqual(self.prove()[1]["risk"]["tier"], "low")
+        self.contract(risk="high")
+        proof = self.prove()[1]
+        self.assertEqual((proof["risk"]["tier"], proof["probe"]["reasons"]), ("high", ["the contract says high"]))
+
+    def test_a_test_under_a_high_risk_path_is_low(self) -> None:
+        self.write("auth/key_test.go", "func TestKey(t) {\n\tt.Error(1)\n}\n")
+        self.assertEqual(self.classify()[1]["risk"]["tier"], "low")
 
     def test_a_line_moved_inside_the_package_is_low(self) -> None:
         self.write("lib/api.go", "func inner() {}\n")
@@ -231,9 +234,7 @@ class Risk(Case):
         self.assertEqual(self.classify()[1]["risk"]["tier"], "low")
 
     def test_the_change_cannot_rewrite_the_rules_that_judge_it(self) -> None:
-        rules = json.loads(json.dumps(CONFIG))
-        rules["risk"]["security"] = {"none": True, "why": "nothing to see"}
-        self.write("verification/config.json", json.dumps(rules))
+        self.write("VERIFY.yaml", as_yaml({**CONFIG, "high_risk_paths": ["lib/**"]}))
         self.write("auth/key.go", "package auth\n\nvar k = 1\n")
         self.commit()
         _, result, _ = self.classify("--commit", "HEAD")
@@ -280,10 +281,6 @@ class Register(Case):
         self.put(CASE, {**again, "pull_request": 1, "status": "open", "tests": []})
         self.assertIn("class deletes has 2 cases", self.classify()[2])
         self.put(CASE, again, rule=RULE)
-        self.assertEqual(self.classify()[0], 0)
-        self.write("verification/proof-contract.md", "```recurring-mistakes\n```\n")
-        self.assertIn('has no line "deletes:"', self.classify()[2])
-        self.write("verification/proof-contract.md", "```recurring-mistakes\ndeletes: <填寫：答案>\n```\n")
         self.assertEqual(self.classify()[0], 0)
         self.put(CASE, again, rule={**RULE, "run": ""})
         self.assertIn("the rule of class deletes needs run", self.classify()[2])
@@ -449,64 +446,103 @@ class Replay(Case):
         self.assertEqual(self.run_verify("replay", "--case", "2-1")[0], 0)
 
 
+class InlineTests(Case):
+    """A language that keeps its unit tests in the source file: that part is a test everywhere, the rest is product code."""
+
+    CODE = "package cmd\nvar y = {0}\n\n#[cfg(test)]\nmod tests {{\nfunc TestOld(t) {{\n\tt.Error(1)\n}}\n{1}}}\n"
+    NEW = "func TestInner(t) {\n\tt.Error(remove(1))\n}\n"
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.write("VERIFY.yaml", as_yaml({**CONFIG, "tamper_inline_tests": "^#\\[cfg\\(test\\)\\]"}))
+        self.write("cmd/inner.go", self.CODE.format("broken", ""))
+        self.write("run.sh", "true\n")
+        self.write("cmd/run.sh", 'grep -q "func $1(" cmd/inner.go || { echo no tests to run; exit 0; }\ngrep -q "y = fixed" cmd/inner.go && echo ok\n')
+        self.commit()
+        self.git("branch", "-f", "main")
+
+    def test_a_fix_and_its_test_in_one_file_are_replayed(self) -> None:
+        self.write("cmd/inner.go", self.CODE.format("fixed", self.NEW))
+        entry = {**CASE, "id": "2-1", "class": "crash", "tests": [{"path": "cmd/inner.go", "name": "TestInner"}]}
+        self.write("verification/replay.json", json.dumps({**REPLAY, "classes": {**REPLAY["classes"], "crash": {"mistake": "it crashes"}}, "cases": [CASE, entry]}))
+        self.commit("fix: y")
+        rc, _, out = self.run_verify("replay", "--new")
+        self.assertEqual(rc, 0, out)
+
+    def test_a_new_test_in_a_source_file_counts_as_the_test_of_a_fix(self) -> None:
+        probed = self.git("rev-parse", "HEAD")
+        self.write("cmd/inner.go", self.CODE.format("fixed", ""))
+        self.commit()
+        self.assertEqual(self.classify("--commit", "HEAD", "--since", probed)[1]["since"]["test_files"], [])
+        self.write("cmd/inner.go", self.CODE.format("fixed", self.NEW))
+        self.commit()
+        self.assertEqual(self.classify("--commit", "HEAD", "--since", probed)[1]["since"]["test_files"], ["cmd/inner.go"])
+
+    def test_a_class_rule_looks_at_the_product_code_only_and_takes_an_inline_test_as_the_answer(self) -> None:
+        self.write("verification/replay.json", json.dumps({**REPLAY, "classes": {"deletes": {"mistake": "x", "rule": RULE}}}))
+        self.commit()
+        self.git("branch", "-f", "main")
+        self.write("cmd/inner.go", self.CODE.format("fixed", self.NEW))
+        self.assertEqual(self.classify()[1]["recurring"], [])
+        self.write("cmd/inner.go", self.CODE.format("remove(x)", self.NEW))
+        self.commit("x\n\nRecurrence-Check: deletes -- TestInner")
+        self.assertEqual(self.classify("--commit", "HEAD")[1]["recurring"][0]["test"], {"path": "cmd/inner.go", "name": "TestInner"})
+
+
 class Drift(Case):
     """Settings that no longer match the project protect nothing, so they stop the change that leaves them behind."""
 
     def rules(self, **changes: object) -> None:
-        self.write("verification/config.json", json.dumps({**CONFIG, **changes}))
+        self.write("VERIFY.yaml", as_yaml({**CONFIG, **changes}))
 
     def test_a_moved_module_takes_its_settings_along(self) -> None:
         (self.root / "auth").rename(self.root / "login")
         rc, result, out = self.classify()
-        self.assertEqual((rc, result["risk"]["categories"]), (1, ["security"]))
-        self.assertIn("risk.security names auth/**, and no file matches it", out)
-        self.rules(risk={**CONFIG["risk"], "security": {"paths": ["login/**"], "why": "secrets"}})
+        self.assertEqual((rc, result["risk"]["categories"]), (1, ["high_risk_paths"]))
+        self.assertIn("VERIFY.yaml names auth/**, and no file matches it", out)
+        self.rules(high_risk_paths=["login/**", "ui/**"])
         self.assertEqual(self.classify()[0], 0)
         self.commit("move")
         self.assertEqual(self.classify("--commit", "HEAD")[0], 0)
 
     def test_every_kind_of_path_is_checked(self) -> None:
-        gone = ["gone/**"]
         cases = {
-            "protected_tests": {"protected_tests": [{"path": "gone/**", "why": "x"}]},
-            "required_proofs": {"required_proofs": [{"paths": gone, "run": "true", "why": "x"}]},
-            "low_risk": {"low_risk": [{"paths": gone, "why": "x"}]},
-            "risk.cross_module": {"risk": {**CONFIG["risk"], "cross_module": {"removed_lines": [{"paths": gone, "pattern": "x"}], "why": "x"}}},
+            "protected_tests": {"protected_tests": ["gone/**"]},
+            "high_risk_paths": {"high_risk_paths": ["gone/**"]},
+            "contract_e2e": {"contract_e2e": ["echo ok", {"run": "echo ok", "paths": ["parser/**", "gone/**"]}]},
+            "contract_extra": {"contract_extra": "gone/**"},
+            "probe_extra": {"probe_extra": "gone/**"},
         }
         for where, changes in cases.items():
             with self.subTest(where):
                 self.rules(**changes)
-                self.assertIn(f"{where} names gone/**", self.classify()[2])
-        self.rules(tamper={**CONFIG["tamper"], "test_files": gone})
-        self.assertIn("tamper.test_files matches no file", self.classify()[2])
-        self.rules(protected_tests=[{"path": "gone/**", "why": "x", "may_be_empty": True}])
-        self.assertEqual(self.classify()[1]["drift"]["problems"], [])
+                rc, result, _ = self.classify()
+                self.assertEqual((rc, len(result["drift"]["problems"])), (1, 1))
+                self.assertIn("VERIFY.yaml names gone/**", result["drift"]["problems"][0])
         self.rules()
         classes = {"deletes": {"mistake": "x", "rule": {**RULE, "always": ["cmd/gone.go"]}}}
         self.write("verification/replay.json", json.dumps({**REPLAY, "classes": classes}))
         self.assertIn("the rule of class deletes names cmd/gone.go", self.classify()[2])
 
-    def test_a_new_module_nobody_sorted_is_a_warning(self) -> None:
-        self.rules(modules=["*"], low_risk=[{"paths": ["lib/**", "cmd/**", "parser/**", "verification/**"], "why": "inner code"}])
-        self.assertEqual(self.classify()[1]["drift"], {"problems": [], "warnings": []})
-        self.write("billing/pay.go", "package billing\n")
-        rc, result, out = self.classify()
-        self.assertEqual((rc, len(result["drift"]["warnings"])), (0, 1))
-        self.assertIn("warn: billing is in no risk category", out)
+    def test_a_path_of_the_preset_that_matches_nothing_is_normal(self) -> None:
+        self.assertNotIn("testdata", "".join(self.classify()[1]["drift"]["problems"]))
 
-    def test_the_contract_template_lists_the_protected_tests(self) -> None:
-        for lines, text in (("", "has golden/**, but"), ("golden/**\nold/**\n", "lists old/**, but"), ("golden/**\n", ""), ("<填寫：路徑>\n", "")):
-            with self.subTest(lines):
-                self.write("verification/proof-contract.md", f"```protected-tests\n{lines}```\n")
-                rc, _, out = self.classify()
-                self.assertEqual(rc, 1 if text else 0)
-                self.assertIn(text, out)
+    def test_a_project_without_a_file_the_preset_calls_a_test_is_a_warning(self) -> None:
+        for name in ("a_test.go", "golden/out.txt"):
+            (self.root / name).unlink()
+        self.assertIn("weakened tests cannot be found", self.classify()[1]["drift"]["warnings"][0])
 
     def test_settings_that_cannot_be_read_are_a_setup_error(self) -> None:
-        self.write("verification/config.json", "{}")
-        self.assertEqual(self.classify()[0], 2)
-        (self.root / "verification/config.json").unlink()
-        self.assertEqual(self.classify()[0], 1)
+        self.write("VERIFY.yaml", "preset: go\nrisk: high\n")
+        rc, _, out = self.classify()
+        self.assertEqual(rc, 2)
+        self.assertIn("VERIFY.yaml:2: unknown key risk", out)
+
+    def test_a_change_cannot_escape_by_removing_the_settings(self) -> None:
+        (self.root / "VERIFY.yaml").unlink()
+        self.write("golden/out.txt", "changed\n")
+        rc, result, _ = self.classify()
+        self.assertEqual((rc, self.kinds(result), result["rule_files"]), (1, ["protected_test"], ["VERIFY.yaml"]))
 
 
 class Contract(Case):
@@ -548,6 +584,32 @@ class Prove(Case):
         rc, proof, _ = self.prove()
         self.assertEqual((rc, proof["pass"], proof["commit"], proof["dirty"]), (0, True, head, False))
         self.assertEqual([s["run"] for s in proof["contract_e2e"]["steps"]], ["echo ok parser", "echo ok demo"])
+        self.assertEqual(proof["contract_e2e"]["skipped"], [])
+
+    def test_a_command_with_paths_runs_only_when_one_of_them_changed(self) -> None:
+        self.write("VERIFY.yaml", as_yaml({**CONFIG, "contract_e2e": ["echo ok always", *CONFIG["contract_e2e"], {"run": "echo ok both", "paths": ["lib/**", "cmd/**"]}]}))
+        self.commit()
+        self.git("branch", "-f", "main")
+        for path, text, want in (("lib/api.go", "func Open() {}\n", ["echo ok always", "echo ok both"]), ("other/a.go", "package other\n", ["echo ok always"]),
+                                 ("parser/keep.txt", None, ["echo ok always", "echo ok parser"])):
+            with self.subTest(path):
+                self.git("reset", "-q", "--hard", "main")
+                if text is None:
+                    self.write("parser/other.txt", "")
+                    (self.root / path).unlink()
+                else:
+                    self.write(path, text)
+                self.commit()
+                _, proof, out = self.prove()
+                self.assertEqual([s["run"] for s in proof["contract_e2e"]["steps"]], [*want, "echo ok demo"])
+                self.assertEqual(len(want) + len(proof["contract_e2e"]["skipped"]), 3)
+                self.assertEqual(out.count("skip  "), 3 - len(want))
+
+    def test_a_command_can_ask_what_the_change_started_from(self) -> None:
+        self.write("lib/api.go", "func Open() {}\n")
+        self.commit()
+        self.contract(commands='test "$VERIFY_BASE" = "$(git rev-parse main)"')
+        self.assertEqual(self.prove()[0], 0)
 
     def test_each_failure_fails_the_proof(self) -> None:
         for name, commands in {"exit": "exit 3", "nothing ran": "echo no tests to run"}.items():
@@ -585,7 +647,7 @@ class Prove(Case):
 
     def test_a_command_that_never_ends_is_stopped(self) -> None:
         rules = {**CONFIG, "timeout_sec": 1}
-        self.write("verification/config.json", json.dumps(rules))
+        self.write("VERIFY.yaml", as_yaml(rules))
         self.commit()
         self.git("branch", "-f", "main")
         self.contract(commands="sleep 60")
@@ -599,30 +661,48 @@ class Prove(Case):
 
 
 class Setup(Case):
-    def test_a_project_without_the_flow_is_a_setup_error(self) -> None:
+    def without_settings(self, *markers: str) -> None:
         self.git("switch", "-q", "main")
-        self.git("rm", "-q", "-r", "verification")
-        self.commit()
-        rc, _, out = self.classify("--commit", "HEAD")
-        self.assertEqual(rc, 2)
-        self.assertIn("set up the verification flow first", out)
-
-    def test_the_change_that_adds_the_flow_uses_its_own_rules(self) -> None:
-        self.git("switch", "-q", "main")
-        self.git("rm", "-q", "-r", "verification")
+        self.git("rm", "-q", "-r", "verification", "VERIFY.yaml")
+        for name in markers:
+            self.write(name, "")
         self.commit()
         self.git("switch", "-q", "-c", "install")
-        self.write("verification/config.json", json.dumps(CONFIG))
+
+    def test_a_project_no_preset_fits_is_a_setup_error(self) -> None:
+        self.without_settings()
+        rc, _, out = self.classify("--commit", "HEAD")
+        self.assertEqual(rc, 2)
+        self.assertIn("has none of go.mod, Cargo.toml, pyproject.toml, package.json in its root", out)
+
+    def test_a_project_without_settings_gets_the_preset_of_its_language(self) -> None:
+        self.without_settings("go.mod")
+        self.write("a_test.go", TEST.replace("func TestB(t) {\n", "func TestB(t) {\n\tt.Skip()\n"))
+        rc, result, _ = self.classify()
+        self.assertEqual((rc, self.kinds(result), result["rules"]), (1, ["added_skip"], "preset go (no VERIFY.yaml)"))
+
+    def test_the_change_that_adds_settings_uses_its_own_only_where_no_preset_fits(self) -> None:
+        self.without_settings()
+        self.write("VERIFY.yaml", as_yaml(CONFIG))
         self.commit()
         rc, result, _ = self.classify("--commit", "HEAD")
         self.assertEqual(rc, 0)
         self.assertIn("has none yet", result["rules"])
 
+    def test_the_change_that_adds_settings_cannot_loosen_the_preset(self) -> None:
+        self.without_settings("go.mod")
+        self.write("VERIFY.yaml", as_yaml({"preset": "python"}))
+        self.write("a_test.go", TEST.replace("func TestB(t) {\n", "func TestB(t) {\n\tt.Skip()\n"))
+        self.commit()
+        rc, result, _ = self.classify("--commit", "HEAD")
+        self.assertEqual((rc, self.kinds(result), result["rules"]), (1, ["added_skip"], "preset go (no VERIFY.yaml)"))
+
     def test_a_wrong_setting_is_named(self) -> None:
-        for key, value, text in (("version", 2, "version"), ("risk", {"security": {}}, "risk must hold exactly")):
-            with self.subTest(key):
-                bad = self.root.parent / "bad.json"
-                bad.write_text(json.dumps({**CONFIG, key: value}), encoding="utf-8")
+        for changes, text in (({"preset": "cobol"}, "there is no preset cobol"), ({"risk": "high"}, "unknown key risk"),
+                              ({"tamper_skips": ["("]}, "is not a regular expression"), ({"timeout_sec": "soon"}, "timeout_sec must be a whole number")):
+            with self.subTest(text):
+                bad = self.root.parent / "bad.yaml"
+                bad.write_text(as_yaml({**CONFIG, **changes}), encoding="utf-8")
                 rc, _, out = self.classify("--config", str(bad))
                 self.assertEqual(rc, 2)
                 self.assertIn(text, out)

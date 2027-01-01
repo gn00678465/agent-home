@@ -1,11 +1,14 @@
-"""PROTOTYPE. Was an existing test weakened? Moved unchanged out of verify.py; the patterns come from the language preset."""
+"""PROTOTYPE. Was an existing test weakened? The patterns come from the language preset and the project.
+
+It reads lines, not meaning: an error check that is gone from product code, or a real database replaced by a fake one, is for
+the cross-model check (references/BLIND_SPOT_PROBE.template.md)."""
 
 from __future__ import annotations
 
 import re
 from typing import Any
 
-from .change import REPLAY, Change, any_regex, count, git, matches, rules_of, split_tests
+from .change import REPLAY, Change, any_regex, count, git, matches, rules_of, split_inline, split_tests
 
 REASON = re.compile(r"^Test-Change-Reason:\s*(\S.*?)\s+(?:—|--)\s+(\S.*?)\s*$", re.M)
 
@@ -20,9 +23,10 @@ def check_tamper(change: Change, cfg: dict[str, Any], register: dict[str, Any], 
         if not any(f["kind"] == kind and f["path"] == path and f["detail"] == detail for f in flags):
             flags.append({"kind": kind, "path": path, "detail": detail})
 
-    tests = [p for p in sorted(change.status) if matches(p, rules["test_files"])]
-    before = {p: split_tests(change.old.get(p, ""), functions) for p in tests}
-    after = {p: split_tests(change.new.get(p, ""), functions) for p in tests}
+    was, now_is = ({p: split_inline(p, side.get(p, ""), rules)[1] for p in change.status} for side in (change.old, change.new))
+    tests = [p for p in sorted(change.status) if matches(p, rules["test_files"]) or was[p] or now_is[p]]
+    before = {p: split_tests(was[p], functions) for p in tests}
+    after = {p: split_tests(now_is[p], functions) for p in tests}
     arrived: dict[str, int] = {}
     for p in tests:
         for name, body in after[p].items():
@@ -49,7 +53,7 @@ def check_tamper(change: Change, cfg: dict[str, Any], register: dict[str, Any], 
     for p in sorted(change.status):
         if matches(p, rules["source_files"]) and change.status[p] not in ("A", "D"):
             if count(mutes, change.new.get(p, "")) > count(mutes, change.old.get(p, "")):
-                flag("added_suppression", p, "a check is switched off")
+                flag("added_suppression", p, "a check is switched off or replaced by a mock")
         if change.status[p] != "A":
             for entry in cfg.get("protected_tests", []):
                 if matches(p, [entry["path"]]):

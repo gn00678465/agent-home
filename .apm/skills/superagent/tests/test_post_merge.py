@@ -17,15 +17,14 @@ spec.loader.exec_module(post_merge)
 REPO = "o/r"
 
 
-def as_yaml(text: str) -> str:
-    """The settings of these tests were written for config.json; say the same in VERIFY.yaml as far as it can."""
-    old = json.loads(text)
-    new = {"preset": "go", "fast_loop": [s["run"] for s in old.get("static_checks", [])], "contract_e2e": [], "ci_jobs": old.get("ci_jobs", []),
-           "robust": [e["run"] for e in old.get("required_proofs", [])], "protected_tests": [e["path"] for e in old.get("protected_tests", [])],
-           "high_risk_paths": [p for r in old.get("risk", {}).values() for p in r.get("paths", [])],
-           **{f"tamper_{k}": v for k, v in old.get("tamper", {}).items() if k in ("test_files", "source_files", "functions", "assertions", "skips", "suppressions")},
-           **{k: str(old.get(k, "")) for k in ("run_test", "did_not_build", "fix_commits", "ran_nothing", "ran_something", "timeout_sec")}}
-    return "".join(f"{k}:\n" + "".join(f"  - {json.dumps(x)}\n" for x in v) if isinstance(v, list) else f"{k}: {json.dumps(v)}\n" for k, v in new.items())
+VERIFY_YAML = """preset: go
+tamper_test_files:
+  - '*.test'
+tamper_functions:
+  - '^test (\\w+)'
+tamper_assertions:
+  - 'check'
+"""
 
 
 class Case(unittest.TestCase):
@@ -74,8 +73,6 @@ class Case(unittest.TestCase):
         return subprocess.run(["git", *args], cwd=folder, check=True, capture_output=True, encoding="utf-8").stdout.strip()
 
     def write(self, path: str, text: str) -> None:
-        if path == "verification/config.json":
-            path, text = "VERIFY.yaml", as_yaml(text)
         Path(path).write_text(text, encoding="utf-8", newline="\n")
 
     def save(self, message: str) -> None:
@@ -168,10 +165,8 @@ class Anomaly(Case):
         self.assertEqual(self.git(".", "status", "--porcelain"), "")
 
     def test_the_revert_explains_the_tests_it_takes_back(self) -> None:
-        rules = {"version": 1, "risk": {k: {"none": True, "why": "x"} for k in ("security", "schema", "cross_module", "public_api", "core_ui")},
-                 "tamper": {"test_files": ["*.test"], "functions": [], "assertions": ["check"], "skips": [], "suppressions": [], "source_files": []}}
         Path("verification").mkdir()
-        self.write("verification/config.json", json.dumps(rules))
+        self.write("VERIFY.yaml", VERIFY_YAML)
         self.save("rules")
         self.parent = self.git(".", "rev-parse", "HEAD")
         self.write("new.test", "check\n")
@@ -191,10 +186,8 @@ class Anomaly(Case):
 
 class Incident(Case):
     def register(self, **case: object) -> None:
-        rules = {"version": 1, "risk": {k: {"none": True, "why": "x"} for k in ("security", "schema", "cross_module", "public_api", "core_ui")},
-                 "tamper": {"test_files": ["*.test"], "functions": ["^test (\\w+)"], "assertions": ["check"], "skips": [], "suppressions": [], "source_files": []}}
         Path("verification").mkdir(exist_ok=True)
-        self.write("verification/config.json", json.dumps(rules))
+        self.write("VERIFY.yaml", VERIFY_YAML)
         self.write("keep.test", "test keeps_files\ncheck\n")
         entry = {"id": "7", "pull_request": 7, "class": "deletes", "found": "user", "status": "fixed", "problem": "it deleted a file",
                  "tests": [{"path": "keep.test", "name": "keeps_files"}], **case}

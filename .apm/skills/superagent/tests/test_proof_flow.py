@@ -98,6 +98,51 @@ class Contract(FlowBase):
         self.assertIn("```ci\nunit\n```", text)
         self.assertIn("```protected-tests\n**/snapshots/**\n```", text)
 
+    EXTRA = "- **Limits**：<填寫：不處理什麼>\n\n## 開 PR 前\n\n- [ ] release notes\n"
+
+    def test_the_contract_names_the_commands_of_the_project(self) -> None:
+        self.assertNotIn("conditional-commands", self.brief.read_text(encoding="utf-8"))
+        flow.git(self.proj, "checkout", "-q", "main")
+        self.commit({"VERIFY.yaml": flow.yaml({**flow.CONFIG, "contract_e2e": ["echo all", {"run": "echo login", "paths": ["auth/**", "contract/**"]}]})})
+        self.assertEqual(self.cli("stage-new", "--stage", "s2", "--goal", "g")[0], 0)
+        text = (self.repo.stage_dir("s2") / "brief.md").read_text(encoding="utf-8")
+        self.assertIn("```proof-commands\necho all\n```", text)
+        self.assertIn("```conditional-commands\nauth/**, contract/** => echo login\n```", text)
+        self.assertIn("```risk\nlow\n```", text)
+
+    def test_the_clauses_of_the_project_join_the_contract_and_cannot_be_dropped(self) -> None:
+        flow.git(self.proj, "checkout", "-q", "main")
+        self.commit({"VERIFY.yaml": flow.yaml({**flow.CONFIG, "contract_extra": "verification/extra.md"}), "verification/extra.md": self.EXTRA})
+        flow.git(self.proj, "checkout", "-q", "-b", "lax")
+        self.commit({"verification/extra.md": "nothing\n"})
+        self.assertEqual(self.cli("stage-new", "--stage", "s1", "--goal", "g", "--force", "--with-default-roles", "--confirm")[0], 0)
+        text = self.brief.read_text(encoding="utf-8")
+        contract = text[text.index("## Proof Contract"):text.index("## 開 PR 前")]
+        for part in ("- **輸入和輸出**：", "- **錯誤**：", "- **Limits**：", "```proof-commands", "```protected-tests"):
+            self.assertIn(part, contract)
+        self.assertLess(text.index("- [ ] release notes"), text.index("## CI 負責的檢查"))
+        flow.fill_contract(self.brief)
+        filled = self.brief.read_text(encoding="utf-8")
+        for broken, words in ((filled.replace("- **Limits**：", ""), "a clause of this project is gone: - **Limits**："),
+                              (filled.replace("- **Limits**：", "- **Limits**：<填寫：不處理什麼>"), "still to fill in")):
+            self.brief.write_text(broken, encoding="utf-8")
+            code, res = self.cli("dispatch", "--stage", "s1", "--role", "impl")
+            self.assertEqual((code, res["error_code"]), (1, "CONTRACT_INCOMPLETE"))
+            self.assertIn(words, json.dumps(res, ensure_ascii=False))
+        self.brief.write_text(filled, encoding="utf-8")
+        self.assertEqual(self.cli("dispatch", "--stage", "s1", "--role", "impl")[0], 0)
+        # What comes after the first heading is filled before the pull request, so it is not locked.
+        self.edit_brief("- [ ] release notes", "- [x] release notes")
+        self.report.write_text("ok\nIMPL DONE\n", encoding="utf-8")
+        sha = self.commit({"src/a.py": "x = 1\n"}, "change\n\nTest-Change-Reason: none -- x")
+        self.assertNotIn("contract:", " ".join(self.gate(sha)[1]["project_verification"]["hint"]))
+
+    def test_a_named_file_that_is_not_there_stops(self) -> None:
+        flow.git(self.proj, "checkout", "-q", "main")
+        self.commit({"VERIFY.yaml": flow.yaml({**flow.CONFIG, "probe_extra": "verification/gone.md"})})
+        code, res = self.cli("stage-new", "--stage", "s2", "--goal", "g")
+        self.assertEqual((code, res["error_code"]), (1, "PROJECT_FLOW_MISSING"))
+
     def test_work_cannot_start_until_the_contract_is_filled(self) -> None:
         self.approve_roles()
         filled = self.brief.read_text(encoding="utf-8")
@@ -237,7 +282,7 @@ class CrossModelCheck(FlowBase):
         self.assertEqual(code, 0, res)
         text = Path(res["worker"]["brief_path"]).read_text(encoding="utf-8")
         self.assertIn(f"diff {first} {fixed}", text)
-        self.assertIn("最後一次", text)
+        self.assertIn("這是再次檢查", text)
         self.check_done("p2", "FAIL")
         self.assertIn("ask the Owner", self.gate(fixed)[1]["cross_model_check"]["hint"][0])
         # Redoing the stage opens the contract again but gives no further check.
@@ -250,6 +295,19 @@ class CrossModelCheck(FlowBase):
         self.assertEqual(self.probe("--name", "p3")[1]["error_code"], "PROBE_LIMIT")
         code, _ = self.gate(redone, "--probe-ack", "負責人接受")
         self.assertEqual((code, self.stage()["last_gate"]["probe_owner_ack"]), (0, "負責人接受"))
+
+    def test_the_project_adds_to_what_the_checker_reads(self) -> None:
+        flow.git(self.proj, "checkout", "-q", "main")
+        self.commit({"VERIFY.yaml": flow.yaml({**flow.CONFIG, "probe_extra": "verification/probe.md"}), "verification/probe.md": "- Oracle 不同不算問題\n"})
+        flow.git(self.proj, "checkout", "-q", "-B", "work")
+        self.start_writer()
+        self.gate(self.risky(verification__probe="nothing"))
+        code, res = self.probe()
+        self.assertEqual(code, 0, res)
+        text = Path(res["worker"]["brief_path"]).read_text(encoding="utf-8")
+        at = [text.index(w) for w in ("## 什麼要擋", "## 這個專案另外要看的\n\n- Oracle 不同不算問題\n", "## 報告", "VERDICT: PASS")]
+        self.assertEqual(at, sorted(at))
+        self.assertIn("錯誤被吞掉", text)
 
     def test_one_check_unless_the_project_asks_for_more(self) -> None:
         flow.git(self.proj, "checkout", "-q", "main")

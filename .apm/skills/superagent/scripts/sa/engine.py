@@ -18,9 +18,10 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
-from .change import (REPLAY, Change, UsageError, any_regex, decode, default_base, git, git_text, has_test, matches, read_blobs, resolve, rules_of)
+from .change import (REPLAY, Change, UsageError, any_regex, decode, default_base, git, git_text, has_test, matches, read_blobs, resolve, rules_of,
+                     split_inline)
 from .tamper_guard import check_tamper, read_reasons
-from .verify_yaml import CONFIG, settings
+from .verify_yaml import CONFIG, EXTRAS, settings, split_clauses
 
 PLACEHOLDER = re.compile(r"<填寫[^>]*>")
 ANSWER = re.compile(r"^Recurrence-Check:\s*(\S+)\s+(?:—|--)\s+(\S.*?)\s*$", re.M)
@@ -138,11 +139,11 @@ def find_recurring(change: Change, cfg: dict[str, Any], register: dict[str, Any]
             left: Counter[str] = Counter()
             where: dict[str, str] = {}
             for p in paths:
-                for line in change.new.get(p, "").split("\n"):
+                for line in split_inline(p, change.new.get(p, ""), cfg["tamper"])[0].split("\n"):
                     if rx.search(line):
                         left[line.strip()] += 1
                         where.setdefault(line.strip(), p)
-                left.subtract(line.strip() for line in change.old.get(p, "").split("\n") if rx.search(line))
+                left.subtract(line.strip() for line in split_inline(p, change.old.get(p, ""), cfg["tamper"])[0].split("\n") if rx.search(line))
             lines = [line for line, n in left.items() if n > 0]
             evidence = f"{where[lines[0]]}: {lines[0]}" if lines else None
         else:
@@ -163,8 +164,8 @@ def find_test(change: Change, cfg: dict[str, Any], answer: str) -> dict[str, str
         listing = git("grep", "-l", "-z", "-w", "-F", "-e", name, *([change.commit] if change.commit else ["--untracked"]), ok=(0, 1))
         found = [f.decode("utf-8", "surrogateescape") for f in listing.split(b"\0") if f]
         paths = [f.partition(":")[2] if change.commit else f for f in found]
-        for path, text in change.read([p for p in paths if matches(p, cfg["tamper"]["test_files"])]).items():
-            if has_test(text, name, cfg):
+        for path, text in change.read([p for p in paths if matches(p, cfg["tamper"]["test_files"] + cfg["tamper"]["source_files"])]).items():
+            if has_test(split_inline(path, text, cfg["tamper"])[1], name, cfg):
                 return {"path": path, "name": name}
     return None
 
@@ -218,7 +219,19 @@ def contract_section(text: str) -> str | None:
     return "\n".join(out).strip() if inside else None
 
 
-def read_contract(path: str, cfg: dict[str, Any], register: dict[str, Any], sha256: str | None) -> dict[str, Any]:
+def clauses(change: Change, cfg: dict[str, Any]) -> list[str]:
+    """The fixed words of the project's own clauses. They come from the base like every rule, so a change cannot drop one."""
+    path = cfg["contract_extra"]
+    if not path:
+        return []
+    found = read_blobs(resolve(change.base), [CONFIG, path])
+    text = found.get(path) if CONFIG in found else change.read([path]).get(path)
+    if text is None:
+        raise UsageError(f"{CONFIG} names {path} as contract_extra, and {change.base} has no such file")
+    return [w for w in (line.partition("<填寫")[0].strip() for line in split_clauses(text, path)[0].split("\n")) if re.search(r"\w", w)]
+
+
+def read_contract(path: str, cfg: dict[str, Any], register: dict[str, Any], sha256: str | None, own: list[str]) -> dict[str, Any]:
     try:
         section = contract_section(Path(path).read_text(encoding="utf-8-sig"))
     except OSError as exc:
@@ -244,6 +257,7 @@ def read_contract(path: str, cfg: dict[str, Any], register: dict[str, Any], sha2
     dropped = [e["path"] for e in cfg.get("protected_tests", []) if e["path"] not in listed]
     if dropped:
         problems.append(f"protected-tests lacks {', '.join(dropped)}")
+    problems += [f"a clause of this project is gone: {w}" for w in own if w not in section]
     answered = dict(re.findall(r"^([^\s:：]+)\s*[:：]\s*(\S.*)$", "\n".join(blocks.get("recurring-mistakes", [])), re.M))
     problems += [f"recurring-mistakes lacks a line \"{name}: <answer>\" ({rule['ask']})" for name, rule in rules_of(register).items() if name not in answered]
     if sha256 and sha256 != digest:
@@ -368,7 +382,7 @@ def classify(change: Change, args: argparse.Namespace, contract: dict[str, Any] 
         "tamper_check": tamper, "risk": {"tier": tier, "categories": [h["category"] for h in hits], "reasons": why},
         "probe": {"required": bool(probe), "reasons": probe},
         "recurring": recurring, "register": {"problems": faults, "unregistered_fix": escape}, "drift": drift,
-        "rule_files": [p for p in sorted(change.status) if p in (CONFIG, REPLAY)],
+        "rule_files": [p for p in sorted(change.status) if p in (CONFIG, REPLAY, *(cfg[k] for k in EXTRAS))],
         "pass": not tamper["missing_reasons"] and all(h["answer"] for h in recurring) and not faults and not escape
         and not drift["problems"],
     }
@@ -420,7 +434,7 @@ def finish(passed: bool) -> int:
 def cmd_contract(args: argparse.Namespace) -> int:
     change = Change(args.base, None)
     cfg, register, _ = load_rules(change, args.config, args.register)
-    contract = read_contract(args.contract, cfg, register, args.contract_sha256)
+    contract = read_contract(args.contract, cfg, register, args.contract_sha256, clauses(change, cfg))
     for problem in contract["problems"]:
         print(f"contract: {problem}")
     write_json(args.json, contract)
@@ -433,7 +447,9 @@ def cmd_classify(args: argparse.Namespace) -> int:
     if args.since:
         since = resolve(args.since)
         changed = git("diff", "--no-renames", "--name-only", "-z", since, change.head).decode("utf-8", "replace").split("\0")
-        tests = [p for p in changed if p and matches(p, cfg["tamper"]["test_files"])]
+        then_text, now_text = read_blobs(since, [p for p in changed if p]), change.read([p for p in changed if p])
+        tests = [p for p in changed if p and (matches(p, cfg["tamper"]["test_files"]) or split_inline(p, then_text.get(p, ""), cfg["tamper"])[1]
+                                              != split_inline(p, now_text.get(p, ""), cfg["tamper"])[1])]
         then = read_register(read_blobs(since, [REPLAY]).get(REPLAY), REPLAY)
         cases = [c["id"] for c in changed_cases(then, own_register(change)) if c.get("id")]
         result["since"] = {"commit": since, "test_files": tests, "cases": cases}
@@ -470,9 +486,14 @@ def replay_case(case: dict[str, Any], cfg: dict[str, Any], fixed: str, broken: s
 
         def put_back(paths: list[str]) -> None:
             for path in paths:
+                # A source file that holds its own tests goes back without them: the tests of the fix stay.
+                mine = split_inline(path, decode((tree / path).read_bytes()), cfg["tamper"])[1] if (tree / path).is_file() else ""
                 done = subprocess.run(["git", "-C", str(tree), "checkout", "--quiet", broken, "--", path], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
                 if done.returncode:
                     (tree / path).unlink(missing_ok=True)
+                elif mine and not matches(path, cfg["tamper"]["test_files"]):
+                    product = split_inline(path, decode((tree / path).read_bytes()), cfg["tamper"])[0]
+                    (tree / path).write_bytes(f"{product.rstrip()}\n\n{mine}\n".encode("utf-8"))
 
         def no_test_ran(result: dict[str, Any]) -> bool:
             text = decode((logs / result["log"]).read_bytes())
@@ -576,7 +597,7 @@ def cmd_prove(args: argparse.Namespace) -> int:
     rules, register, _ = load_rules(change, args.config, args.register)
     folder = Path(args.out or f".verify-evidence/proof/{branch}")
     folder.mkdir(parents=True, exist_ok=True)
-    contract = read_contract(args.contract, rules, register, args.contract_sha256)
+    contract = read_contract(args.contract, rules, register, args.contract_sha256, clauses(change, rules))
     result, cfg = classify(change, args, contract, earlier_flag(folder))
 
     target = new_proof_file(folder)
@@ -591,12 +612,18 @@ def cmd_prove(args: argparse.Namespace) -> int:
     }
     write_json(str(target), proof)
 
+    os.environ["VERIFY_BASE"] = change.merge_base  # for commands that pick tests by what changed
     static = run_all(cfg.get("static_checks", []), logs, "static", cfg)
-    needed = cfg["contract_e2e"] + (cfg["robust"] if result["risk"]["categories"] else [])
+    chosen = [e for e in cfg["contract_e2e"] if not e["paths"] or any(matches(p, e["paths"]) for p in change.status)]
+    skipped = [e for e in cfg["contract_e2e"] if e not in chosen]
+    for e in skipped:
+        print(f"skip  {e['run']}: nothing changed in {', '.join(e['paths'])}")
+    needed = [e["run"] for e in chosen] + (cfg["robust"] if result["risk"]["categories"] else [])
     for h in result["recurring"]:
         needed += [h["run"]] + ([test_command(cfg, h["test"])] if h["test"] else [])
     commands = dict.fromkeys(needed + contract["commands"])
     e2e = run_all([{"name": c, "run": c} for c in commands], logs, "proof", cfg)
+    e2e["skipped"] = [e for e in skipped if e["run"] not in commands]
     new = [c for c in new_cases(change) if c.get("status") == "fixed" and c.get("tests")]
     replay = {"pass": True, "cases": []}
     if new and not result["register"]["problems"]:
