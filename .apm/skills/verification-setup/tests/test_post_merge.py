@@ -92,6 +92,8 @@ class Case(unittest.TestCase):
             out = json.dumps(self.issues)
         elif args[1:3] == ("pr", "create"):
             code, out = (0, "https://pull/8") if self.can_open_pulls else (1, "")
+        elif args[1:3] == ("issue", "comment"):
+            self.issues[-1]["body"] += "\n" + args[args.index("--body") + 1]
         elif args[1:3] == ("issue", "create"):
             self.issues.append({"title": args[args.index("--title") + 1], "url": "https://issue/9", "body": args[args.index("--body") + 1]})
             out = "https://issue/9"
@@ -164,7 +166,9 @@ class Anomaly(Case):
         self.git(".", "push", "-q", "origin", "main")
         self.sha = self.git(".", "rev-parse", "HEAD")
         self.anomaly()
-        self.assertIn("Test-Change-Reason: new.test -- revert: #7", self.git(".", "log", "-1", "--format=%B", "origin/revert/pr-7"))
+        message = self.git(".", "log", "-1", "--format=%B", "origin/revert/pr-7")
+        self.assertIn("Test-Change-Reason: new.test -- revert: #7", message)
+        self.assertIn("Escaped: none -- it is recorded as https://issue/9", message)
 
     def test_the_same_anomaly_is_recorded_once(self) -> None:
         self.anomaly()
@@ -173,17 +177,34 @@ class Anomaly(Case):
 
 
 class Incident(Case):
-    def close(self, title: str, test: str, state: str = "completed") -> list[tuple[str, ...]]:
-        self.calls.clear()
-        body = f"### Caused by\r\n\r\n#7\r\n\r\n### Regression test\r\n\r\n{test}"
-        post_merge.incident_closed(REPO, {"issue": {"number": 9, "title": title, "body": body, "state_reason": state}})
-        return self.made("issue", "reopen")
+    def register(self, **case: object) -> None:
+        rules = {"version": 1, "risk": {k: {"none": True, "why": "x"} for k in ("security", "schema", "cross_module", "public_api", "core_ui")},
+                 "tamper": {"test_files": ["*.test"], "functions": ["^test (\\w+)"], "assertions": ["check"], "skips": [], "suppressions": [], "source_files": []}}
+        Path("verification").mkdir(exist_ok=True)
+        self.write("verification/config.json", json.dumps(rules))
+        self.write("keep.test", "test keeps_files\ncheck\n")
+        entry = {"id": "7", "pull_request": 7, "class": "deletes", "found": "user", "status": "fixed", "problem": "it deleted a file",
+                 "tests": [{"path": "keep.test", "name": "keeps_files"}], **case}
+        self.write("verification/replay.json", json.dumps({"classes": {"deletes": {"mistake": "it deletes what it did not write"}}, "cases": [entry]}))
+        self.save("register")
 
-    def test_an_incident_without_a_test_opens_again(self) -> None:
-        self.assertEqual(len(self.close("[Incident] #7 broke main", "_No response_")), 1)
-        self.assertEqual(self.close("[Incident] #7 broke main", "TestUninstallKeepsFiles"), [])
-        self.assertEqual(self.close("[Incident] #7 broke main", "", "not_planned"), [])
-        self.assertEqual(self.close("Install fails", ""), [])
+    def close(self, title: str = "[Incident] #7 broke main", state: str = "completed") -> str:
+        self.calls.clear()
+        post_merge.incident_closed(REPO, {"issue": {"number": 9, "title": title, "state_reason": state}})
+        return " ".join(a for c in self.made("issue", "reopen") for a in c)
+
+    def test_it_stays_open_until_the_register_has_a_finished_case(self) -> None:
+        for case, reason in (({}, "no case has incident 9"), ({"incident": 9, "status": "open"}, "7 is still open"),
+                             ({"incident": 9, "tests": []}, "names no test"), ({"incident": 9, "class": "other"}, "there is no class other")):
+            with self.subTest(reason):
+                self.register(**case)
+                self.assertIn(reason, self.close())
+        self.register(incident=9)
+        self.assertEqual(self.close(), "")
+
+    def test_what_is_no_incident_may_close(self) -> None:
+        self.register()
+        self.assertEqual((self.close(state="not_planned"), self.close("Install fails")), ("", ""))
 
 
 if __name__ == "__main__":

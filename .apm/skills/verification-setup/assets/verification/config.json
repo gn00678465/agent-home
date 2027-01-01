@@ -4,8 +4,13 @@
   "timeout_sec": 1800,
   "ci_jobs": [],
   "static_checks": [],
+  "run_test": "",
+  "did_not_build": "",
+  "fix_commits": "",
   "ran_nothing": "",
   "ran_something": "",
+  "modules": [],
+  "low_risk": [],
   "protected_tests": [],
   "required_proofs": [],
   "risk": {

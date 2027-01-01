@@ -4,14 +4,14 @@
 
 1. 預設分支的 CI 失敗時，重跑失敗的 job 一次。第二次通過就只留下紀錄，因為單次失敗常常和這次合併無關。
 2. 兩次都失敗、而且前一個 commit 的 CI 是好的，就推一個退回分支，開退回 PR，並開一個 `[Incident]` issue。
-3. `[Incident]` issue 沒填回歸測試就關閉時，重新打開它。
+3. `[Incident]` issue 關閉時，登記簿要有寫著這個 issue 編號、而且已修好的條目。沒有就重新打開它，並寫出缺什麼。
 
 ## 填 workflow
 
 - `workflow_run.workflows` 寫 CI workflow 的 `name`。它的檔名由程式自己查。
 - `branches`、`ref` 和判斷式裡的 `main` 改成專案的預設分支。不是 `main` 時，在兩個退回 job 加上環境變數 `BASE_BRANCH`。
 - `smoke` 換成實際執行產品的指令，在暫存目錄跑。指令自己失敗時先再跑一次。
-- 加一張事故表單，標題預設 `[Incident] `，欄位名稱是 `Caused by`、`First bad version`、`What went wrong`、`Regression test`。程式用最後一個名稱找回歸測試，所以不能翻譯。
+- 加一張事故表單，標題預設 `[Incident] `。程式靠這個開頭認出事故，所以不能翻譯。欄位是造成問題的 PR、怎麼發現、第一個有問題的版本、發生什麼事、錯誤的類型。使用者回報和後續工作發現的問題也用這張表單。
 
 | 專案類型 | 實跑什麼 | 另外要做的 |
 |---|---|---|
