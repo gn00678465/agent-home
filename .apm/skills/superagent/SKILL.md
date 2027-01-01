@@ -235,6 +235,8 @@ CI 全部成功後跑 `verify-gate --commit <SHA>`。它用專案預設分支的
 superagent.py dispatch --project $P --stage 01-x --role review --worktree <實作的工作目錄>
 ```
 
+`verify-gate` 在 `project_verification` 下印出 `warning:` 時，代表專案有新模組還沒分類風險。請寫作角色在這個 PR 補進 `verification/config.json`；設定指到不存在的路徑則會直接擋下。
+
 檢查者只看驗收條件、這次的 diff 和證明檔，說明取自專案的 `verification/blind-spot-probe.md`。報告收到後 `close-worker`，再跑一次 `verify-gate --commit`：
 
 - `VERDICT: PASS`：gate 通過。之後只有合併 `main` 進來時，結果繼續有效；程式再改過就由 Owner 決定（`--probe-ack`）。不擋合併的觀察記進報告或 PR，不為它再開一輪。

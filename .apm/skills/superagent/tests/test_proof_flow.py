@@ -178,6 +178,19 @@ class Proof(FlowBase):
         # A reason lets the change through the commands, and then a second model looks at it.
         self.assertEqual((code, checks["cross_model_check"]["pass"], checks["cross_model_check"]["needed"]), (1, False, True))
 
+    def test_the_gate_shows_a_module_nobody_sorted_and_stops_settings_that_match_nothing(self) -> None:
+        self.start_writer()
+        path = self.proj / "verification/config.json"
+        cfg = json.loads(path.read_text(encoding="utf-8"))
+        sha = self.commit({"verification/config.json": json.dumps({**cfg, "modules": ["pkg/*"]}), "pkg/new/a.py": "x = 1\n"})
+        check = self.gate(sha)[1]["project_verification"]
+        self.assertIn("warning: pkg/new is in no risk category", check["notes"][0])
+        low = [{"paths": ["pkg/old/**"], "why": "x"}]
+        sha = self.commit({"verification/config.json": json.dumps({**cfg, "low_risk": low})})
+        check = self.gate(sha)[1]["project_verification"]
+        self.assertFalse(check["pass"])
+        self.assertIn("low_risk names pkg/old/**, and no file matches it", " ".join(check["hint"]))
+
 
 class CrossModelCheck(FlowBase):
     def risky(self, text: str = "x = 1\n", **more: str) -> str:

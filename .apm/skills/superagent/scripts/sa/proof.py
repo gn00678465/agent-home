@@ -173,7 +173,8 @@ def check_verification(repo: Repo, rec: dict[str, Any], stage: str, commit: str,
         hint.append(f"the last proof of this commit did not pass: {proof['path']}")
     data = judged["data"]
     reasons = list(dict.fromkeys([*data["probe"]["reasons"], *((proof or {}).get("probe") or {}).get("reasons", [])]))
-    return {**out, "pass": not hint, "rules": ref, "hint": hint, "proof": proof["path"] if proof else None,
+    notes = [f"warning: {w}" for w in (data.get("drift") or {}).get("warnings", [])]
+    return {**out, "pass": not hint, "rules": ref, "hint": hint, "notes": notes, "proof": proof["path"] if proof else None,
             "risk_tier": "high" if "high" in (data["risk"]["tier"], ((proof or {}).get("risk") or {}).get("tier")) else "low",
             "tamper_flags": len(data["tamper_check"]["flags"]), "probe_reasons": reasons}
 
