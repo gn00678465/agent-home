@@ -1,0 +1,26 @@
+{
+  "version": 1,
+  "evidence_dir": ".verify-evidence/proof",
+  "timeout_sec": 1800,
+  "ci_jobs": [],
+  "static_checks": [],
+  "ran_nothing": "",
+  "ran_something": "",
+  "protected_tests": [],
+  "required_proofs": [],
+  "risk": {
+    "security": {"why": "", "paths": []},
+    "schema": {"why": "", "paths": []},
+    "cross_module": {"why": "", "paths": []},
+    "public_api": {"why": "", "paths": []},
+    "core_ui": {"why": "", "paths": []}
+  },
+  "tamper": {
+    "test_files": [],
+    "source_files": [],
+    "functions": [],
+    "assertions": [],
+    "skips": [],
+    "suppressions": []
+  }
+}
