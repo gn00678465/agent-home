@@ -1239,7 +1239,7 @@ deployments:
   owners:
   - .
   active_owner: .
-  content_hash: sha256:5323576271f7a9ec30ab12fcf36b20adde6ce842a34160b39d2f0ef1c017883c
+  content_hash: sha256:27be3e15e3f37c114a607b530da0ff11229e6232ec415930ff4e67147cafc364
 - kind: project-relative
   target: claude
   value: .claude/skills/verification-setup/agents/openai.yaml
@@ -1329,7 +1329,7 @@ deployments:
   owners:
   - .
   active_owner: .
-  content_hash: sha256:24933ef2df9385774856282087bcb8115f0b5b24ece36545b34afe539cb3aa0f
+  content_hash: sha256:3a0b7bf039455e4ff8c09374fff2cb396c894665201ccc6b54c48b8c4f7acb63
 - kind: project-relative
   target: claude
   value: .claude/skills/verification-setup/references/tamper-patterns.md
@@ -2562,7 +2562,7 @@ deployments:
   owners:
   - .
   active_owner: .
-  content_hash: sha256:5323576271f7a9ec30ab12fcf36b20adde6ce842a34160b39d2f0ef1c017883c
+  content_hash: sha256:27be3e15e3f37c114a607b530da0ff11229e6232ec415930ff4e67147cafc364
 - kind: project-relative
   target: codex
   value: .agents/skills/verification-setup/agents/openai.yaml
@@ -2652,7 +2652,7 @@ deployments:
   owners:
   - .
   active_owner: .
-  content_hash: sha256:24933ef2df9385774856282087bcb8115f0b5b24ece36545b34afe539cb3aa0f
+  content_hash: sha256:3a0b7bf039455e4ff8c09374fff2cb396c894665201ccc6b54c48b8c4f7acb63
 - kind: project-relative
   target: codex
   value: .agents/skills/verification-setup/references/tamper-patterns.md
@@ -3099,7 +3099,7 @@ local_deployed_file_hashes:
   .agents/skills/ui-design/agents/openai.yaml: sha256:0903c5d1c67a30d364db76cd079de3d12aaa020d0ac9f93cb78cd71f04d5b701
   .agents/skills/ui-design/references/DESIGN.template.md: sha256:c329508b4f999e7cd1287efab9d0ca1bcfc8347781acaba24e2ff348ad1f0080
   .agents/skills/ui-design/references/ui-review.md: sha256:e8d22cdc2b7022023e68e3873ac8824e9cc4c71964314941ff685c0bbad64827
-  .agents/skills/verification-setup/SKILL.md: sha256:5323576271f7a9ec30ab12fcf36b20adde6ce842a34160b39d2f0ef1c017883c
+  .agents/skills/verification-setup/SKILL.md: sha256:27be3e15e3f37c114a607b530da0ff11229e6232ec415930ff4e67147cafc364
   .agents/skills/verification-setup/agents/openai.yaml: sha256:6f3c0309cd7f0a3cfe7c5d0f6ba61020be0521a32e3916ceaf7a72dd29ad72ac
   .agents/skills/verification-setup/assets/.github/CODEOWNERS: sha256:ba2de1136e9f101df94c49ab420d8311a4921c25cd1d0e031e6cc7244d6c50e8
   .agents/skills/verification-setup/assets/.github/workflows/post-merge.yml: sha256:0773b85c094747a8db98d964ebb222f1844cfc2c9a4abde7e934d904a9f8337d
@@ -3109,7 +3109,7 @@ local_deployed_file_hashes:
   .agents/skills/verification-setup/references/drift.md: sha256:06602bab8baf5f9fc023d4168fd1e612f127d873bc8e8731a1c36805a90f2d43
   .agents/skills/verification-setup/references/feedback-loop.md: sha256:49f8af3781acd1f3cc32beb2c005b2310be8f97fef8c816854e175b7e39be704
   .agents/skills/verification-setup/references/post-merge.md: sha256:c89bd33e306606626fae01a69a8cb23bacac8ce070ad2b2f07f2fcbde1c388a5
-  .agents/skills/verification-setup/references/risk-mapping.md: sha256:24933ef2df9385774856282087bcb8115f0b5b24ece36545b34afe539cb3aa0f
+  .agents/skills/verification-setup/references/risk-mapping.md: sha256:3a0b7bf039455e4ff8c09374fff2cb396c894665201ccc6b54c48b8c4f7acb63
   .agents/skills/verification-setup/references/tamper-patterns.md: sha256:a3e215f0aad8b85ab75514d0e8f26dc6327daed67302be1bd12829dec6354c7e
   .agents/skills/verification-setup/scripts/trial.py: sha256:bc69f2ce039b3f562a32d404f9e1352b41c967c3af3453f646fd3f76b821f647
   .agents/skills/verification-setup/tests/test_trial.py: sha256:3f24c7220a1fada8481d6a0315e46ec3d257df865eabd8cbf0209b43e57b7de0
@@ -3232,7 +3232,7 @@ local_deployed_file_hashes:
   .claude/skills/ui-design/agents/openai.yaml: sha256:0903c5d1c67a30d364db76cd079de3d12aaa020d0ac9f93cb78cd71f04d5b701
   .claude/skills/ui-design/references/DESIGN.template.md: sha256:c329508b4f999e7cd1287efab9d0ca1bcfc8347781acaba24e2ff348ad1f0080
   .claude/skills/ui-design/references/ui-review.md: sha256:e8d22cdc2b7022023e68e3873ac8824e9cc4c71964314941ff685c0bbad64827
-  .claude/skills/verification-setup/SKILL.md: sha256:5323576271f7a9ec30ab12fcf36b20adde6ce842a34160b39d2f0ef1c017883c
+  .claude/skills/verification-setup/SKILL.md: sha256:27be3e15e3f37c114a607b530da0ff11229e6232ec415930ff4e67147cafc364
   .claude/skills/verification-setup/agents/openai.yaml: sha256:6f3c0309cd7f0a3cfe7c5d0f6ba61020be0521a32e3916ceaf7a72dd29ad72ac
   .claude/skills/verification-setup/assets/.github/CODEOWNERS: sha256:ba2de1136e9f101df94c49ab420d8311a4921c25cd1d0e031e6cc7244d6c50e8
   .claude/skills/verification-setup/assets/.github/workflows/post-merge.yml: sha256:0773b85c094747a8db98d964ebb222f1844cfc2c9a4abde7e934d904a9f8337d
@@ -3242,7 +3242,7 @@ local_deployed_file_hashes:
   .claude/skills/verification-setup/references/drift.md: sha256:06602bab8baf5f9fc023d4168fd1e612f127d873bc8e8731a1c36805a90f2d43
   .claude/skills/verification-setup/references/feedback-loop.md: sha256:49f8af3781acd1f3cc32beb2c005b2310be8f97fef8c816854e175b7e39be704
   .claude/skills/verification-setup/references/post-merge.md: sha256:c89bd33e306606626fae01a69a8cb23bacac8ce070ad2b2f07f2fcbde1c388a5
-  .claude/skills/verification-setup/references/risk-mapping.md: sha256:24933ef2df9385774856282087bcb8115f0b5b24ece36545b34afe539cb3aa0f
+  .claude/skills/verification-setup/references/risk-mapping.md: sha256:3a0b7bf039455e4ff8c09374fff2cb396c894665201ccc6b54c48b8c4f7acb63
   .claude/skills/verification-setup/references/tamper-patterns.md: sha256:a3e215f0aad8b85ab75514d0e8f26dc6327daed67302be1bd12829dec6354c7e
   .claude/skills/verification-setup/scripts/trial.py: sha256:bc69f2ce039b3f562a32d404f9e1352b41c967c3af3453f646fd3f76b821f647
   .claude/skills/verification-setup/tests/test_trial.py: sha256:3f24c7220a1fada8481d6a0315e46ec3d257df865eabd8cbf0209b43e57b7de0
