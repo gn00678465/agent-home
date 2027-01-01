@@ -103,7 +103,6 @@ class WorktreeLifecycle(Base):
         self.assertEqual(self.run_cli("stage-new", "--stage", "s2", "--goal", "g"), 0)
         self.run_cli("set-role", "--stage", "s2", "--role", "impl", "--kind", "write",
                      "--ade", "native", "--cli", "claude", "--model", "opus", "--effort", "high", "--confirm")
-        (self.repo.stage_dir("s2") / "brief.md").write_text("# s2\n", encoding="utf-8")
         self.assertEqual(self.run_cli("dispatch", "--stage", "s2", "--role", "impl", "--marker", "IMPL DONE",
                                       "--worktree", str(wt)), 0)
         # s2 is between rounds: its member is closed, but the stage still needs the worktree.
@@ -136,7 +135,6 @@ class WorktreeLifecycle(Base):
         self.assertEqual(self.run_cli("stage-new", "--stage", "s2", "--goal", "g"), 0)
         self.run_cli("set-role", "--stage", "s2", "--role", "impl", "--kind", "write",
                      "--ade", "native", "--cli", "claude", "--model", "opus", "--effort", "high", "--confirm")
-        (self.repo.stage_dir("s2") / "brief.md").write_text("# s2\n", encoding="utf-8")
         self.assertEqual(self.run_cli("dispatch", "--stage", "s2", "--role", "impl", "--marker", "IMPL DONE",
                                       "--worktree", str(wt)), 0)
         self.assertEqual(self.run_cli("close-worker", "--worker", "impl-s2"), 0)

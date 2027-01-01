@@ -39,7 +39,7 @@
 ## 狀態與進度（拆解「進度」撞車）
 
 **Stage Status（單專案進度）**：
-單一專案內所有進行中 **Stage** 的即時結構化狀態，包含 **Round**、**Verify Gate** 狀態與未解 **Objection**。
+單一專案內所有進行中 **Stage** 的即時結構化狀態，包含 **Round**、**Proof Gate** 狀態與 **Cross-Model Check** 次數。
 *Avoid*：進度、目前狀態
 
 **Portfolio Overview（跨專案總覽）**：
@@ -64,9 +64,9 @@
 在寫程式碼前，對 **Objective**、**Mandate** 與設計提案進行的紅隊或減法檢核，目的是補出工程與產品空白，並刪去多餘複雜度。
 *Avoid*：審查、Code Review
 
-**Loop Review（閉環審查）**：
-在 **Stage** 修正迴圈內部、預設以不同廠商模型執行的對抗式驗證；審查者給出通過或不通過的判定，再由 **Coordinator** 以 **Ruling** 決定通過或進入下一個 **Round**。可平行指派多名審查者。
-*Avoid*：審查、PR Review
+**Cross-Model Check（跨模型檢查）**：
+合併前的最後一步：由和實作者不同的模型看一次驗收條件、改動和 **Proof Bundle**，找測試沒蓋到的問題。只在高風險、既有測試被改弱、或手動指定時做。每個 **Stage** 預設一次，專案可以用 `max_probe_rounds` 調高。只有弄丟資料、安全漏洞或嚴重破壞契約會擋合併。
+*Avoid*：審查、Loop Review、Code Review
 
 **Standalone Review（獨立變更審查）**：
 針對一份凍結變更集或 PR 進行的多視角獨立評審與投票，不綁定多輪派工迴圈，修正項須經 **Owner** 勾選。
@@ -83,24 +83,44 @@
 ## 迴圈、閘門與爭議
 
 **Round（輪次）**：
-一次寫作（第一輪是實作，之後是修正）加上它的 **Loop Review**；每個 **Stage** 有輪次上限，到上限就停止修正；**Owner** 給予 **Rule Exception** 時可再開一輪。
+一次寫作（第一輪是實作，之後是修正）加上它之後的檢查；**Cross-Model Check** 或 PR review 要求修正時才進入下一輪；每個 **Stage** 有輪次上限，到上限就停止修正；**Owner** 給予 **Rule Exception** 時可再開一輪。
 *Avoid*：回合、迭代、Iteration
 
 **Attempt（重做）**：
-**Stage** 從起點重新開始的次數；僅於實際啟動重做時遞增（達到 **Round** 上限本身只會停止修正），並隔離舊的 **Objection** 與 **Ruling**。超過重做上限需要 **Rule Exception**。
+**Stage** 從起點重新開始的次數；僅於實際啟動重做時遞增（達到 **Round** 上限本身只會停止修正），並隔離舊的 **Ruling**，**Cross-Model Check** 次數不歸零。超過重做上限需要 **Rule Exception**。
 *Avoid*：重試、Retry、重來
 
-**Verify Gate（驗證閘門）**：
-**Stage** 宣告完成或合併前必過的自動化檢核，確認完成標記、驗證紀錄、**File Scope**、同一個 commit 的 CI 結果、未解 **Objection** 與 **User-Visible Acceptance**。
-*Avoid*：檢查、CI、測試
+**Proof Contract（驗收條件）**：
+開工前寫在 brief 裡的輸入、輸出、邊界、驗收指令、風險等級和受保護的測試，加上專案自己的條款。沒填完不能派實作者；開工後要改須 **Owner** 同意。
+*Avoid*：需求、規格、測試計畫
+
+**Verification Engine（檢查引擎）**：
+superagent 裡判斷一個改動的程式：算風險、找被改弱的測試、執行檢查、重播登記過的問題。專案不放副本，CI 用完整的 commit SHA 取得固定版本。
+*Avoid*：verify.py、檢查程式、檢查腳本
+
+**VERIFY.yaml（專案設定）**：
+專案根目錄的設定檔，寫出和語言 **Preset** 不同的檢查指令、高風險路徑、受保護的測試和專案條款。一律讀預設分支上的版本。
+*Avoid*：config.json、驗證設定
+
+**Preset（語言預設）**：
+superagent 替一種語言準備好的設定。專案根目錄的檔案決定用哪一份，夠用時專案不用寫 **VERIFY.yaml**。
+*Avoid*：範本、預設檔
+
+**Register（登記簿）**：
+專案的 `verification/replay.json`，記錄每個漏掉的問題、抓得到它的測試、屬於哪一類錯誤，以及每一類的規則。
+*Avoid*：問題清單、事故紀錄
+
+**Proof Bundle（證明檔）**：
+**Verification Engine** 替一個 commit 留下的紀錄：跑了哪些驗收指令、結果、風險等級、被改弱的測試和引擎版本。
+*Avoid*：測試報告、日誌
+
+**Proof Gate（驗證閘門）**：
+**Stage** 宣告完成或合併前必過的自動化檢核，確認完成標記、**Proof Bundle**、**File Scope**、同一個 commit 的 CI 結果、需要時的 **Cross-Model Check** 與 **User-Visible Acceptance**。
+*Avoid*：Verify Gate、檢查、CI、測試
 
 **Ruling（裁定）**：
 **Coordinator** 對工程細節、審查意見或爭議所作、留有紀錄的決定，會帶入後續 **Member** 的工作指示。
 *Avoid*：決議、回覆、結論
-
-**Objection（異議）**：
-**Member** 對 **Ruling** 或回覆提出、附證據的正式反對；未解決前 **Verify Gate** 不通過。再次異議，或兩名以上 **Member** 反對同一則 **Ruling** 時，升級由 **Owner** 裁定。
-*Avoid*：反對意見、抱怨、Comment
 
 **User-Visible Acceptance（真實環境驗收）**：
 對 **Owner** 會在真實環境看到結果的 **Stage**，部署後以截圖與部署步驟紀錄，證明驗收的對象就是待合併的版本。

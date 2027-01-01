@@ -24,6 +24,7 @@ from sa.heavy import cmd_heavy
 from sa.hooks import cmd_hook_stop
 from sa.overview import cmd_overview
 from sa.preflight import cmd_preflight
+from sa.proof import cmd_verify_proof
 from sa.stage import (cmd_mark_user_visible, cmd_next_round, cmd_reset_stage, cmd_stage_close, cmd_stage_new,
                       cmd_verify_gate)
 from sa.store import Refused, Repo, emit, superagent_home
@@ -36,12 +37,16 @@ if hasattr(sys.stderr, "reconfigure"):
 
 
 
+# The gate under its name and the names it had before.
+GATE = ("proof-gate", "verify-gate", "review-gate")
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(description="superagent: board-based Coordinator-Member orchestration")
     sub = p.add_subparsers(dest="command", required=True)
 
-    def add(name: str, func: Any, help_: str) -> argparse.ArgumentParser:
-        sp = sub.add_parser(name, help=help_)
+    def add(name: str, func: Any, help_: str, aliases: tuple[str, ...] = ()) -> argparse.ArgumentParser:
+        sp = sub.add_parser(name, help=help_, aliases=aliases)
         sp.add_argument("--project", required=True, help="Target project path (its origin decides .superagent/<owner>-<repo>)")
         sp.add_argument("--output", help="Also write the full JSON result here")
         sp.set_defaults(func=func)
@@ -57,9 +62,9 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--base")
     sp.add_argument("--force", action="store_true")
     sp.add_argument("--user-visible", action="store_true",
-                    help="The Owner sees this stage's result; verify-gate --commit then requires stages/<s>/acceptance.json")
+                    help="The Owner sees this stage's result; proof-gate --commit then requires stages/<s>/acceptance.json")
     sp.add_argument("--with-default-roles", action="store_true",
-                    help="Register default impl/review roles from config.json kinds (reuses Owner-approved snapshot when unchanged)")
+                    help="Register the impl role from config.json kinds; the Owner approves the review role with it, for when a change needs the cross-model check")
     sp.add_argument("--confirm", action="store_true",
                     help="Owner confirmed the proposed default roles for --with-default-roles")
 
@@ -75,7 +80,7 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--effort", choices=EFFORT_CHOICES)
     sp.add_argument("--allow-cli-default", action="store_true")
     sp.add_argument("--name", help="Worker id (default <role>-<stage>)")
-    sp.add_argument("--brief", help="Default: brief.md (write) or auto-generated brief-review.md (review)")
+    sp.add_argument("--brief", help="Default: brief.md (write), or the generated cross-model check (review)")
     sp.add_argument("--report", help="Default: <stage>/report-<role>.md, then report-<role>-r2.md... (never reused)")
     sp.add_argument("--marker", help="Fallback completion marker in the report ('|' for alternatives)")
     sp.add_argument("--worktree")
@@ -83,6 +88,7 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--base")
     sp.add_argument("--watch-log", action="append")
     sp.add_argument("--owner-ack", help="Owner ruling to override max_dispatches_per_round for this (stage, attempt, round, role)")
+    sp.add_argument("--contract-ack", help="Owner ruling to accept a Proof Contract that changed after work started")
     sp.add_argument("--dry-run", action="store_true")
 
     sp = add("post", cmd_post, "Append a board post and push a notice to each recipient")
@@ -90,8 +96,8 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--to", required=True, help="Comma-separated: router, worker ids, or all")
     sp.add_argument("--kind", choices=POST_KINDS, default="note")
     sp.add_argument("--stage", help="Stage this post belongs to (inferred from reply_to, sender, recipients or active stage)")
-    sp.add_argument("--reply-to", type=int, help="Post seq this message replies to, objects to, or resolves")
-    sp.add_argument("--owner-ack", help="Owner ruling text to unlock an escalated objection or unpushable ruling ack (router ruling only)")
+    sp.add_argument("--reply-to", type=int, help="Post seq this message replies to")
+    sp.add_argument("--owner-ack", help="The Owner's own words, kept with a router ruling")
     sp.add_argument("--skip-check", action="store_true", help="Workers: skip local pre-flight check on --kind done")
     sp.add_argument("--text")
     sp.add_argument("--file")
@@ -119,7 +125,13 @@ def build_parser() -> argparse.ArgumentParser:
     sp = add("diagnose", cmd_diagnose, "Deep-inspect one worker (screen, logs, process tree)")
     sp.add_argument("--worker", required=True)
 
-    sp = add("verify-gate", cmd_verify_gate, "Check report marker, placeholders, log exit codes, commit, scope, CI and acceptance")
+    sp = add("verify-proof", cmd_verify_proof, "Members: run the project's own checks in the worktree and keep the proof in the stage")
+    sp.add_argument("--stage", required=True)
+    sp.add_argument("--worktree", help="Where the change is (default: the current directory)")
+    sp.add_argument("--probe", action="store_true", help="Ask for the cross-model check whatever the risk")
+
+    sp = add("proof-gate", cmd_verify_gate, "Check the report, logs, proof, risk, scope, CI, acceptance and the cross-model check of a commit",
+             aliases=GATE[1:])
     sp.add_argument("--stage", required=True)
     sp.add_argument("--report", required=True)
     sp.add_argument("--marker", required=True)
@@ -129,10 +141,13 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--allow-empty-logs", action="store_true")
     sp.add_argument("--owner-ack", action="append", metavar="PATH=REASON",
                     help="Owner exception for one file outside the brief's scope block; repeat per file")
+    sp.add_argument("--probe-unreproduced", metavar="LOG",
+                    help="The tests a failed cross-model check reported pass on this commit; LOG holds their output and ends with exit=0")
+    sp.add_argument("--probe-ack", metavar="RULING", help="Owner ruling to let this commit through without a clean cross-model check")
 
-    sp = add("next-round", cmd_next_round, "Open the next fix round after a failed review; refuse past max_review_rounds")
+    sp = add("next-round", cmd_next_round, "Open the next fix round; refuse past max_review_rounds")
     sp.add_argument("--stage", required=True)
-    sp.add_argument("--ruling", required=True, help="The ruling_r<n>.md that failed this round")
+    sp.add_argument("--ruling", required=True, help="The ruling_r<n>.md that says what to fix")
     sp.add_argument("--owner-ack", help="Owner ruling to grant a single-round exception past max_review_rounds")
 
     sp = add("board", cmd_board, "Summarize open stages, board head and Coordinator unread")
@@ -158,7 +173,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     sp = add("stage-close", cmd_stage_close, "Archive a finished stage and remove its linked worktree(s)")
     sp.add_argument("--stage", required=True)
-    sp.add_argument("--owner-ack", help="Owner ruling to close a stage whose last verify-gate did not pass")
+    sp.add_argument("--owner-ack", help="Owner ruling to close a stage whose last proof-gate did not pass")
     sp.add_argument("--keep-worktree", action="store_true", help="Keep the stage's linked git worktree(s) instead of removing them")
     sp.add_argument("--force-remove-worktree", action="store_true", help="Force-remove dirty linked git worktree(s) on close")
 
@@ -187,7 +202,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 
-COORDINATOR_COMMANDS = ("stage-new", "mark-user-visible", "set-role", "dispatch", "verify-gate", "next-round", "reset-stage",
+COORDINATOR_COMMANDS = ("stage-new", "mark-user-visible", "set-role", "dispatch", *GATE, "next-round", "reset-stage",
                         "stage-close", "close-worker", "preflight")
 
 

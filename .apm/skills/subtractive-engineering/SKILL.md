@@ -15,7 +15,7 @@ When performing **Pre-Work Review** on an **Objective**, **Mandate**, or impleme
 - **Invoke `subtractive-brake`**: Run the read-only `subtractive-brake` agent (`.apm/agents/subtractive-brake.agent.md`, configured with `readonly: true`, `disallowedTools: Edit, Write`).
 - **Read-Only & Stop Before Dispatch**: Zero file modifications. Present the audit verdict and stop before dispatch for **Owner** confirmation.
 - **Unavailable Fallback**: If `subtractive-brake` cannot be invoked or is unavailable, explicitly report that `subtractive-brake` was **not run**—never silently skip it or declare a pass.
-- **Boundary**: This is a **Pre-Work Review** for entity and scope subtraction, **not** a general Code Review. It does not replace `review-forge` (**Standalone Review**) or `superagent` **Loop Review**.
+- **Boundary**: This is a **Pre-Work Review** for entity and scope subtraction, **not** a general Code Review. It does not replace `review-forge` (**Standalone Review**) or `superagent` **Cross-Model Check**.
 
 **Read Before Ruling:** Read the code the request touches before ruling. If a search finds nothing, widen it before concluding. Never give a verdict on code you have not read.
 

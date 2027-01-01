@@ -15,13 +15,14 @@ from typing import Any
 
 from .adaptors import ADAPTORS, LaunchRequest, get_adaptor
 from .ade import detect_router, ensure_watcher, is_router_live, same_router
-from .board import (EscalationRequiredError, evaluate_objections, evaluate_ruling_acks, orca_sessions, post_message,
-                    stage_rulings, worker_instructions)
+from .board import orca_sessions, post_message, stage_rulings, worker_instructions
 from .constants import (DEFAULT_KINDS, DEFAULT_MAX_DISPATCHES_PER_ROUND, DEFAULT_MAX_REVIEW_ROUNDS,
-                        DEFAULT_MAX_STAGE_RESETS, DEFAULT_WATCHDOG, ROLE_NAME_RE, ROUND_LIMIT_STATUS, ROUTER)
+                        DEFAULT_MAX_STAGE_RESETS, DEFAULT_WATCHDOG, ROLE_NAME_RE, ROUND_LIMIT_STATUS,
+                        ROUTER)
 from .hooks import write_claude_settings
 from .preflight import dispatch_blocker
-from .stage import (display_status, is_ui_review_worker, local_done_check, reap_stale_reservations,
+from .proof import BRIEF_ROLE, FlowError, check_contract, finished_probes, probe_blocker, probe_brief_text, probe_limit
+from .stage import (_default_roles_snapshot, display_status, is_ui_review_worker, local_done_check, reap_stale_reservations,
                     workdirs_in_use_elsewhere)
 from .store import (Repo, atomic_write_json, default_worktree_path, emit, ensure_home_ignored,
                     ensure_project_worktree_excluded, foreign_repo, hc_name, iso_str, read_json, refuse_closed, run_cmd,
@@ -113,110 +114,6 @@ def cmd_init(args: argparse.Namespace) -> int:
 
 
 
-AUTO_REVIEW_TAG_RE = re.compile(
-    r"^<!-- superagent-auto-review attempt=(\d+)(?: round=(\d+))? base=([^\s>]+) -->"
-)
-
-
-def _default_branch_ref(project: Path) -> str | None:
-    """Resolve the repository's default branch ref (origin/HEAD, main, or master) if present."""
-    sym = run_cmd(["git", "-C", str(project), "symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD"], timeout=5.0)
-    if sym["ok"] and sym["stdout"].strip():
-        cand = sym["stdout"].strip()
-        if run_cmd(["git", "-C", str(project), "rev-parse", "--verify", "--quiet", f"{cand}^{{commit}}"], timeout=5.0)["ok"]:
-            return cand
-    for cand in ("main", "master"):
-        if run_cmd(["git", "-C", str(project), "rev-parse", "--verify", "--quiet", f"{cand}^{{commit}}"], timeout=5.0)["ok"]:
-            return cand
-    return None
-
-
-def resolve_review_rules_ref(project: Path, base: str) -> tuple[str, str]:
-    """Validate `base` and return (ref_to_read, status).
-
-    status is one of: 'base', 'fallback_default', 'no_default_branch'.
-    Raises ValueError when `project` is a git repo and `base` is not a valid commit ref.
-    Falls back to the default branch when `base` is an unmerged branch (e.g. another Stage branch).
-    """
-    git_dir = run_cmd(["git", "-C", str(project), "rev-parse", "--git-dir"], timeout=5.0)
-    if not git_dir["ok"]:
-        return base, "base"
-    chk = run_cmd(["git", "-C", str(project), "rev-parse", "--verify", "--quiet", f"{base}^{{commit}}"], timeout=5.0)
-    if not chk["ok"]:
-        raise ValueError(f"invalid base ref '{base}' in {project}; cannot resolve REVIEW.md safely")
-    base_sha = chk["stdout"].strip()
-    default_ref = _default_branch_ref(project)
-    if not default_ref:
-        return base, "no_default_branch"
-    if base_sha:
-        anc = run_cmd(["git", "-C", str(project), "merge-base", "--is-ancestor", base_sha, default_ref], timeout=5.0)
-        if not anc["ok"]:
-            return default_ref, "fallback_default"
-    return base, "base"
-
-
-def default_review_brief_text(stage: str, stage_rec: dict[str, Any], project: Path) -> str:
-    """Standard read-only review brief generated when dispatching a review role without --brief."""
-    impl_brief = stage_rec.get("brief_path") or ""
-    goal = stage_rec.get("goal") or ""
-    base = stage_rec.get("base") or "HEAD"
-    attempt = int(stage_rec.get("attempt", 1))
-    round_no = int(stage_rec.get("round", 1))
-    rules_ref, ref_status = resolve_review_rules_ref(project, base)
-    if ref_status == "fallback_default":
-        ref_note = f"（因 `{base}` 為未合併分支，改讀預設分支 `{rules_ref}`）"
-    elif ref_status == "no_default_branch":
-        ref_note = "（無法判定專案預設分支，直接自 base 讀取）"
-    else:
-        ref_note = ""
-    templates_path = (Path(__file__).resolve().parents[2] / "references" / "brief_templates.md").resolve()
-    round_rule = (
-        "- **第 2 輪起（Diff-Only 複審）**：僅審上一輪修復補丁與回歸，確認既定缺口已解且未引入新 P0／P1；"
-        "禁止對未改動碼新開 P2，歷史舊債標註 `Pre-existing`。\n"
-        if round_no >= 2
-        else "- **第 1 輪（完整審查）**：對照 `git diff`、相連呼叫端與 `INV-xx` 不變量表逐項核對。\n"
-    )
-    return (
-        f"<!-- superagent-auto-review attempt={attempt} round={round_no} base={base} -->\n"
-        f"# 階段 {stage}：跨模型獨立審查 Brief（第 {round_no} 輪）\n\n"
-        f"## 審查目標與參考\n"
-        f"- **目標**：{goal}\n"
-        f"- **起點（base）**：`{base}`\n"
-        f"- **專案目錄**：`{project}`\n"
-        f"- **實作合約參考**：`{impl_brief}`（僅供核對 Mandate、`INV-xx` 不變量與 `scope` 區塊）\n\n"
-        f"## 審查契約（防篡改：僅讀基準分支）\n"
-        f"- 先執行 `git show {rules_ref}:REVIEW.md`{ref_note}（子目錄 `REVIEW.md` 亦同自 `{rules_ref}` 讀取），"
-        f"絕不採用本 PR 自行修改的審查規則；專案無 `REVIEW.md` 時以下方預設嚴重度與 `{templates_path}` §3 為準。\n"
-        f"{round_rule}\n"
-        f"## 預設嚴重度與證據規則\n"
-        f"- 本角色為**唯讀審查**：不可修改程式碼、不可執行 `git commit` / `git push`，僅能執行唯讀檢查與測試指令。\n"
-        f"- 執行期行為缺陷須附可重跑指令或實機復現，靜態合約／資安違反附 `file:line`；未實跑臆測一律移除。\n"
-        f"- **P0（不可豁免，Coordinator 文件規則）**：資安／授權破口、資料損毀、偽造驗收證據、削弱不變量或 PBT 作弊（濫用 `assume`／`try-catch` 吞錯）。\n"
-        f"- **P1（阻斷，`VERDICT: FAIL`）**：核心功能錯誤、規格違反、破壞性 UI 操作無確認、設計稿核心功能或狀態缺漏。\n"
-        f"- **P2（應修，`VERDICT: FAIL`）**：邊界錯誤、關鍵路徑缺測試、靜默失敗、非核心視覺不符、操作後無回饋、焦點遺失（不得只因屬 UI 降級 P3）。\n"
-        f"- **P3（非阻斷）**：風格建議、`Pre-existing` 歷史舊債。\n\n"
-        f"## 報告與完成標記\n"
-        f"- 報告路徑與回報指令見你的 prompt 檔。\n"
-        f"- 報告最後一行必須單獨寫 `VERDICT: PASS` 或 `VERDICT: FAIL`（不可加其他字元）。\n"
-    )
-
-
-def _needs_review_brief_refresh(brief: Path, stage_rec: dict[str, Any]) -> bool:
-    """Refresh auto-generated brief-review.md if attempt/round/base changed or legacy tag lacks round; preserve hand-written files."""
-    if not brief.exists():
-        return True
-    first_line = brief.read_text(encoding="utf-8", errors="replace").splitlines()[:1]
-    m = AUTO_REVIEW_TAG_RE.match(first_line[0]) if first_line else None
-    if not m:
-        return False
-    if m.group(2) is None:
-        return True
-    cur_attempt = str(int(stage_rec.get("attempt", 1)))
-    cur_round = str(int(stage_rec.get("round", 1)))
-    cur_base = str(stage_rec.get("base") or "HEAD")
-    return m.group(1) != cur_attempt or m.group(2) != cur_round or m.group(3) != cur_base
-
-
 def _ui_review_name_reuse_error(
     args: argparse.Namespace, wid: str, stage: str, attempt: int, rnd: int,
 ) -> int:
@@ -247,6 +144,10 @@ def cmd_dispatch(args: argparse.Namespace) -> int:
     if stage_phase(repo, state, args.stage) == "closed":
         return refuse_closed(args, args.stage)
     role_cfg = (stage_rec.get("roles") or {}).get(args.role)
+    approved = _default_roles_snapshot(cfg)
+    if role_cfg is None and args.role == "review" and state.get("approved_default_roles") == approved:
+        # Not registered by stage-new, since most changes need no check; the Owner's approval covers it all the same.
+        role_cfg = approved["review"]
     if role_cfg is None:
         # Launch settings come from the stage's confirmed roles only, never from another stage or the Coordinator's memory.
         return emit(args, {"ok": False, "error_code": "ROLE_UNDEFINED", "role": args.role, "stage": args.stage,
@@ -262,7 +163,7 @@ def cmd_dispatch(args: argparse.Namespace) -> int:
             args,
             {"ok": False, "error_code": "NATIVE_REVIEW_FORBIDDEN", "role": args.role, "kind": "review", "ade": "native"},
             [f"Error [NATIVE_REVIEW_FORBIDDEN]: role '{args.role}' (kind=review) cannot dispatch on ade='native' "
-             "(native cannot receive ruling-ack pushes and shares the Coordinator's vendor; use hc or orca)."],
+             "(the Coordinator's own subagent is no independent check; use hc or orca)."],
             exit_code=1,
         )
     override_diffs = {
@@ -306,24 +207,43 @@ def cmd_dispatch(args: argparse.Namespace) -> int:
 
     sdir = repo.stage_dir(args.stage)
     role_kind = role_cfg.get("kind", "write")
+    dispatch_no = int(stage_rec.get("dispatch_seq", 0)) + 1
     if args.brief:
         brief = Path(args.brief).resolve()
     elif role_kind == "review":
-        brief = sdir / "brief-review.md"
-        if not args.dry_run and _needs_review_brief_refresh(brief, stage_rec):
-            try:
-                review_text = default_review_brief_text(args.stage, stage_rec, repo.project)
-            except ValueError as exc:
-                return emit(args, {"ok": False, "error_code": "INVALID_BASE_REF", "stage": args.stage,
-                                   "base": stage_rec.get("base")}, [f"Error [INVALID_BASE_REF]: {exc}"], exit_code=1)
-            brief.parent.mkdir(parents=True, exist_ok=True)
-            brief.write_text(review_text, encoding="utf-8")
+        brief = sdir / f"brief-probe-{dispatch_no}.md"
     else:
         brief = Path(stage_rec["brief_path"])
+    # A review role with its own --brief (reading up on a system, the black-box UI review) is not the cross-model check.
+    is_probe = role_kind == "review" and not args.brief
+    contract_sha = probe_commit = None
+    contract_ack = (getattr(args, "contract_ack", None) or "").strip()
+    try:
+        if is_probe:
+            blocked = probe_blocker(repo, stage_rec, repo.load_members().get("workers") or {}, role_cfg)
+            if blocked:
+                return emit(args, {"ok": False, "error_code": blocked[0], "stage": args.stage, "role": args.role, "reason": blocked[1]},
+                            [f"Error [{blocked[0]}]: {blocked[1]}."], exit_code=1)
+            probe_commit = stage_rec["probe_ready"]["commit"]
+            if not args.dry_run:
+                brief.write_text(probe_brief_text(repo, stage_rec), encoding="utf-8")
+        elif role_kind == "write" and args.role != BRIEF_ROLE:
+            contract_sha, problems = check_contract(repo, stage_rec, accept_change=bool(contract_ack))
+            if problems:
+                return emit(args, {"ok": False, "error_code": "CONTRACT_INCOMPLETE", "stage": args.stage, "problems": problems},
+                            [f"Error [CONTRACT_INCOMPLETE]: work cannot start, `## Proof Contract` in {stage_rec['brief_path']}:",
+                             *(f"  - {p}" for p in problems),
+                             "After work started the contract stays as it is; `--contract-ack \"<裁定>\"` records the Owner's consent to a change."],
+                            exit_code=1)
+    except FlowError as exc:
+        return emit(args, {"ok": False, "error_code": "PROJECT_FLOW_MISSING", "stage": args.stage},
+                    [f"Error [PROJECT_FLOW_MISSING]: {exc}."], exit_code=1)
     if not brief.exists() and not args.dry_run:
         print(f"Error: brief file does not exist: {brief}", file=sys.stderr)
         return 1
     ui_review_blackbox = (role_kind == "review" and brief.resolve() == (sdir / "brief-ui-review.md").resolve())
+    fresh_eyes = ui_review_blackbox or is_probe
+    prove_stage = args.stage if contract_sha else None
     expected_marker = args.marker or ("VERDICT: PASS|VERDICT: FAIL" if role_kind == "review" else None)
     wid = hc_name(args.name or f"{args.role}-{args.stage}")
 
@@ -338,7 +258,7 @@ def cmd_dispatch(args: argparse.Namespace) -> int:
         workdir = default_worktree_path(repo.project, args.stage)
     else:
         workdir = repo.project
-    # verify-gate and stage-close run git in --project, so work done in another repository can never pass or be cleaned up.
+    # proof-gate and stage-close run git in --project, so work done in another repository can never pass or be cleaned up.
     if other := foreign_repo(repo.project, workdir):
         return emit(args, {"ok": False, "error_code": "FOREIGN_WORKTREE", "workdir": str(workdir), "belongs_to": str(other)},
                     [f"Error [FOREIGN_WORKTREE]: {workdir} belongs to {other}, not to {repo.project}; nothing done.",
@@ -370,10 +290,10 @@ def cmd_dispatch(args: argparse.Namespace) -> int:
         if wid in (members.get("workers") or {}) and members["workers"][wid].get("status") in ("active", "ready"):
             print(f"Error: worker '{wid}' is still {members['workers'][wid]['status']}; close it or pass --name", file=sys.stderr)
             return 1
-        prior_rulings = [] if ui_review_blackbox else stage_rulings(repo.read_board(), stage_rec, args.stage, attempt)
+        prior_rulings = [] if fresh_eyes else stage_rulings(repo.read_board(), stage_rec, args.stage, attempt)
         instructions = worker_instructions(
             repo, wid, args.role, brief, report,
-            role_kind=role_cfg.get("kind", "write"), prior_rulings=prior_rulings,
+            role_kind=role_cfg.get("kind", "write"), prior_rulings=prior_rulings, prove_stage=prove_stage,
         )
         space = cfg.get("herdr_space")
         if space == "router":
@@ -389,7 +309,7 @@ def cmd_dispatch(args: argparse.Namespace) -> int:
                     [f"[dry-run] Would dispatch {wid} via {ade} ({cli}).", f"Brief: {brief}", f"Report: {report}"])
 
     # Pre-launch atomic reservation: enforce per-round dispatch cap, invalidate last_gate, bump monotonic dispatch_seq,
-    # and mark an in-flight reservation before launching any external process so verify-gate / stage-close cannot race.
+    # and mark an in-flight reservation before launching any external process so proof-gate / stage-close cannot race.
     with repo.lock():
         cfg = repo.load_config()
         state = repo.load_state()
@@ -452,7 +372,12 @@ def cmd_dispatch(args: argparse.Namespace) -> int:
                 exit_code=2,
             )
         counts[count_key] = cur_count + 1
+        if is_probe and any(p.get("probe") for p in pending_map.values()):
+            return emit(args, {"ok": False, "error_code": "PROBE_RUNNING", "stage": args.stage},
+                        ["Error [PROBE_RUNNING]: another cross-model check is starting."], exit_code=1)
         stage_rec.pop("last_gate", None)
+        if contract_sha:  # the code is about to change, so what was ready to be checked no longer is
+            stage_rec.pop("probe_ready", None)
         dispatch_seq = int(stage_rec.get("dispatch_seq", 0)) + 1
         stage_rec["dispatch_seq"] = dispatch_seq
         res_token = f"{wid}:{dispatch_seq}"
@@ -461,7 +386,7 @@ def cmd_dispatch(args: argparse.Namespace) -> int:
             "worker_id": wid, "role": args.role, "attempt": attempt, "round": rnd,
             "dispatch_seq": dispatch_seq, "report_path": str(report), "workdir": str(workdir),
             "at": iso_str(now_dt), "pid": os.getpid(),
-            "deadline": iso_str(now_dt + timedelta(seconds=180)),
+            "deadline": iso_str(now_dt + timedelta(seconds=180)), "probe": is_probe,
             **({"owner_ack": owner_ack} if owner_ack else {}),
         }
         if owner_ack and cur_count >= dispatch_cap:
@@ -516,10 +441,10 @@ def cmd_dispatch(args: argparse.Namespace) -> int:
                 return emit(args, {"ok": False, "error_code": "WORKTREE_ERROR", "stderr": wt["stderr"]},
                             [f"Failed to create worktree: {wt['stderr'].strip()}"], exit_code=1)
 
-        prior_rulings = [] if ui_review_blackbox else stage_rulings(repo.read_board(), stage_snapshot_for_rulings, args.stage, attempt)
+        prior_rulings = [] if fresh_eyes else stage_rulings(repo.read_board(), stage_snapshot_for_rulings, args.stage, attempt)
         instructions = worker_instructions(
             repo, wid, args.role, brief, report,
-            role_kind=role_cfg.get("kind", "write"), prior_rulings=prior_rulings,
+            role_kind=role_cfg.get("kind", "write"), prior_rulings=prior_rulings, prove_stage=prove_stage,
         )
         prompt_file.parent.mkdir(parents=True, exist_ok=True)
         prompt_file.write_text(instructions, encoding="utf-8")
@@ -553,6 +478,7 @@ def cmd_dispatch(args: argparse.Namespace) -> int:
                   "status": "active", "started_at": now_iso, "last_progress_at": now_iso, "last_read_seq": 0,
                   "last_notified_seq": 0, "prompt_seen_since": None, "nudged_at": None, "last_probe": None,
                   "alert_count": 0, "last_alert_sig": None, "last_alert_at": None, "last_incident_path": None,
+                  **({"probe": True} if is_probe else {}),
                   **({"owner_ack": owner_ack} if owner_ack else {})}
         with repo.lock():
             state = repo.load_state()
@@ -578,6 +504,14 @@ def cmd_dispatch(args: argparse.Namespace) -> int:
             repo.save_members(members)
             state["idle_ticks"] = 0
             srec["status"] = f"running:{args.role}"
+            srec.setdefault("roles", {}).setdefault(args.role, role_cfg)
+            if contract_sha and srec.get("contract_sha256") != contract_sha:
+                srec.setdefault("contract_history", []).append({"at": now_iso, "sha256": contract_sha, "worker_id": wid,
+                                                                **({"owner_ack": contract_ack} if contract_ack else {})})
+                srec["contract_sha256"] = contract_sha
+            if is_probe:
+                srec.setdefault("probes", []).append({"worker_id": wid, "commit": probe_commit, "at": now_iso,
+                                                      "attempt": attempt, "round": rnd, "report": str(report)})
             srec.pop("dispatch_error", None)
             _clear_reservation(srec, decrement_count=False)
             repo.save_state(state)
@@ -640,15 +574,11 @@ def cmd_post(args: argparse.Namespace) -> int:
                             lines, exit_code=1)
     to = [t.strip() for t in args.to.split(",") if t.strip()]
     extra = {"file": str(report_file)} if report_file else None
-    try:
-        res = post_message(
-            repo, args.as_, to, args.kind, text,
-            extra=extra, stage=getattr(args, "stage", None), reply_to=getattr(args, "reply_to", None),
-            owner_ack=getattr(args, "owner_ack", None), push=not args.no_push, dry_run=args.dry_run,
-        )
-    except EscalationRequiredError as exc:
-        return emit(args, {"ok": False, "error_code": "ESCALATION_REQUIRED", "reply_to": exc.seq, "reason": exc.reason},
-                    [str(exc)], exit_code=2)
+    res = post_message(
+        repo, args.as_, to, args.kind, text,
+        extra=extra, stage=getattr(args, "stage", None), reply_to=getattr(args, "reply_to", None),
+        owner_ack=getattr(args, "owner_ack", None), push=not args.no_push, dry_run=args.dry_run,
+    )
     post = res["post"]
     to_label = ",".join(post["to"]) if post.get("to") else "(stage)"
     meta = []
@@ -660,13 +590,6 @@ def cmd_post(args: argparse.Namespace) -> int:
     lines = [f"Posted #{post['seq']} {post['from']} → {to_label} ({post['kind']}){meta_str}."]
     for name, r in res["notified"].items():
         lines.append(f"  notify {name}: {'sent' if r.get('sent') else 'not sent (' + str(r.get('reason') or r.get('stderr')) + ')'}")
-    if res.get("reactivated_workers"):
-        lines.append(f"  awaiting ruling ack from: {', '.join(res['reactivated_workers'])} "
-                     f"(--kind note|objection --reply-to {post['seq']})")
-    if res.get("unpushable_ack_workers"):
-        lines.append(f"  WARNING: cannot push to {', '.join(res['unpushable_ack_workers'])} (no push channel); "
-                     f"re-dispatch confirmation or resolve with `post --as router --to {to_label} --kind ruling "
-                     f"--reply-to {post['seq']} --owner-ack \"<裁定>\"`.")
     return emit(args, res, lines)
 
 
@@ -734,8 +657,7 @@ def cmd_board(args: argparse.Namespace) -> int:
                      "round": int(rec.get("round", 1)), "max_review_rounds": cap, "attempt": attempt,
                      "last_gate": rec.get("last_gate"),
                      "worker_counts": {s: sum(1 for w in mine if w.get("status") == s) for s in ("active", "ready", "closed")},
-                     "unresolved_objections": len(evaluate_objections(posts, name, attempt)["unresolved"]),
-                     "pending_ruling_acks": len(evaluate_ruling_acks(posts, name, attempt)["pending"])})
+                     "cross_model_checks": len(finished_probes(rec))})
     payload: dict[str, Any] = {"repo_key": repo.key, "dir": str(repo.dir), "active_stage": state.get("active_stage"),
                                "router": router, "board_head": head, "router_unread": unread, "stages": rows,
                                "orca": orca}
@@ -744,7 +666,7 @@ def cmd_board(args: argparse.Namespace) -> int:
         c = r["worker_counts"]
         lines.append(f"  {r['stage']}: {r['status']} | round {r['round']}/{cap} | attempt {r['attempt']} | gate {gate_label(r['last_gate'])} | "
                      f"workers {c['active']}/{c['ready']}/{c['closed']} (active/ready/closed) | "
-                     f"objections {r['unresolved_objections']} | ruling acks {r['pending_ruling_acks']}")
+                     f"cross-model checks {r['cross_model_checks']}/{probe_limit(repo.project)}")
     if args.stage:
         detail = [{k: w.get(k) for k in ("id", "role", "cli", "status", "last_post_seq", "alert_count", "last_incident_path")}
                   for w in workers if w.get("stage") == args.stage]
@@ -809,7 +731,7 @@ def cmd_set_role(args: argparse.Namespace) -> int:
                 args,
                 {"ok": False, "error_code": "NATIVE_REVIEW_FORBIDDEN", "role": args.role, "kind": kind, "ade": "native"},
                 [f"Error [NATIVE_REVIEW_FORBIDDEN]: role '{args.role}' (kind=review) cannot use ade='native' "
-                 "(native cannot receive ruling-ack pushes and shares the Coordinator's vendor; use hc or orca)."],
+                 "(the Coordinator's own subagent is no independent check; use hc or orca)."],
                 exit_code=1,
             )
         if args.purpose is not None or (cur or {}).get("purpose"):

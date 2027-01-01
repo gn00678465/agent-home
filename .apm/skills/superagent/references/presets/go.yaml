@@ -1,0 +1,45 @@
+# Go modules.
+fast_loop:
+  - 'out=$(git ls-files -z "*.go" | xargs -0 gofmt -l) && echo "$out" && [ -z "$out" ]'
+  - 'if command -v golangci-lint >/dev/null; then if golangci-lint run --help | grep -q -- --fast-only; then golangci-lint run --fast-only; else golangci-lint run --fast; fi; else echo "golangci-lint is not installed; go vet only" && go vet ./...; fi'
+  - 'go test -short ./...'
+contract_e2e:
+  - 'if [ "$(go env CGO_ENABLED)" = 1 ]; then go test -race ./...; else echo "no C compiler is installed; the tests run without -race" && go test ./...; fi'
+robust: []
+protected_tests:
+  - '**/testdata/**'
+# 只列登入、秘密處理和會動到既有資料的遷移。為什麼不放更多，見 references/verify-yaml.md。
+high_risk_paths:
+  - '**/auth/**'
+  - '**/auth.*'
+  - '**/credentials/**'
+  - '**/secrets/**'
+  - '**/migrations/**'
+# 移除公開函式或旗標也是高風險。括號裡抓到的是名稱，所以改說明文字或新增都不算。
+removed_lines:
+  - '^func (?:\((?:\w+ )?\*?([A-Z]\w*)(?:\[[^\]]*\])?\) )?([A-Z]\w*)[\[(]'
+  - '\b(?:Persistent)?Flags\(\)\.\w+\((?:&?[\w.\[\]]+, *)?"([\w-]+)"'
+  - '\bflag\.\w+\((?:&?[\w.]+, *)?"([\w-]+)"'
+  - '^\s*Use:\s+"([\w-]+)'
+tamper_test_files:
+  - '**/*_test.go'
+  - '**/testdata/**'
+tamper_source_files:
+  - '**/*.go'
+tamper_functions:
+  - '^func (?:\([^)]*\) )?(\w+)[\[(]'
+tamper_assertions:
+  - '\b[tbf]\.(?:Error|Errorf|Fatal|Fatalf|Fail|FailNow)\('
+  - '\b(?:assert|require)\.\w+\('
+tamper_skips:
+  - '\b[tbf]\.(?:Skip|Skipf|SkipNow)\('
+tamper_suppressions:
+  - '//\s*nolint'
+  - '//\s*lint:ignore'
+  - '//\s*#nosec'
+  - '^\s*_ = \w*[eE]rr\w*\s*(?://.*)?$'
+run_test: "go test -count=1 -run '^{name}$' ./{dir}"
+did_not_build: '\[(?:build|setup) failed\]'
+ran_nothing: 'no tests to run|no test files'
+ran_something: '^ok\s+\S+\s+(?:[\d.]+s|\(cached\))\s*(?:coverage:.*)?$'
+fix_commits: '^fix(?:\([^)]*\))?!?:'

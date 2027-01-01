@@ -23,7 +23,7 @@ try:
 except ImportError:
     HAS_HYPOTHESIS = False
 
-from sa.stage import _safe_stage_file, check_acceptance, evaluate_fail_reviews, parse_brief_states  # noqa: E402
+from sa.stage import _safe_stage_file, check_acceptance, evaluate_ui_reviews, parse_brief_states  # noqa: E402
 from sa.store import Repo  # noqa: E402
 from sa.watch import check_report_marker  # noqa: E402
 
@@ -276,7 +276,7 @@ if HAS_HYPOTHESIS:
                         stage_rec={"brief_path": str(brief), "states_required": True},
                         members=members, attempt=1, rnd=1,
                     )
-                    fail_rev = evaluate_fail_reviews(members, [], "s1", 1, 1)
+                    fail_rev = evaluate_ui_reviews(repo, members, "s1", 1, 1)
                     if acc["pass"] and fail_rev["pass"]:
                         valid_conclusions = sum(
                             1 for w in workers.values()
@@ -344,7 +344,7 @@ if HAS_HYPOTHESIS:
                         stage_rec={"brief_path": str(brief), "states_required": True},
                         members=members, attempt=1, rnd=1,
                     )
-                    fail_rev = evaluate_fail_reviews(members, [], "s1", 1, 1)
+                    fail_rev = evaluate_ui_reviews(repo, members, "s1", 1, 1)
                     self.assertTrue(acc["pass"], acc["missing"])
                     self.assertTrue(fail_rev["pass"])
 else:

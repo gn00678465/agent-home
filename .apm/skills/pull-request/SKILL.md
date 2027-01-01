@@ -13,11 +13,11 @@ description: 建立與修改 GitHub Pull Request 的唯一流程，也負責為 
 
 ---
 
-## 與 `superagent` 整合邊界（Post-Verify Gate）
+## 與 `superagent` 整合邊界（Post-Proof Gate）
 
 在 `superagent` 多階段交付流程中使用本 skill 時，套用以下規則：
 
-1. **執行者與時機**：僅由 **Coordinator** 在 **Stage Workspace**（PR head = Stage 分支）執行，且須在 **Verify Gate** 通過並取得 **Owner** 的 **Red-Line Approval** 之後。
+1. **執行者與時機**：僅由 **Coordinator** 在 **Stage Workspace**（PR head = Stage 分支）執行，且須在 **Proof Gate** 通過並取得 **Owner** 的 **Red-Line Approval** 之後。
 2. **不做的事**：
    - **Member** 不呼叫 `pull-request`（對外發佈由 Coordinator 統一把關）。
    - 建立 PR 時不觸發 **Stage Closure**（`stage-close`）；保留 **Workspace** 直到 PR 已 `MERGED`（見 agent-home `AGENTS.md`「工作規則」第 2 條）。
@@ -26,10 +26,10 @@ description: 建立與修改 GitHub Pull Request 的唯一流程，也負責為 
    - 目標 repo（`git remote get-url origin`）與目標專案一致。
    - 當前分支為該 **Stage** 分支（非預設分支）。
    - `git status --porcelain` 為空（工作區乾淨）。
-   - Workspace `HEAD`（`git rev-parse HEAD`）等於通過 **Verify Gate** 的 commit SHA（已漂移則拒絕）。
+   - Workspace `HEAD`（`git rev-parse HEAD`）等於通過 **Proof Gate** 的 commit SHA（已漂移則拒絕）。
    - 若 `git push` 失敗：不建立 PR、不偽造 PR 連結，並保留 **Workspace** 原狀回報錯誤。
 5. **PR 更新授權邊界**：
-   - PR 經 **Red-Line Approval** 開啟後，後續同一 Stage 分支在重新通過 **Verify Gate** 後的一般推送（`git push`）不需重複授權。
+   - PR 經 **Red-Line Approval** 開啟後，後續同一 Stage 分支在重新通過 **Proof Gate** 後的一般推送（`git push`）不需重複授權。
    - **Force push（`--force` / `--force-with-lease`）仍屬 Red-Line**，須另行取得 **Red-Line Approval**。
 
 ---
@@ -123,7 +123,7 @@ git status --porcelain
 ```
 
 - **輸出非空**：停止流程，提示先執行 `commit` skill 完成提交。
-- **`superagent` 流程**：同步完成「與 `superagent` 整合邊界」第 4 點的 4 項核對（repo、Stage 分支、工作區乾淨、`HEAD` == Verify Gate SHA）。
+- **`superagent` 流程**：同步完成「與 `superagent` 整合邊界」第 4 點的 4 項核對（repo、Stage 分支、工作區乾淨、`HEAD` == Proof Gate SHA）。
 
 ### Step 2：偵測預設分支並推送
 

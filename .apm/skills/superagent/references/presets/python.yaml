@@ -1,0 +1,46 @@
+# Python packages with pytest.
+fast_loop:
+  - 'py=python; if [ -f uv.lock ] && command -v uv >/dev/null; then py="uv run --frozen python"; fi; export PYTHONDONTWRITEBYTECODE=1; if $py -m ruff --version >/dev/null 2>&1; then $py -m ruff check; elif command -v ruff >/dev/null; then ruff check; else echo "ruff is not installed; syntax check only" && git ls-files -z "*.py" | xargs -0 $py -c "import ast, sys; [ast.parse(open(p, encoding=\"utf-8-sig\").read(), p) for p in sys.argv[1:]]"; fi'
+  - 'py=python; if [ -f uv.lock ] && command -v uv >/dev/null; then py="uv run --frozen python"; fi; export PYTHONDONTWRITEBYTECODE=1; if $py -m pytest --version >/dev/null 2>&1; then $py -m pytest -q -m "not slow"; else echo "pytest is not installed; unittest instead" && $py -m unittest discover; fi'
+contract_e2e: []
+robust: []
+protected_tests:
+  - '**/snapshots/**'
+# 只列登入、秘密處理和會動到既有資料的遷移。為什麼不放更多，見 references/verify-yaml.md。
+high_risk_paths:
+  - '**/auth/**'
+  - '**/auth.*'
+  - '**/credentials/**'
+  - '**/secrets/**'
+  - '**/migrations/**'
+# 移除公開函式或旗標也是高風險。括號裡抓到的是名稱，所以改說明文字或新增都不算。
+removed_lines:
+  - '^(?:async )?def ([A-Za-z]\w*)\('
+  - '\b(?:add_argument|option)\([^#]*?["''](--[\w-]+)["'']'
+tamper_test_files:
+  - '**/test_*.py'
+  - '**/*_test.py'
+  - '**/conftest.py'
+tamper_source_files:
+  - '**/*.py'
+tamper_functions:
+  - '^\s*(?:async )?def (\w+)\('
+tamper_assertions:
+  - '^\s*assert\b'
+  - '\bself\.assert\w+\('
+  - '\bpytest\.raises\('
+tamper_skips:
+  - '@pytest\.mark\.(?:skip|skipif|xfail)'
+  - '\bpytest\.skip\('
+  - '@unittest\.skip'
+  - '\bself\.skipTest\('
+tamper_suppressions:
+  - '#\s*type:\s*ignore'
+  - '#\s*noqa'
+  - '#\s*pyright:\s*ignore'
+  - '#\s*nosec'
+run_test: 'py=python; if [ -f uv.lock ] && command -v uv >/dev/null; then py="uv run --frozen python"; fi; export PYTHONDONTWRITEBYTECODE=1; if $py -m pytest --version >/dev/null 2>&1; then $py -m pytest -q {path} -k {name}; else $py -m unittest -k {name} {path}; fi'
+ran_nothing: 'no tests ran|Ran 0 tests'
+ran_something: '\b[1-9]\d* passed|^Ran [1-9]\d* tests?'
+did_not_build: 'ImportError|ModuleNotFoundError|SyntaxError'
+fix_commits: '^fix(?:\([^)]*\))?!?:'

@@ -1,0 +1,58 @@
+# Web front ends with vitest and Playwright.
+fast_loop:
+  - 'has() { [ -e "node_modules/.bin/$1" ]; }; if has oxlint; then npx --no-install oxlint --deny-warnings || exit 1; fi; if has eslint; then npx --no-install eslint --cache --cache-location node_modules/.cache/eslint/ . || exit 1; fi; has oxlint || has eslint || echo "no linter is installed"'
+  - 'has() { [ -e "node_modules/.bin/$1" ]; }; if has tsc; then npx --no-install tsc --noEmit; else echo "typescript is not installed; no type check"; fi'
+  # 提交後 `--changed` 不帶起點會一個測試都不跑，而且回報通過。
+  - 'has() { [ -e "node_modules/.bin/$1" ]; }; if has vitest; then npx --no-install vitest run --changed "$VERIFY_BASE"; else echo "vitest is not installed"; fi'
+contract_e2e:
+  - 'has() { [ -e "node_modules/.bin/$1" ]; }; if has playwright && npx --no-install playwright test --list --grep @critical >/dev/null 2>&1; then npx --no-install playwright test --grep @critical --reporter=line --output node_modules/.cache/playwright; elif has vitest; then echo "no Playwright test is marked @critical; all unit tests instead" && npx --no-install vitest run; else echo "this project has neither vitest nor a Playwright test marked @critical; write a test first"; exit 1; fi'
+robust: []
+protected_tests:
+  - '**/e2e/**'
+  - '**/contracts/**'
+  - '**/__snapshots__/**'
+# 只列登入、秘密處理和會動到既有資料的遷移。為什麼不放更多，見 references/verify-yaml.md。
+high_risk_paths:
+  - '**/auth/**'
+  - '**/auth.*'
+  - '**/credentials/**'
+  - '**/secrets/**'
+  - '**/migrations/**'
+# 移除公開函式或旗標也是高風險。括號裡抓到的是名稱，所以改說明文字或新增都不算。
+removed_lines:
+  - '^export (?:default )?(?:async )?function\*? ?(\w+)'
+  - '^export const (\w+)\s*(?::[^=]+)?=\s*(?:async\s*)?(?:\(|\w+\s*=>|function\b)'
+  - '\.option\([^/]*?["''`](?:-\w,? *)?(--[\w-]+)'
+run_test: 'npx --no-install vitest run {path} -t "{name}"'
+ran_nothing: 'No test(?:s| files) found|^\s*Tests\s+\d+ skipped \(\d+\)'
+ran_something: '^\s*Tests?:?\s+.*\b[1-9]\d* passed'
+did_not_build: 'Failed Suites|Failed to resolve import|Transform failed|SyntaxError'
+tamper_test_files:
+  - '**/*.test.ts'
+  - '**/*.spec.ts'
+  - '**/*.test.tsx'
+  - '**/*.spec.tsx'
+  - '**/*.test.js'
+  - '**/*.spec.js'
+tamper_source_files:
+  - '**/*.ts'
+  - '**/*.tsx'
+  - '**/*.js'
+  - '**/*.jsx'
+tamper_functions:
+  - '^\s*(?:it|test)(?:\.\w+)*\(\s*(?:''([^'']+)''|"([^"]+)"|`([^`]+)`)'
+tamper_assertions:
+  - '\bexpect\('
+  - '\bassert(?:\.\w+)?\('
+tamper_skips:
+  - '\b(?:it|test|describe)\.(?:skip|only|todo|fixme)\b'
+  - '\bx(?:it|describe)\('
+tamper_suppressions:
+  - '\b(?:vi|jest)\.(?:mock|doMock)\('
+  - 'eslint-disable'
+  - '@ts-ignore'
+  - '@ts-expect-error'
+  - '@ts-nocheck'
+  - 'biome-ignore'
+  - 'oxlint-disable'
+fix_commits: '^fix(?:\([^)]*\))?!?:'

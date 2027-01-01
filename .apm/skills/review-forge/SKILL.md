@@ -11,10 +11,10 @@ Review Forge runs a conservative, feature-scoped **Standalone Review**. Every re
 scope → review → synthesize → vote → report → (Owner checks items) → fix → verify
 ```
 
-## Boundary (Standalone Review vs Loop Review)
+## Boundary (Standalone Review vs Cross-Model Check)
 
 - **Start / Stop / Output**: Invoked explicitly for a **Standalone Review** of a frozen target. Writes all artifacts exclusively under `.review/<feature>/` and stops after `final-report.md` (or `summary.md`) until the **Owner** checks items for `fix`.
-- **No `superagent` Loop Review interference**: Never interfere with `superagent` **Loop Review**, never act as a Stage's `review` Member, and never edit a retained Stage **Workspace** directly (see [Fix Routing](#fix-routing-retained-stage-workspace-check)).
+- **No `superagent` Cross-Model Check interference**: Never interfere with `superagent` **Cross-Model Check**, never act as a Stage's `review` Member, and never edit a retained Stage **Workspace** directly (see [Fix Routing](#fix-routing-retained-stage-workspace-check)).
 
 ## Commands
 
@@ -236,7 +236,7 @@ Before editing any file in `fix`, determine whether the target is a retained `su
 2. Run `git -C <target-project> worktree list --porcelain` and match every worktree entry against unclosed Stage Workspaces from `board` by **both repo root path and branch name** (never branch name alone, to prevent false matches on identically named branches in other repos; covers both `<target-project>/.worktree/<stage>` and Orca top-level worktrees outside `.worktree/`).
 3. **On `Missing config` (exit 1)**: do **not** treat it as an automatic standalone pass (a wrong `SUPERAGENT_HOME` or cross-machine setup also returns exit 1 / `Missing config`). Still inspect `git -C <target-project> worktree list --porcelain`; if a retained Stage Workspace cannot be ruled out (including `detached HEAD` or ambiguous linked worktrees), stop `fix` and ask **Coordinator / Owner** to confirm. Only execute standalone `fix → verify` when confirmed standalone branch **and** Owner has checked the items.
 4. **Any other query failure or non-unique match**: stop `fix` immediately and ask **Coordinator / Owner** to confirm.
-5. **Matched a retained Stage Workspace**: do **not** edit the Workspace directly. Hand the Owner-checked `RF` IDs back to the **Coordinator** to write `ruling_r<n>.md` (referencing those `RF` IDs), dispatch via `next-round` (consumes a normal **Round**; if at the round limit, requires an Owner **Rule Exception** via `--owner-ack` for 1 extra Round), and re-run **Verify Gate**.
+5. **Matched a retained Stage Workspace**: do **not** edit the Workspace directly. Hand the Owner-checked `RF` IDs back to the **Coordinator** to write `ruling_r<n>.md` (referencing those `RF` IDs), dispatch via `next-round` (consumes a normal **Round**; if at the round limit, requires an Owner **Rule Exception** via `--owner-ack` for 1 extra Round), and re-run **Proof Gate**.
 6. **Confirmed standalone branch (no retained Stage Workspace match, and Owner-checked items)**: execute `fix → verify` below, strictly limited to Owner-checked items.
 
 ### Standalone Fix Execution

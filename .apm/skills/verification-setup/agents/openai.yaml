@@ -1,0 +1,7 @@
+interface:
+  display_name: "Verification Setup"
+  short_description: "Set up a project's own verification flow"
+  default_prompt: "Use $verification-setup to set up the verification flow in this project."
+
+policy:
+  allow_implicit_invocation: false

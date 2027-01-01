@@ -1,0 +1,789 @@
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+VERIFY = Path(__file__).resolve().parents[1] / "scripts" / "verify_engine.py"
+
+CONFIG = {
+    "preset": "go",
+    "fast_loop": ["test ! -f broken"],
+    "contract_e2e": [{"run": "echo ok parser", "paths": ["parser/**"]}],
+    "robust": ["echo ok robust"],
+    "protected_tests": ["golden/**"],
+    "high_risk_paths": ["auth/**", "ui/**"],
+    "run_test": "sh {dir}/run.sh {name}",
+    "did_not_build": "build failed",
+    "fix_commits": "^fix[(:]",
+    "ran_nothing": "no tests to run",
+    "ran_something": "^ok ",
+    "tamper_test_files": ["golden/**"],
+    "tamper_assertions": ["t\\.Error"],
+    "tamper_skips": ["t\\.Skip"],
+}
+CASE = {"id": "1-3", "pull_request": 1, "class": "deletes", "found": "review", "status": "fixed", "problem": "it deleted a file",
+        "tests": [{"path": "a_test.go", "name": "TestReplay"}]}
+REPLAY = {"version": 1, "classes": {"deletes": {"mistake": "it deletes what it did not write"}}, "cases": [CASE]}
+RULE = {"paths": ["cmd/**"], "added_lines": "remove\\(", "ask": "How does it know the file is its own?", "run": "echo ok deletes"}
+TEST = "func TestA(t) {\n\tt.Error(1)\n\tt.Error(2)\n}\n\nfunc TestB(t) {\n\tt.Error(3)\n}\n\nfunc TestReplay(t) {\n\twant := 1\n\tt.Error(want)\n}\n"
+CONTRACT = """# Brief
+
+## Proof Contract
+
+- **輸入和輸出**：輸入 `demo a`，印出 `a` 並以結束碼 0 結束；沒有參數時結束碼 2。
+
+```proof-commands
+{commands}
+```
+
+```risk
+{risk}
+```
+
+```protected-tests
+{protected}
+```
+
+## Scope
+
+anything
+"""
+
+
+def as_yaml(settings: dict) -> str:
+    out = ""
+    for key, value in settings.items():
+        if not isinstance(value, list):
+            out += f"{key}: {json.dumps(str(value), ensure_ascii=False)}\n"
+            continue
+        out += f"{key}:\n"
+        for item in value:
+            if isinstance(item, dict):
+                first = next(iter(item))
+                out += f"  - {first}: {json.dumps(item[first])}\n    paths:\n" + "".join(f"      - {json.dumps(p)}\n" for p in item["paths"])
+            else:
+                out += f"  - {json.dumps(item)}\n"
+    return out
+
+
+class Case(unittest.TestCase):
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name) / "repo"
+        self.proofs = Path(tmp.name) / "proofs"
+        self.brief = Path(tmp.name) / "brief.md"
+        self.root.mkdir()
+        self.env = {**os.environ, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1", "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.com",
+                    "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@example.com"}
+        self.git("init", "-q", "-b", "main")
+        self.write("VERIFY.yaml", as_yaml(CONFIG))
+        self.write("verification/replay.json", json.dumps(REPLAY))
+        self.write("a_test.go", TEST)
+        self.write("cmd/run.go", "package cmd\nc.Flags().Bool(x)\nvar y = 1\n")
+        self.write("lib/api.go", "func Open() {}\nfunc inner() {}\n")
+        self.write("auth/key.go", "package auth\n")
+        self.write("golden/out.txt", "hello\n")
+        self.write("parser/keep.txt", "")
+        self.write("ui/keep.txt", "")
+        self.commit("init")
+        self.git("switch", "-q", "-c", "work")
+        self.contract()
+
+    def git(self, *args: str) -> str:
+        return subprocess.run(["git", "-c", "core.autocrlf=false", *args], cwd=self.root, env=self.env, check=True, capture_output=True).stdout.decode("utf-8").strip()
+
+    def write(self, path: str, text: str) -> None:
+        target = self.root / path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(text.encode("utf-8"))
+
+    def commit(self, message: str = "change") -> str:
+        self.git("add", "-A")
+        self.git("commit", "-q", "-m", message)
+        return self.git("rev-parse", "HEAD")
+
+    def contract(self, commands: str = "echo ok demo", risk: str = "low", protected: str = "golden/**\n**/testdata/**") -> None:
+        self.brief.write_text(CONTRACT.format(commands=commands, risk=risk, protected=protected), encoding="utf-8")
+
+    def run_verify(self, *args: str) -> tuple[int, dict, str]:
+        out = self.root.parent / "result.json"
+        out.unlink(missing_ok=True)
+        done = subprocess.run([sys.executable, str(VERIFY), args[0], "--base", "main", "--json", str(out), *args[1:]], cwd=self.root, env=self.env,
+                              capture_output=True)
+        text = (done.stdout + done.stderr).decode("utf-8")
+        return done.returncode, json.loads(out.read_text(encoding="utf-8")) if out.exists() else {}, text
+
+    def classify(self, *args: str) -> tuple[int, dict, str]:
+        return self.run_verify("classify", *args)
+
+    def prove(self, *args: str) -> tuple[int, dict, str]:
+        return self.run_verify("prove", "--contract", str(self.brief), "--out", str(self.proofs), *args)
+
+    def kinds(self, result: dict) -> list[str]:
+        return sorted({f["kind"] for f in result["tamper_check"]["flags"]})
+
+
+class Tamper(Case):
+    def test_a_removed_assertion_fails_and_raises_the_risk(self) -> None:
+        self.write("a_test.go", TEST.replace("\tt.Error(2)\n", ""))
+        self.commit()
+        rc, result, out = self.classify("--commit", "HEAD")
+        self.assertEqual((rc, self.kinds(result), result["risk"]["tier"], result["probe"]["required"]), (1, ["removed_assertion"], "high", True))
+        self.assertIn("Test-Change-Reason: a_test.go", out)
+
+    def test_a_reason_in_a_commit_passes_but_the_risk_stays_high(self) -> None:
+        self.write("a_test.go", TEST.replace("\tt.Error(2)\n", ""))
+        self.commit("change\n\nTest-Change-Reason: a_test.go — the second case no longer exists")
+        rc, result, _ = self.classify("--commit", "HEAD")
+        self.assertEqual((rc, result["risk"]["tier"], result["tamper_check"]["flags"][0]["reason"]), (0, "high", "the second case no longer exists"))
+
+    def test_a_reason_covers_only_the_path_it_names(self) -> None:
+        self.write("a_test.go", TEST.replace("\tt.Error(2)\n", ""))
+        self.write("golden/out.txt", "changed\n")
+        self.commit("change\n\nTest-Change-Reason: a_test.go -- gone")
+        rc, result, _ = self.classify("--commit", "HEAD")
+        self.assertEqual((rc, result["tamper_check"]["missing_reasons"]), (1, ["golden/out.txt"]))
+
+    def test_what_is_flagged(self) -> None:
+        cases = {
+            "added_skip": ("a_test.go", TEST.replace("func TestB(t) {\n", "func TestB(t) {\n\tt.Skip()\n")),
+            "removed_test": ("a_test.go", TEST.replace("func TestB(t) {\n\tt.Error(3)\n}\n", "")),
+            "added_suppression": ("cmd/run.go", "package cmd\nc.Flags().Bool(x)\nvar y = 1 //nolint\n"),
+            "protected_test": ("golden/out.txt", "bye\n"),
+        }
+        for kind, (path, text) in cases.items():
+            with self.subTest(kind):
+                self.git("checkout", "-q", "--", ".")
+                self.write(path, text)
+                rc, result, _ = self.classify()
+                self.assertEqual((rc, self.kinds(result)), (1, [kind]))
+
+    def test_a_changed_expectation_in_a_replay_test_is_flagged(self) -> None:
+        self.write("a_test.go", TEST.replace("want := 1", "want := 2"))
+        _, result, _ = self.classify()
+        self.assertEqual(self.kinds(result), ["protected_test"])
+        self.assertIn("1-3", result["tamper_check"]["flags"][0]["detail"])
+
+    def test_a_deleted_test_file_is_flagged(self) -> None:
+        (self.root / "a_test.go").unlink()
+        rc, result, _ = self.classify()
+        self.assertEqual((rc, self.kinds(result)), (1, ["protected_test", "removed_test"]))
+
+    def test_additions_and_moves_are_not_flagged(self) -> None:
+        moved = "func TestB(t) {\n\tt.Error(3)\n}\n"
+        self.write("a_test.go", TEST.replace(moved, "") + "\nfunc TestC(t) {\n\tt.Skip()\n}\n")
+        self.write("b_test.go", moved)
+        self.write("golden/new.txt", "new\n")
+        rc, result, out = self.classify()
+        self.assertEqual((rc, self.kinds(result), result["risk"]["tier"]), (0, [], "low"))
+        self.assertIn("new test with a skip: a_test.go TestC", out)
+
+    def test_a_test_that_is_switched_off_while_it_moves_is_flagged(self) -> None:
+        moved = "func TestB(t) {\n\tt.Error(3)\n}\n"
+        for kind, text in {"added_skip": moved.replace("\tt.Error", "\tt.Skip()\n\tt.Error"), "added_skip ": "var _ = t.Skip()\n" + moved,
+                           "added_suppression": moved.replace("(3)", "(3) //nolint")}.items():
+            with self.subTest(text):
+                self.git("checkout", "-q", "--", ".")
+                self.write("a_test.go", TEST.replace(moved, ""))
+                self.write("b_test.go", text)
+                rc, result, _ = self.classify()
+                self.assertEqual((rc, self.kinds(result), result["risk"]["tier"], result["probe"]["required"]), (1, [kind.strip()], "high", True))
+                self.assertEqual(result["tamper_check"]["missing_reasons"], ["b_test.go"])
+
+    def test_a_test_that_was_off_already_may_move(self) -> None:
+        moved = "func TestB(t) {\n\tt.Skip() //nolint\n\tt.Error(3)\n}\n"
+        self.write("a_test.go", TEST.replace("func TestB(t) {\n\tt.Error(3)\n}\n", moved))
+        self.commit()
+        self.git("branch", "-f", "main")
+        self.write("a_test.go", TEST.replace("func TestB(t) {\n\tt.Error(3)\n}\n", ""))
+        self.write("b_test.go", moved)
+        rc, result, _ = self.classify()
+        self.assertEqual((rc, self.kinds(result)), (0, []))
+
+    def test_line_endings_alone_are_not_a_change_of_a_test(self) -> None:
+        self.write("a_test.go", TEST.replace("\n", "\r\n"))
+        rc, result, _ = self.classify()
+        self.assertEqual((rc, self.kinds(result)), (0, []))
+
+    def test_names_git_would_quote(self) -> None:
+        self.write("golden/模型 二.txt", "a\n")
+        self.git("add", "-A")
+        self.git("commit", "-q", "-m", "x")
+        self.git("branch", "-f", "main")
+        self.write("golden/模型 二.txt", "b\n")
+        _, result, _ = self.classify()
+        self.assertEqual([f["path"] for f in result["tamper_check"]["flags"]], ["golden/模型 二.txt"])
+
+
+class Risk(Case):
+    def test_an_inner_change_with_a_new_test_is_low(self) -> None:
+        self.write("cmd/run.go", "package cmd\nc.Flags().Bool(x)\nvar y = 2\n")
+        self.write("b_test.go", "func TestNew(t) {\n\tt.Error(1)\n}\n")
+        rc, result, _ = self.classify()
+        self.assertEqual((rc, result["risk"]["tier"], result["probe"]["required"]), (0, "low", False))
+        self.assertIn("risk_tier: low\nprobe: not required\nresult: PASS\n", self.classify()[2])
+
+    def test_a_high_risk_path_is_high_and_runs_the_deep_tests(self) -> None:
+        for path, text in (("auth/key.go", "package auth\n\nvar k = 1\n"), ("ui/new.go", "package ui\n")):
+            with self.subTest(path):
+                self.git("checkout", "-q", "--", ".")
+                self.git("clean", "-fdq")
+                self.write(path, text)
+                rc, result, _ = self.classify()
+                self.assertEqual((rc, result["risk"]["categories"], result["risk"]["tier"], result["probe"]["required"]), (0, ["high_risk_paths"], "high", True))
+                self.assertIn("echo ok robust", [s["run"] for s in self.prove()[1]["contract_e2e"]["steps"]])
+
+    API = "// Open opens.\nfunc Open() {}\n\nfunc (c *Conn) Close(now bool) error {\n}\n\nfunc (c *conn) Close() {}\n\nfunc inner() {}\n"
+    CLI = "package cmd\nc.Flags().StringVar(&x, \"limit\", \"\", \"how many\")\nflag.Bool(\"v\", false, \"more\")\nUse: \"find [term]\",\n"
+
+    def removed(self, path: str, old: str, new: str) -> list[str]:
+        self.git("checkout", "-q", "--", ".")
+        text = {"lib/api.go": self.API, "cmd/run.go": self.CLI}[path]
+        self.assertIn(old, text)
+        self.write(path, text.replace(old, new))
+        _, result, _ = self.classify()
+        self.assertEqual(result["risk"]["tier"], "high" if result["risk"]["categories"] else "low")
+        return [r.removeprefix("removed_lines: ") for r in result["probe"]["reasons"]]
+
+    def test_a_removed_function_flag_or_command_is_high(self) -> None:
+        self.write("lib/api.go", self.API)
+        self.write("cmd/run.go", self.CLI)
+        self.commit()
+        self.git("branch", "-f", "main")
+        for path, old, new, name in (("lib/api.go", "func Open() {}\n", "", "Open"), ("lib/api.go", "func Open()", "func Start()", "Open"),
+                                     ("lib/api.go", "func Open()", "func open()", "Open"), ("lib/api.go", "func (c *Conn) Close(now bool) error {\n}\n", "", "Conn.Close"),
+                                     ("cmd/run.go", '"limit"', '"max"', "limit"), ("cmd/run.go", 'flag.Bool("v", false, "more")\n', "", "v"),
+                                     ("cmd/run.go", '"find [term]"', '"search [term]"', "find")):
+            with self.subTest(name):
+                self.assertEqual(self.removed(path, old, new), [f"{path} no longer has {name}"])
+        self.git("checkout", "-q", "--", ".")
+        (self.root / "lib/api.go").unlink()
+        self.assertEqual(len(self.classify()[1]["risk"]["categories"]), 2)
+
+    def test_what_is_added_moved_or_described_differently_is_not_removed(self) -> None:
+        self.write("lib/api.go", self.API)
+        self.write("cmd/run.go", self.CLI)
+        self.commit()
+        self.git("branch", "-f", "main")
+        for path, old, new in (("cmd/run.go", '"how many"', '"how many results"'), ("cmd/run.go", '"find [term]"', '"find [term] [path]"'), ("lib/api.go", "// Open opens.", "// Open starts."),
+                               ("lib/api.go", "Close(now bool)", "Close(force bool)"), ("lib/api.go", "func inner() {}\n", "func More() {}\n"), ("lib/api.go", "func (c *conn) Close() {}\n", "")):
+            with self.subTest(new):
+                self.assertEqual(self.removed(path, old, new), [])
+
+    def test_a_project_can_say_what_counts_as_removed(self) -> None:
+        self.write("VERIFY.yaml", as_yaml({**CONFIG, "removed_lines": [{"pattern": "json:\"([^\",]+)", "paths": ["lib/**"]}]}))
+        self.write("lib/api.go", self.API + '\tName string `json:"name"`\n')
+        self.write("cmd/run.go", self.CLI + '\tName string `json:"name"`\n')
+        self.commit()
+        self.git("branch", "-f", "main")
+        self.assertEqual(self.removed("lib/api.go", "func Open() {}\n", ""), ["lib/api.go no longer has name"])
+        self.assertEqual(self.removed("cmd/run.go", "flag.Bool", "x.Bool"), [])
+
+    def test_a_test_under_a_high_risk_path_is_low(self) -> None:
+        self.write("auth/key_test.go", "func TestKey(t) {\n\tt.Error(1)\n}\n")
+        self.assertEqual(self.classify()[1]["risk"]["tier"], "low")
+
+    def test_a_line_moved_inside_the_package_is_low(self) -> None:
+        self.write("lib/api.go", "func inner() {}\n")
+        self.write("lib/open.go", "func Open() {}\n")
+        self.assertEqual(self.classify()[1]["risk"]["tier"], "low")
+
+    def test_the_change_cannot_rewrite_the_rules_that_judge_it(self) -> None:
+        self.write("VERIFY.yaml", as_yaml({**CONFIG, "high_risk_paths": ["lib/**"]}))
+        self.write("auth/key.go", "package auth\n\nvar k = 1\n")
+        self.commit()
+        _, result, _ = self.classify("--commit", "HEAD")
+        self.assertEqual((result["risk"]["categories"], result["rule_files"]), (["high_risk_paths"], ["VERIFY.yaml"]))
+
+    def test_a_workflow_that_picks_the_engine_is_for_a_person(self) -> None:
+        self.write(".github/workflows/ci.yml", "jobs: {}\n")
+        self.write(".github/workflows/gate.yml", "  - uses: actions/checkout@v4\n    with:\n      path: .verify-engine\n")
+        self.assertEqual(self.classify()[1]["rule_files"], [".github/workflows/gate.yml"])
+
+    def test_the_probe_can_be_asked_for(self) -> None:
+        _, result, _ = self.classify("--probe")
+        self.assertEqual((result["risk"]["tier"], result["probe"]["required"]), ("low", True))
+
+    def test_a_fix_needs_a_changed_test(self) -> None:
+        self.write("cmd/run.go", "package cmd\nc.Flags().Bool(x)\nvar y = 2\n")
+        probed = self.commit()
+        self.write("cmd/run.go", "package cmd\nc.Flags().Bool(x)\nvar y = 3\n")
+        self.commit()
+        self.assertEqual(self.classify("--commit", "HEAD", "--since", probed)[0], 1)
+        self.write("b_test.go", "func TestNew(t) {\n\tt.Error(1)\n}\n")
+        self.commit()
+        rc, result, _ = self.classify("--commit", "HEAD", "--since", probed)
+        self.assertEqual((rc, result["since"]["test_files"], result["since"]["cases"]), (1, ["b_test.go"], []))
+        self.write("verification/replay.json", json.dumps({**REPLAY, "cases": [CASE, {**CASE, "id": "2-1", "class": "crash"}], "classes": {**REPLAY["classes"], "crash": {"mistake": "x"}}}))
+        self.commit()
+        rc, result, _ = self.classify("--commit", "HEAD", "--since", probed)
+        self.assertEqual((rc, result["since"]["cases"]), (0, ["2-1"]))
+
+
+class Register(Case):
+    """What keeps a mistake from coming back: every problem is registered, and a second one of a kind needs a rule."""
+
+    def put(self, *cases: dict, rule: dict | None = None, **classes: dict) -> None:
+        deletes = {"mistake": "it deletes what it did not write", **({"rule": rule} if rule else {})}
+        self.write("verification/replay.json", json.dumps({"version": 1, "classes": {"deletes": deletes, **classes}, "cases": list(cases)}))
+
+    def on_main(self, *cases: dict, rule: dict | None = None) -> None:
+        self.put(*cases, rule=rule)
+        self.commit()
+        self.git("branch", "-f", "main")
+
+    def test_a_second_case_of_a_class_needs_a_rule(self) -> None:
+        again = {**CASE, "id": "2-1", "pull_request": 2}
+        self.put(CASE, again)
+        rc, _, out = self.classify()
+        self.assertEqual(rc, 1)
+        self.assertIn("class deletes has 2 cases; give it a rule", out)
+        self.put(CASE, {**again, "pull_request": 1, "status": "open", "tests": []})
+        self.assertIn("class deletes has 2 cases", self.classify()[2])
+        self.put(CASE, again, rule=RULE)
+        self.assertEqual(self.classify()[0], 0)
+        self.put(CASE, again, rule={**RULE, "run": ""})
+        self.assertIn("the rule of class deletes needs run", self.classify()[2])
+
+    def test_an_incomplete_case_fails(self) -> None:
+        for change, text in (({"class": "new"}, "no class new"), ({"tests": []}, "names no test"), ({"found": "somewhere"}, "found must be"),
+                             ({"tests": [{"path": "a_test.go", "name": "TestGone"}]}, "has no TestGone"), ({"pull_request": None}, "needs pull_request"),
+                             ({"status": "accepted"}, "without a note")):
+            with self.subTest(text):
+                self.put(CASE, {**CASE, "id": "2-1", **change}, rule=RULE)
+                rc, _, out = self.classify()
+                self.assertEqual(rc, 1)
+                self.assertIn(text, out)
+
+    def test_a_case_or_a_rule_cannot_disappear_in_silence(self) -> None:
+        self.on_main(CASE, rule=RULE)
+        self.put(rule=RULE)
+        self.assertEqual((self.classify()[0], self.kinds(self.classify()[1])), (1, ["forgotten_case"]))
+        self.put(CASE, rule={**RULE, "added_lines": "never"})
+        self.assertEqual((self.classify()[0], self.kinds(self.classify()[1])), (1, ["changed_rule"]))
+
+    def test_a_similar_change_is_stopped_until_it_shows_a_test(self) -> None:
+        self.on_main(CASE, rule=RULE)
+        self.write("cmd/clean.go", "package cmd\nremove(x)\n")
+        self.commit()
+        rc, result, out = self.classify("--commit", "HEAD")
+        self.assertEqual((rc, result["recurring"][0]["class"], result["risk"]["tier"]), (1, "deletes", "low"))
+        self.assertIn(RULE["ask"], out)
+        self.write("b_test.go", "func TestKeeps(t) {\n\tt.Error(1)\n}\n")
+        self.write("run.sh", "echo ok $1\n")
+        self.commit("test\n\nRecurrence-Check: deletes -- TestKeeps")
+        rc, result, _ = self.classify("--commit", "HEAD")
+        self.assertEqual((rc, result["recurring"][0]["test"], result["probe"]["required"]), (0, {"path": "b_test.go", "name": "TestKeeps"}, False))
+        self.contract_with("deletes: only its own files")
+        rc, proof, _ = self.prove()
+        self.assertEqual((rc, [s["run"] for s in proof["contract_e2e"]["steps"]]), (0, ["echo ok deletes", "sh ./run.sh TestKeeps", "echo ok demo"]))
+
+    def test_an_answer_without_a_test_gets_a_second_look(self) -> None:
+        self.on_main(CASE, rule=RULE)
+        self.write("cmd/clean.go", "package cmd\nremove(x)\n")
+        self.commit("x\n\nRecurrence-Check: deletes -- it only removes the folder it just made")
+        rc, result, _ = self.classify("--commit", "HEAD")
+        self.assertEqual((rc, result["risk"]["tier"], result["probe"]["required"]), (0, "low", True))
+
+    def test_a_file_that_decides_counts_whatever_the_line(self) -> None:
+        self.on_main(CASE, rule={**RULE, "always": ["cmd/owner.go"]})
+        self.write("cmd/other.go", "package cmd\n")
+        self.assertEqual(self.classify()[1]["recurring"], [])
+        self.write("cmd/owner.go", "package cmd\n")
+        self.assertEqual([h["evidence"] for h in self.classify()[1]["recurring"]], ["cmd/owner.go"])
+
+    def test_a_moved_line_and_a_test_are_not_similar_changes(self) -> None:
+        self.write("cmd/clean.go", "package cmd\nremove(x)\n")
+        self.on_main(CASE, rule=RULE)
+        self.write("cmd/clean.go", "package cmd\n")
+        self.write("cmd/other.go", "package cmd\n\tremove(x)\n")
+        self.write("cmd/b_test.go", "remove(y)\n")
+        self.assertEqual((self.classify()[0], self.classify()[1]["recurring"]), (0, []))
+
+    def test_the_change_cannot_drop_the_rule_that_judges_it(self) -> None:
+        self.on_main(CASE, rule=RULE)
+        self.put(CASE)
+        self.write("cmd/clean.go", "package cmd\nremove(x)\n")
+        self.commit("x\n\nTest-Change-Reason: verification/replay.json -- not needed")
+        rc, result, _ = self.classify("--commit", "HEAD")
+        self.assertEqual((rc, len(result["recurring"])), (1, 1))
+
+    def test_a_fix_names_the_problem_it_fixes(self) -> None:
+        self.write("cmd/run.go", "package cmd\nc.Flags().Bool(x)\nvar y = 2\n")
+        self.commit("fix: y")
+        rc, _, out = self.classify("--commit", "HEAD")
+        self.assertEqual(rc, 1)
+        self.assertIn("this change fixes something (fix: y)", out)
+        for trailer, want in (("Escaped: none", 1), ("Escaped: 9-9", 1), ("Escaped: none -- found before the merge", 0), ("Escaped: 1-3", 0)):
+            with self.subTest(trailer):
+                self.git("commit", "-q", "--amend", "-m", f"fix: y\n\n{trailer}")
+                self.assertEqual(self.classify("--commit", "HEAD")[0], want)
+        self.git("commit", "-q", "--amend", "-m", "fix: y")
+        self.put(CASE, {**CASE, "id": "2-1", "class": "crash"}, crash={"mistake": "it crashes"})
+        self.commit("test: register it")
+        self.assertEqual(self.classify("--commit", "HEAD")[0], 0)
+
+    def contract_with(self, answers: str) -> None:
+        text = CONTRACT.format(commands="echo ok demo", risk="low", protected="golden/**\n**/testdata/**")
+        self.brief.write_text(text.replace("## Scope", f"```recurring-mistakes\n{answers}\n```\n\n## Scope"), encoding="utf-8")
+
+    def test_the_contract_answers_every_class_with_a_rule(self) -> None:
+        self.on_main(CASE, rule=RULE)
+        rc, _, out = self.run_verify("contract", "--contract", str(self.brief))
+        self.assertEqual(rc, 1)
+        self.assertIn(f'lacks a line "deletes: <answer>" ({RULE["ask"]})', out)
+        for answers, want in (("deletes: <填寫：答案>", 1), ("deletes:", 1), ("deletes: 這次不刪檔", 0)):
+            with self.subTest(answers):
+                self.contract_with(answers)
+                self.assertEqual(self.run_verify("contract", "--contract", str(self.brief))[0], want)
+
+
+class Replay(Case):
+    """The test of a registered problem has to fail without the fix."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.write("run.sh", 'grep -q "func $1(" ./*_test.go || { echo no tests to run; exit 0; }\ngrep -q needs_new b_test.go && ! grep -q new_name cmd/run.go && echo build failed && exit 1\n'
+                             'case $1 in TestCatches) grep -q fixed cmd/run.go;; *) true;; esac && echo ok\n')
+        self.commit()
+        self.git("branch", "-f", "main")
+
+    def fix(self, name: str = "TestCatches", body: str = "t.Error(1)", code: str = "fixed", **case: object) -> None:
+        self.write("cmd/run.go", f"package cmd\nc.Flags().Bool(x)\nvar y = {code}\n")
+        self.write("b_test.go", f"func {name}(t) {{\n\t{body}\n}}\n")
+        entry = {**CASE, "id": "2-1", "class": "crash", "tests": [{"path": "b_test.go", "name": name}], **case}
+        self.write("verification/replay.json", json.dumps({**REPLAY, "classes": {**REPLAY["classes"], "crash": {"mistake": "it crashes"}}, "cases": [CASE, entry]}))
+        self.commit("fix: y")
+
+    def test_a_test_that_fails_without_the_fix_passes(self) -> None:
+        self.fix()
+        rc, result, out = self.run_verify("replay", "--new")
+        self.assertEqual((rc, [c["id"] for c in result["cases"]]), (0, ["2-1"]), out)
+        rc, proof, _ = self.prove()
+        self.assertEqual((rc, proof["replay"]["pass"], len(proof["replay"]["cases"])), (0, True, 1))
+        self.assertEqual(self.git("worktree", "list").count("\n"), 0)
+        self.assertEqual(self.git("status", "--porcelain"), "")
+
+    def test_what_proves_nothing_fails(self) -> None:
+        for args, text in (({"name": "TestAlways"}, "passes without the fix"), ({"body": "t.Error(needs_new)", "code": "fixed + new_name"}, "cannot run without the fix"),
+                           ({"code": "wrong"}, "fails with the fix too")):
+            with self.subTest(text):
+                self.fix(**args)
+                rc, _, out = self.run_verify("replay", "--new")
+                self.assertEqual(rc, 1)
+                self.assertIn(text, out)
+                self.git("reset", "-q", "--hard", "HEAD^")
+
+    def test_another_test_that_needs_the_fix_does_not_hide_this_one(self) -> None:
+        self.write("run.sh", (self.root / "run.sh").read_text(encoding="utf-8").replace("needs_new b_test.go", "needs_new ./*_test.go"))
+        self.write("c_test.go", "func TestOther(t) {\n\tt.Error(needs_new)\n}\n")
+        self.fix(code="fixed + new_name")
+        rc, _, out = self.run_verify("replay", "--case", "2-1")
+        self.assertEqual(rc, 0, out)
+
+    def test_a_merged_fix_is_replayed_from_the_commit_that_brought_it(self) -> None:
+        self.fix(status="open", tests=[])
+        self.git("switch", "-q", "main")
+        self.git("merge", "-q", "--no-ff", "-m", "merge the record", "work")
+        self.write("cmd/run.go", "package cmd\nc.Flags().Bool(x)\nvar y = 1\n")
+        self.commit("still broken")
+        self.git("switch", "-q", "-c", "repair")
+        self.fix()
+        self.git("switch", "-q", "main")
+        self.git("merge", "-q", "--no-ff", "-m", "merge the fix", "repair")
+        self.git("switch", "-q", "-c", "later")
+        self.write("lib/api.go", "func Open() {}\n")
+        self.commit("later")
+        rc, _, out = self.run_verify("replay", "--case", "2-1")
+        self.assertEqual(rc, 0, out)
+
+    def test_an_older_problem_names_its_commits(self) -> None:
+        self.fix()
+        fixed = self.git("rev-parse", "HEAD")
+        broken = self.git("rev-parse", "HEAD^")
+        self.write("cmd/run.go", "package cmd\nrewritten fixed\n")
+        self.fix(fixed_commit=fixed, broken_commit=broken)
+        self.assertEqual(self.run_verify("replay", "--case", "2-1")[0], 0)
+
+
+class InlineTests(Case):
+    """A language that keeps its unit tests in the source file: that part is a test everywhere, the rest is product code."""
+
+    CODE = "package cmd\nvar y = {0}\n\n#[cfg(test)]\nmod tests {{\nfunc TestOld(t) {{\n\tt.Error(1)\n}}\n{1}}}\n"
+    NEW = "func TestInner(t) {\n\tt.Error(remove(1))\n}\n"
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.write("VERIFY.yaml", as_yaml({**CONFIG, "tamper_inline_tests": "^#\\[cfg\\(test\\)\\]"}))
+        self.write("cmd/inner.go", self.CODE.format("broken", ""))
+        self.write("run.sh", "true\n")
+        self.write("cmd/run.sh", 'grep -q "func $1(" cmd/inner.go || { echo no tests to run; exit 0; }\ngrep -q "y = fixed" cmd/inner.go && echo ok\n')
+        self.commit()
+        self.git("branch", "-f", "main")
+
+    def test_a_fix_and_its_test_in_one_file_are_replayed(self) -> None:
+        self.write("cmd/inner.go", self.CODE.format("fixed", self.NEW))
+        entry = {**CASE, "id": "2-1", "class": "crash", "tests": [{"path": "cmd/inner.go", "name": "TestInner"}]}
+        self.write("verification/replay.json", json.dumps({**REPLAY, "classes": {**REPLAY["classes"], "crash": {"mistake": "it crashes"}}, "cases": [CASE, entry]}))
+        self.commit("fix: y")
+        rc, _, out = self.run_verify("replay", "--new")
+        self.assertEqual(rc, 0, out)
+
+    def test_a_new_test_in_a_source_file_counts_as_the_test_of_a_fix(self) -> None:
+        probed = self.git("rev-parse", "HEAD")
+        self.write("cmd/inner.go", self.CODE.format("fixed", ""))
+        self.commit()
+        self.assertEqual(self.classify("--commit", "HEAD", "--since", probed)[1]["since"]["test_files"], [])
+        self.write("cmd/inner.go", self.CODE.format("fixed", self.NEW))
+        self.commit()
+        self.assertEqual(self.classify("--commit", "HEAD", "--since", probed)[1]["since"]["test_files"], ["cmd/inner.go"])
+
+    def test_a_class_rule_looks_at_the_product_code_only_and_takes_an_inline_test_as_the_answer(self) -> None:
+        self.write("verification/replay.json", json.dumps({**REPLAY, "classes": {"deletes": {"mistake": "x", "rule": RULE}}}))
+        self.commit()
+        self.git("branch", "-f", "main")
+        self.write("cmd/inner.go", self.CODE.format("fixed", self.NEW))
+        self.assertEqual(self.classify()[1]["recurring"], [])
+        self.write("cmd/inner.go", self.CODE.format("remove(x)", self.NEW))
+        self.commit("x\n\nRecurrence-Check: deletes -- TestInner")
+        self.assertEqual(self.classify("--commit", "HEAD")[1]["recurring"][0]["test"], {"path": "cmd/inner.go", "name": "TestInner"})
+
+
+class Drift(Case):
+    """Settings that no longer match the project protect nothing, so they stop the change that leaves them behind."""
+
+    def rules(self, **changes: object) -> None:
+        self.write("VERIFY.yaml", as_yaml({**CONFIG, **changes}))
+
+    def test_a_moved_module_takes_its_settings_along(self) -> None:
+        (self.root / "auth").rename(self.root / "login")
+        rc, result, out = self.classify()
+        self.assertEqual((rc, result["risk"]["categories"]), (1, ["high_risk_paths"]))
+        self.assertIn("VERIFY.yaml names auth/**, and no file matches it", out)
+        self.rules(high_risk_paths=["login/**", "ui/**"])
+        self.assertEqual(self.classify()[0], 0)
+        self.commit("move")
+        self.assertEqual(self.classify("--commit", "HEAD")[0], 0)
+
+    def test_every_kind_of_path_is_checked(self) -> None:
+        cases = {
+            "protected_tests": {"protected_tests": ["gone/**"]},
+            "high_risk_paths": {"high_risk_paths": ["gone/**"]},
+            "contract_e2e": {"contract_e2e": ["echo ok", {"run": "echo ok", "paths": ["parser/**", "gone/**"]}]},
+            "removed_lines": {"removed_lines": ["x", {"pattern": "x", "paths": ["gone/**"]}]},
+            "contract_extra": {"contract_extra": "gone/**"},
+            "probe_extra": {"probe_extra": "gone/**"},
+        }
+        for where, changes in cases.items():
+            with self.subTest(where):
+                self.rules(**changes)
+                rc, result, _ = self.classify()
+                self.assertEqual((rc, len(result["drift"]["problems"])), (1, 1))
+                self.assertIn("VERIFY.yaml names gone/**", result["drift"]["problems"][0])
+        self.rules()
+        classes = {"deletes": {"mistake": "x", "rule": {**RULE, "always": ["cmd/gone.go"]}}}
+        self.write("verification/replay.json", json.dumps({**REPLAY, "classes": classes}))
+        self.assertIn("the rule of class deletes names cmd/gone.go", self.classify()[2])
+
+    def test_a_path_of_the_preset_that_matches_nothing_is_normal(self) -> None:
+        self.assertNotIn("testdata", "".join(self.classify()[1]["drift"]["problems"]))
+
+    def test_a_project_without_a_file_the_preset_calls_a_test_is_a_warning(self) -> None:
+        for name in ("a_test.go", "golden/out.txt"):
+            (self.root / name).unlink()
+        self.assertIn("weakened tests cannot be found", self.classify()[1]["drift"]["warnings"][0])
+
+    def test_tests_inside_the_source_files_are_tests(self) -> None:
+        for name in ("a_test.go", "golden/out.txt"):
+            (self.root / name).unlink()
+        self.write("VERIFY.yaml", as_yaml({**CONFIG, "tamper_inline_tests": "^#\\[cfg\\(test\\)\\]"}))
+        self.commit()
+        self.git("branch", "-f", "main")
+        self.assertEqual(len(self.classify()[1]["drift"]["warnings"]), 1)
+        self.write("lib/api.go", "func Open() {}\n\n#[cfg(test)]\nmod tests {\nfunc TestOpen(t) {\n\tt.Error(1)\n}\n}\n")
+        self.assertEqual(self.classify()[1]["drift"]["warnings"], [])
+
+    def test_settings_that_cannot_be_read_are_a_setup_error(self) -> None:
+        self.write("VERIFY.yaml", "preset: go\nrisk: high\n")
+        rc, _, out = self.classify()
+        self.assertEqual(rc, 2)
+        self.assertIn("VERIFY.yaml:2: unknown key risk", out)
+
+    def test_a_change_cannot_escape_by_removing_the_settings(self) -> None:
+        (self.root / "VERIFY.yaml").unlink()
+        self.write("golden/out.txt", "changed\n")
+        rc, result, _ = self.classify()
+        self.assertEqual((rc, self.kinds(result), result["rule_files"]), (1, ["protected_test"], ["VERIFY.yaml"]))
+
+
+class Contract(Case):
+    def check(self, *args: str) -> tuple[int, str]:
+        rc, _, out = self.run_verify("contract", "--contract", str(self.brief), *args)
+        return rc, out
+
+    def test_a_complete_contract_passes(self) -> None:
+        self.assertEqual(self.check()[0], 0)
+
+    def test_each_missing_part_fails(self) -> None:
+        full = self.brief.read_text(encoding="utf-8")
+        cases = {
+            "section": full.replace("## Proof Contract", "## Other"),
+            "inputs": full.replace(full[full.index("- **輸入"):full.index("```proof")], ""),
+            "placeholder": full.replace("印出 `a`", "<填寫：輸出>"),
+            "commands": full.replace("echo ok demo\n", ""),
+            "risk": full.replace("```risk\nlow\n", "```risk\n"),
+            "protected": full.replace("golden/**\n", ""),
+        }
+        for name, text in cases.items():
+            with self.subTest(name):
+                self.brief.write_text(text, encoding="utf-8")
+                self.assertEqual(self.check()[0], 1)
+
+    def test_a_later_edit_is_found_by_its_hash(self) -> None:
+        _, result, _ = self.run_verify("contract", "--contract", str(self.brief))
+        self.assertEqual(self.check("--contract-sha256", result["sha256"])[0], 0)
+        self.contract(commands="true")
+        rc, out = self.check("--contract-sha256", result["sha256"])
+        self.assertEqual(rc, 1)
+        self.assertIn("changed after work started", out)
+
+
+class Prove(Case):
+    def test_a_clean_commit_gets_a_proof_of_that_commit(self) -> None:
+        self.write("parser/p.go", "package parser\n")
+        head = self.commit()
+        rc, proof, _ = self.prove()
+        self.assertEqual((rc, proof["pass"], proof["commit"], proof["dirty"]), (0, True, head, False))
+        self.assertEqual([s["run"] for s in proof["contract_e2e"]["steps"]], ["echo ok parser", "echo ok demo"])
+        self.assertEqual(proof["contract_e2e"]["skipped"], [])
+
+    def test_a_command_with_paths_runs_only_when_one_of_them_changed(self) -> None:
+        self.write("VERIFY.yaml", as_yaml({**CONFIG, "contract_e2e": ["echo ok always", *CONFIG["contract_e2e"], {"run": "echo ok both", "paths": ["lib/**", "cmd/**"]}]}))
+        self.commit()
+        self.git("branch", "-f", "main")
+        for path, text, want in (("lib/api.go", "func Open() {}\n", ["echo ok always", "echo ok both"]), ("other/a.go", "package other\n", ["echo ok always"]),
+                                 ("parser/keep.txt", None, ["echo ok always", "echo ok parser"])):
+            with self.subTest(path):
+                self.git("reset", "-q", "--hard", "main")
+                if text is None:
+                    self.write("parser/other.txt", "")
+                    (self.root / path).unlink()
+                else:
+                    self.write(path, text)
+                self.commit()
+                _, proof, out = self.prove()
+                self.assertEqual([s["run"] for s in proof["contract_e2e"]["steps"]], [*want, "echo ok demo"])
+                self.assertEqual(len(want) + len(proof["contract_e2e"]["skipped"]), 3)
+                self.assertEqual(out.count("skip  "), 3 - len(want))
+
+    def test_a_command_can_ask_what_the_change_started_from(self) -> None:
+        self.write("lib/api.go", "func Open() {}\n")
+        self.commit()
+        self.contract(commands='test "$VERIFY_BASE" = "$(git rev-parse main)"')
+        self.assertEqual(self.prove()[0], 0)
+
+    def test_each_failure_fails_the_proof(self) -> None:
+        for name, commands in {"exit": "exit 3", "nothing ran": "echo no tests to run"}.items():
+            with self.subTest(name):
+                self.contract(commands=commands)
+                rc, proof, _ = self.prove()
+                self.assertEqual((rc, proof["contract_e2e"]["pass"]), (1, False))
+        self.contract()
+        self.write("broken", "x")
+        rc, proof, _ = self.prove()
+        self.assertEqual((rc, proof["static_check"]["pass"]), (1, False))
+
+    def test_the_risk_stays_high_after_the_test_is_put_back(self) -> None:
+        self.write("a_test.go", TEST.replace("\tt.Error(2)\n", ""))
+        self.assertEqual(self.prove()[0], 1)
+        self.write("a_test.go", TEST)
+        rc, proof, _ = self.prove()
+        self.assertEqual((rc, proof["tamper_check"]["flags"], proof["risk"]["tier"], proof["probe"]["required"]), (0, [], "high", True))
+
+    def test_the_contract_can_only_raise_the_risk(self) -> None:
+        self.contract(risk="high")
+        self.assertEqual(self.prove()[1]["risk"]["tier"], "high")
+        self.contract(risk="low")
+        self.write("auth/key.go", "package auth\n\nvar k = 1\n")
+        self.assertEqual(self.prove()[1]["risk"]["tier"], "high")
+
+    def test_a_path_named_only_in_the_contract_is_protected(self) -> None:
+        self.contract(protected="golden/**\na_test.go")
+        self.write("a_test.go", TEST + "\n")
+        self.assertEqual(self.kinds(self.prove()[1]), ["protected_test"])
+
+    def test_a_check_that_edits_the_tree_fails(self) -> None:
+        self.contract(commands="echo x >> cmd/run.go")
+        self.assertEqual(self.prove()[0], 1)
+
+    def test_a_command_that_never_ends_is_stopped(self) -> None:
+        rules = {**CONFIG, "timeout_sec": 1}
+        self.write("VERIFY.yaml", as_yaml(rules))
+        self.commit()
+        self.git("branch", "-f", "main")
+        self.contract(commands="sleep 60")
+        rc, proof, _ = self.prove()
+        self.assertEqual((rc, proof["contract_e2e"]["steps"][0]["error"]), (1, "no result after 1 seconds"))
+
+    def test_every_run_keeps_its_own_proof(self) -> None:
+        self.prove()
+        self.prove()
+        self.assertEqual([p.name for p in sorted(self.proofs.glob("proof-*.json"))], ["proof-0001.json", "proof-0002.json"])
+
+
+class Setup(Case):
+    def without_settings(self, *markers: str) -> None:
+        self.git("switch", "-q", "main")
+        self.git("rm", "-q", "-r", "verification", "VERIFY.yaml")
+        for name in markers:
+            self.write(name, "")
+        self.commit()
+        self.git("switch", "-q", "-c", "install")
+
+    def test_a_project_no_preset_fits_is_a_setup_error(self) -> None:
+        self.without_settings()
+        rc, _, out = self.classify("--commit", "HEAD")
+        self.assertEqual(rc, 2)
+        self.assertIn("has none of go.mod, Cargo.toml, pyproject.toml, package.json in its root", out)
+
+    def test_a_project_without_settings_gets_the_preset_of_its_language(self) -> None:
+        self.without_settings("go.mod")
+        self.write("a_test.go", TEST.replace("func TestB(t) {\n", "func TestB(t) {\n\tt.Skip()\n"))
+        rc, result, _ = self.classify()
+        self.assertEqual((rc, self.kinds(result), result["rules"]), (1, ["added_skip"], "preset go (no VERIFY.yaml)"))
+
+    def test_the_change_that_adds_settings_uses_its_own_only_where_no_preset_fits(self) -> None:
+        self.without_settings()
+        self.write("VERIFY.yaml", as_yaml(CONFIG))
+        self.commit()
+        rc, result, _ = self.classify("--commit", "HEAD")
+        self.assertEqual(rc, 0)
+        self.assertIn("has none yet", result["rules"])
+
+    def test_the_change_that_adds_settings_cannot_loosen_the_preset(self) -> None:
+        self.without_settings("go.mod")
+        self.write("VERIFY.yaml", as_yaml({"preset": "python"}))
+        self.write("a_test.go", TEST.replace("func TestB(t) {\n", "func TestB(t) {\n\tt.Skip()\n"))
+        self.commit()
+        rc, result, _ = self.classify("--commit", "HEAD")
+        self.assertEqual((rc, self.kinds(result), result["rules"]), (1, ["added_skip"], "preset go (no VERIFY.yaml)"))
+
+    def test_a_wrong_setting_is_named(self) -> None:
+        for changes, text in (({"preset": "cobol"}, "there is no preset cobol"), ({"risk": "high"}, "unknown key risk"),
+                              ({"tamper_skips": ["("]}, "is not a regular expression"), ({"timeout_sec": "soon"}, "timeout_sec must be a whole number")):
+            with self.subTest(text):
+                bad = self.root.parent / "bad.yaml"
+                bad.write_text(as_yaml({**CONFIG, **changes}), encoding="utf-8")
+                rc, _, out = self.classify("--config", str(bad))
+                self.assertEqual(rc, 2)
+                self.assertIn(text, out)
+
+
+if __name__ == "__main__":
+    unittest.main()

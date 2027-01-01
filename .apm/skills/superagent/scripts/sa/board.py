@@ -26,15 +26,6 @@ LIVENESS = {"online": "在線", "disconnected": "斷線", "unknown": "狀態不�
 NOT_CHECKED = ["hc 管理的終端機", "直接開的終端機或 IDE", "其他機器"]
 
 
-class EscalationRequiredError(Exception):
-    """Raised when the Coordinator attempts to self-close an escalated objection without Owner acknowledgement."""
-
-    def __init__(self, seq: int, reason: str, message: str):
-        super().__init__(message)
-        self.seq = seq
-        self.reason = reason
-
-
 def member_endpoint(members: dict[str, Any], name: str) -> tuple[str | None, str | None]:
     if name == ROUTER:
         r = members.get("router") or {}
@@ -87,91 +78,6 @@ def _same_scope(post: dict[str, Any], stage: str | None, attempt: int) -> bool:
     return post.get("stage") == stage and int(post.get("attempt", 1)) == attempt
 
 
-def is_escalated_objection(posts: list[dict[str, Any]], obj: dict[str, Any]) -> tuple[bool, str | None]:
-    """An objection cannot be self-closed by the Coordinator if it is a re-objection or backed by 2+ distinct workers."""
-    by_seq = {p["seq"]: p for p in posts}
-    ref = obj.get("reply_to")
-    if ref is not None:
-        parent = by_seq.get(ref)
-        if parent and parent.get("from") == ROUTER and parent.get("kind") in ("answer", "ruling"):
-            gp_ref = parent.get("reply_to")
-            gp = by_seq.get(gp_ref) if gp_ref is not None else None
-            if gp and gp.get("kind") == "objection":
-                return True, "re_objection"
-        stage, attempt = obj.get("stage"), int(obj.get("attempt", 1))
-        objectors = {
-            p["from"] for p in posts
-            if p.get("kind") == "objection" and p.get("reply_to") == ref and _same_scope(p, stage, attempt)
-        }
-        if len(objectors) >= 2:
-            return True, "multi_worker_objection"
-    return False, None
-
-
-def evaluate_objections(posts: list[dict[str, Any]], stage: str, attempt: int) -> dict[str, Any]:
-    """Check whether every objection in (stage, attempt) has a valid resolution."""
-    scoped = [p for p in posts if _same_scope(p, stage, attempt)]
-    objections = [p for p in scoped if p.get("kind") == "objection"]
-    unresolved: list[dict[str, Any]] = []
-    for obj in objections:
-        escalated, reason = is_escalated_objection(scoped, obj)
-        resolved = False
-        for p in scoped:
-            if p["seq"] <= obj["seq"] or p.get("from") != ROUTER:
-                continue
-            direct = p.get("reply_to") == obj["seq"]
-            shared_owner_ruling = (
-                p.get("kind") == "ruling" and bool(p.get("owner_ack"))
-                and obj.get("reply_to") is not None and p.get("reply_to") == obj["reply_to"]
-            )
-            if not (direct or shared_owner_ruling):
-                continue
-            if escalated:
-                if p.get("kind") == "ruling" and p.get("owner_ack"):
-                    resolved = True
-                    break
-            elif p.get("kind") in ("answer", "ruling"):
-                resolved = True
-                break
-        if not resolved:
-            unresolved.append({
-                "seq": obj["seq"],
-                "from": obj["from"],
-                "reply_to": obj.get("reply_to"),
-                "escalated": escalated,
-                "escalation_reason": reason,
-                "requires_owner_ack": escalated,
-                "text": (obj.get("text") or "").strip().splitlines()[0][:140] if (obj.get("text") or "").strip() else "",
-            })
-    return {"pass": not unresolved, "total": len(objections), "unresolved": unresolved}
-
-
-def evaluate_ruling_acks(posts: list[dict[str, Any]], stage: str, attempt: int) -> dict[str, Any]:
-    """Check whether targeted rulings sent to ready workers received a confirmation note or objection."""
-    scoped = [p for p in posts if _same_scope(p, stage, attempt)]
-    pending: list[dict[str, Any]] = []
-    for rp in scoped:
-        req = rp.get("require_ack_from") or []
-        if rp.get("kind") != "ruling" or not req:
-            continue
-        overridden = any(
-            p["seq"] > rp["seq"] and p.get("from") == ROUTER and p.get("kind") == "ruling"
-            and p.get("reply_to") == rp["seq"] and p.get("owner_ack")
-            for p in scoped
-        )
-        if overridden:
-            continue
-        for wid in req:
-            acked = any(
-                p["seq"] > rp["seq"] and p.get("from") == wid and p.get("reply_to") == rp["seq"]
-                and p.get("kind") in ("note", "objection")
-                for p in scoped
-            )
-            if not acked:
-                pending.append({"ruling_seq": rp["seq"], "worker_id": wid})
-    return {"pass": not pending, "pending": pending}
-
-
 def stage_rulings(posts: list[dict[str, Any]], stage_rec: dict[str, Any], stage: str, attempt: int) -> list[dict[str, Any]]:
     """Collect prior rulings for (stage, attempt) from the board and round_history for dispatch prompt injection."""
     rulings: list[dict[str, Any]] = []
@@ -203,8 +109,7 @@ def post_message(repo: Repo, sender: str, to: list[str], kind: str, text: str, *
                  extra: dict[str, Any] | None = None, stage: str | None = None, reply_to: int | None = None,
                  owner_ack: str | None = None, push: bool = True, dry_run: bool = False,
                  expected_worker_identity: tuple[Any, Any, Any, Any] | None = None) -> dict[str, Any]:
-    """Append one post, enforce objection/ruling rules, then push a short notice to each recipient."""
-    unpushable_ack_workers: list[str] = []
+    """Append one post, then push a short notice to each recipient."""
     with repo.lock():
         members = repo.load_members()
         state = repo.load_state()
@@ -255,8 +160,7 @@ def post_message(repo: Repo, sender: str, to: list[str], kind: str, text: str, *
         else:
             resolved_round = int(stage_rec.get("round", 1))
 
-        broadcast_all = "all" in to
-        if broadcast_all:
+        if "all" in to:
             allowed_statuses = ("active",) if kind == "ruling" else ("active", "ready")
             to = sorted(
                 n for n, w in workers.items()
@@ -269,46 +173,7 @@ def post_message(repo: Repo, sender: str, to: list[str], kind: str, text: str, *
         if sender not in known and sender != WATCHER:
             raise ValueError(f"unknown sender: {sender}")
 
-        # Prevent Coordinator from self-closing an escalated objection without Owner acknowledgement.
-        if sender == ROUTER and kind in ("answer", "ruling") and reply_to is not None:
-            target = by_seq[reply_to]
-            if target.get("kind") == "objection" and not owner_ack:
-                escalated, reason = is_escalated_objection(posts, target)
-                if escalated:
-                    raise EscalationRequiredError(
-                        reply_to,
-                        reason or "escalated",
-                        f"ESCALATION_REQUIRED: objection #{reply_to} ({reason}) cannot be closed by Coordinator alone; "
-                        f"ask the Owner and resolve via `post --as router --to {target['from']} --kind ruling "
-                        f"--reply-to {reply_to} --owner-ack \"<裁定>\"`.",
-                    )
-
         now_iso = iso_str(utc_now())
-        # Targeted ruling sent to ready/closed worker(s) requires confirmation (or owner_ack) before verify-gate can pass.
-        reactivated: list[str] = []
-        require_ack_from: list[str] = []
-        if sender == ROUTER and kind == "ruling" and not owner_ack and not broadcast_all:
-            for name in to:
-                if name not in workers:
-                    continue
-                w = workers[name]
-                st = w.get("status")
-                if st == "ready":
-                    w["status"] = "active"
-                    w["last_progress_at"] = now_iso
-                    w["nudged_at"] = None
-                    w["alert_count"] = 0
-                    w["last_alert_sig"] = None
-                    w["last_alert_at"] = None
-                    reactivated.append(name)
-                    require_ack_from.append(name)
-                    adaptor = ADAPTORS.get(w.get("ade") or "")
-                    if not adaptor or not adaptor.can_push or not w.get("backend_ref"):
-                        unpushable_ack_workers.append(name)
-                elif st == "closed":
-                    require_ack_from.append(name)
-                    unpushable_ack_workers.append(name)
-
         entry: dict[str, Any] = {"from": sender, "to": to, "kind": kind, "text": text, "time": now_iso}
         if resolved_stage:
             entry["stage"] = resolved_stage
@@ -318,8 +183,6 @@ def post_message(repo: Repo, sender: str, to: list[str], kind: str, text: str, *
             entry["reply_to"] = reply_to
         if owner_ack:
             entry["owner_ack"] = owner_ack
-        if require_ack_from:
-            entry["require_ack_from"] = require_ack_from
         if extra:
             entry.update(extra)
 
@@ -335,10 +198,6 @@ def post_message(repo: Repo, sender: str, to: list[str], kind: str, text: str, *
                 w["status"] = "ready"
                 w["done_seq"] = post["seq"]
                 w["completed_at"] = post["time"]
-            elif (kind == "note" and reply_to is not None and w.get("status") == "active" and w.get("done_seq")
-                  and sender in (by_seq[reply_to].get("require_ack_from") or [])):
-                # Worker completed earlier and was only reactivated to confirm a ruling; return it to ready.
-                w["status"] = "ready"
         repo.save_members(members)
 
     results = {}
@@ -362,20 +221,14 @@ def post_message(repo: Repo, sender: str, to: list[str], kind: str, text: str, *
                     rec["last_notified_seq"] = max(int(rec.get("last_notified_seq", 0)), post["seq"])
             follow_new_refs(members, results)
             repo.save_members(members)
-    payload: dict[str, Any] = {"post": post, "notified": results}
-    if reactivated:
-        payload["reactivated_workers"] = reactivated
-    if unpushable_ack_workers:
-        payload["unpushable_ack_workers"] = unpushable_ack_workers
-    return payload
+    return {"post": post, "notified": results}
 
 
 def worker_instructions(repo: Repo, wid: str, role: str, brief: Path, report: Path, *,
-                        role_kind: str = "write", prior_rulings: list[dict[str, Any]] | None = None) -> str:
+                        role_kind: str = "write", prior_rulings: list[dict[str, Any]] | None = None,
+                        prove_stage: str | None = None) -> str:
     post_done = cli_cmd("post", repo, "--as", wid, "--to", ROUTER, "--kind", "done", "--file", str(report))
     post_ask = cli_cmd("post", repo, "--as", wid, "--to", ROUTER, "--kind", "ask", "--text", "<問題>")
-    post_obj = cli_cmd("post", repo, "--as", wid, "--to", ROUTER, "--kind", "objection", "--reply-to", "<seq>", "--text", "<反駁理由與證據>")
-    post_ack = cli_cmd("post", repo, "--as", wid, "--to", ROUTER, "--kind", "note", "--reply-to", "<seq>", "--text", "同意裁定")
     read = cli_cmd("read", repo, "--as", wid)
     rulings_section = ""
     if prior_rulings:
@@ -386,27 +239,26 @@ def worker_instructions(repo: Repo, wid: str, role: str, brief: Path, report: Pa
             loc = r.get("file") or r.get("summary") or ""
             items.append(f"- {seq_tag}{rnd_tag}`{loc}`")
         if role_kind != "review":
-            items.append("若發現上述裁定或 brief 設計有矛盾或錯誤，用 `--kind objection --reply-to <seq>` 反駁。")
+            items.append("上述裁定或 brief 有矛盾或錯誤時，用 `--kind ask` 附證據提出。")
         rulings_section = "\n## 本階段既有裁定（Rulings）\n" + "\n".join(items) + "\n"
-    review_note = (
-        "P1／P2 須附觸發路徑、重現結果或契約依據，並說明影響。只有新證據足以推翻原裁定時，才重提已駁回的問題。\n"
-        if role_kind == "review" else ""
+    # One heavy command at a time per store; the proof runs the project's checks, so it takes that lock.
+    prove = f"{cli_cmd('heavy', repo, '--')} {cli_cmd('verify-proof', repo, '--stage', prove_stage)}" if prove_stage else ""
+    prove_step = (
+        f"   回報前先證明自己的改動。在你的 worktree 執行下面這行，結果只有過或不過。邊改邊跑；commit 之後再跑一次，"
+        f"`proof-gate` 只認那個 commit 的證明：\n\n   ```\n   {prove}\n   ```\n\n"
+        f"   `brief.md` 的 `## Proof Contract` 已鎖定，不要改。它指出既有測試被改弱時，把測試改回來；"
+        f"確實要改就在 commit 訊息加一行 `Test-Change-Reason: <路徑> -- <理由>`。\n\n" if prove else ""
     )
-
     return (
         f"# superagent worker「{wid}」\n\n"
         f"你是 superagent 的 member，角色 `{role}`（`{role_kind}`），專案 `{repo.project}`。\n"
-        f"{rulings_section}{review_note}\n"
-        f"1. 讀 `{brief}` 並照做。\n"
+        f"{rulings_section}\n"
+        f"1. 讀 `{brief}` 並照做。\n\n{prove_step}"
         f"2. 完成後把報告寫到 `{report}`，再執行下面這行回報，只執行一次（會先在本地檢查標記、佔位符與既有日誌 `exit=`）：\n\n"
         f"   ```\n   {post_done}\n   ```\n\n"
         f"3. 需要 Coordinator 決定才能繼續時，執行下面這行，然後結束回合等待；收到通知後再讀回覆：\n\n"
         f"   ```\n   {post_ask}\n   {read}\n   ```\n\n"
-        f"4. 反駁 Coordinator 的裁定或 brief 設計時（針對特定 post 加 `--reply-to <seq>`，針對 brief 本身可省略 `--reply-to`）：\n\n"
-        f"   ```\n   {post_obj}\n   ```\n\n"
-        f"5. 若完成後又收到 Coordinator 的 `ruling` 通知，先 `read`，同意就回 `--kind note --reply-to <seq>`，不同意就回 `--kind objection --reply-to <seq>`：\n\n"
-        f"   ```\n   {post_ack}\n   ```\n\n"
-        f"6. 被通知有新訊息時，先執行 `read` 再繼續。不要直接對使用者說話；交接都經過這些指令。\n"
+        f"4. 被通知有新訊息時，先執行 `read` 再繼續。不要直接對使用者說話；交接都經過這些指令。\n"
     )
 
 

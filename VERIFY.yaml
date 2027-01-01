@@ -1,0 +1,44 @@
+# agent-home 和 Python Preset 不同的檢查設定。語法見 .apm/skills/superagent/references/verify-yaml.md。
+# 根目錄沒有語言設定檔，所以一定要寫 preset。這裡沒有 CI，整套測試都在本機跑。
+preset: python
+fast_loop:
+  - 'git ls-files -z "*.py" | xargs -0 python -X utf8 -c "import ast, sys; [ast.parse(open(p, encoding=\"utf-8-sig\").read(), p) for p in sys.argv[1:]]"'
+  - 'cd .apm/skills/superagent/tests && python -X utf8 -m unittest test_verify_yaml test_preflight test_post_merge'
+contract_e2e:
+  - run: 'cd .apm/skills/superagent && python -X utf8 -m unittest discover -s tests'
+    paths:
+      - '.apm/skills/superagent/scripts/**'
+      - '.apm/skills/superagent/references/**'
+      - '.apm/skills/superagent/tests/**'
+  - run: 'python -X utf8 evals/superagent_formal_verify.py'
+    paths:
+      - '.apm/skills/superagent/scripts/**'
+      - 'evals/**'
+  - run: 'python -X utf8 .apm/skills/verification-setup/tests/test_trial.py'
+    paths:
+      - '.apm/skills/verification-setup/**'
+      - '.apm/skills/superagent/scripts/**'
+  - run: 'python -X utf8 -m unittest dashboard/test_server.py'
+    paths:
+      - 'dashboard/*.py'
+  # 不查排版：Windows 取出的檔案是 CRLF，每個檔案都會被說排版不對
+  - run: 'cd dashboard/web && pnpm install --frozen-lockfile && pnpm exec vp check --no-fmt && pnpm test'
+    paths:
+      - 'dashboard/web/**'
+# 別人用的是指令和旗標。模組裡的函式只有自己的程式呼叫，改名不算高風險。
+removed_lines:
+  - '\badd_argument\([^#]*?["''](--[\w-]+)["'']'
+  - '\badd_parser\(\s*["'']([\w-]+)["'']'
+run_test: 'cd {dir} && PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=../scripts python -X utf8 -m unittest -k {name} $(basename {path} .py)'
+# dashboard/web 是 TypeScript，Python Preset 沒有它的樣式
+tamper_test_files:
+  - '**/*.test.ts'
+  - '**/*.test.tsx'
+tamper_source_files:
+  - 'dashboard/web/src/**'
+tamper_functions:
+  - '^\s*(?:it|test)\(\s*["'']([^"'']+)["'']'
+tamper_assertions:
+  - '\bexpect\('
+tamper_skips:
+  - '\b(?:it|test|describe)\.(?:skip|only|todo)\b'

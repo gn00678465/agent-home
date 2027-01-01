@@ -1,0 +1,45 @@
+{
+  "version": 1,
+  "classes": {
+    "misses-a-weakened-test": {
+      "mistake": "an existing test that checks less than before is taken for a new or unchanged test"
+    },
+    "blames-a-merge-that-is-fine": {
+      "mistake": "a run that ended without a real second failure is treated as proof that the merge broke main"
+    }
+  },
+  "cases": [
+    {
+      "id": "moved-test-switched-off",
+      "pull_request": 45,
+      "class": "misses-a-weakened-test",
+      "found": "review",
+      "status": "fixed",
+      "problem": "a test that moves to another file and gets a skip on the way passes as low risk, with no reason and no cross-model check",
+      "broken_commit": "b47efe9f34f393e75936a8f899be796753415636",
+      "fixed_commit": "576f0cf8839f2d432135061ee727ab5714c4edd0",
+      "tests": [
+        {
+          "path": ".apm/skills/superagent/tests/test_engine.py",
+          "name": "test_a_test_that_is_switched_off_while_it_moves_is_flagged"
+        }
+      ]
+    },
+    {
+      "id": "cancelled-rerun-counts-as-failure",
+      "pull_request": 45,
+      "class": "blames-a-merge-that-is-fine",
+      "found": "review",
+      "status": "fixed",
+      "problem": "a second run on main that is cancelled opens an incident and a revert pull request",
+      "broken_commit": "b47efe9f34f393e75936a8f899be796753415636",
+      "fixed_commit": "576f0cf8839f2d432135061ee727ab5714c4edd0",
+      "tests": [
+        {
+          "path": ".apm/skills/superagent/tests/test_post_merge.py",
+          "name": "test_only_a_second_failure_counts"
+        }
+      ]
+    }
+  ]
+}
