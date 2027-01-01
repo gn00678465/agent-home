@@ -1,9 +1,8 @@
+"""Apply draft settings to the last merged changes of the current repository, to see what they would stop."""
+
 from __future__ import annotations
 
 import argparse
-import contextlib
-import importlib.util
-import io
 import json
 import os
 import subprocess
@@ -12,18 +11,19 @@ import tempfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-VERIFY = Path(__file__).resolve().parents[1] / "assets" / "verification" / "verify.py"
+ENGINE = Path(__file__).resolve().parents[2] / "superagent" / "scripts" / "verify_engine.py"
+CATEGORIES = ("high_risk_paths", "removed_lines")
 
 
 def git(*args: str) -> str:
     return subprocess.run(["git", *args], check=True, stdout=subprocess.PIPE).stdout.decode("utf-8", "replace").strip()
 
 
-def judge(config: str, register: str | None, row: tuple[str, str, str, str]) -> dict[str, object]:
+def judge(draft: list[str], row: tuple[str, str, str, str]) -> dict[str, object]:
     sha, base, head, subject = row
     with tempfile.TemporaryDirectory() as tmp:
         out = Path(tmp) / "result.json"
-        done = subprocess.run([sys.executable, str(VERIFY), "classify", "--config", config, *(["--register", register] if register else []), "--base", base, "--commit", head, "--json", str(out)],
+        done = subprocess.run([sys.executable, str(ENGINE), "classify", *draft, "--base", base, "--commit", head, "--json", str(out)],
                               stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
         if done.returncode not in (0, 1):
             raise SystemExit(f"{sha}: {done.stderr.decode('utf-8', 'replace').strip()}")
@@ -32,18 +32,9 @@ def judge(config: str, register: str | None, row: tuple[str, str, str, str]) -> 
             "recurring": result["recurring"], "probe": result["probe"]["required"], "reasons": result["risk"]["reasons"]}
 
 
-def main() -> int:
-    parser = argparse.ArgumentParser(description="Apply a draft config.json to the last merged changes of the current repository.")
-    parser.add_argument("--config", required=True)
-    parser.add_argument("--register", help="a draft replay.json whose class rules are applied too")
-    parser.add_argument("--branch", default="origin/main")
-    parser.add_argument("--count", type=int, default=30)
-    parser.add_argument("--flags", action="store_true", help="also list every flag and every line a class rule matched")
-    args = parser.parse_args()
-    config = str(Path(args.config).resolve())
-    register = str(Path(args.register).resolve()) if args.register else None
+def merged_changes(branch: str, count: int) -> list[tuple[str, str, str, str]]:
     rows = []
-    for line in git("log", "--first-parent", f"-{args.count * 4}", "--format=%h%x09%p%x09%s%x09%b%x00", args.branch).split("\0"):
+    for line in git("log", "--first-parent", f"-{count * 4}", "--format=%h%x09%p%x09%s%x00", branch).split("\0"):
         parts = line.strip().split("\t")
         if len(parts) < 3 or not parts[1]:
             continue
@@ -52,16 +43,30 @@ def main() -> int:
             rows.append((sha, parents[0], parents[1], subject))
         elif subject.endswith(")") and "(#" in subject:
             rows.append((sha, parents[0], sha, subject))
-    rows = rows[:args.count]
+    return rows[:count]
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--config", help="a draft VERIFY.yaml (default: what each change was judged by, the preset if there was no file)")
+    parser.add_argument("--register", help="a draft replay.json whose class rules are applied too")
+    parser.add_argument("--branch", default="origin/main")
+    parser.add_argument("--count", type=int, default=30)
+    parser.add_argument("--flags", action="store_true", help="also list why each change is high risk, every flag and every line a class rule matched")
+    args = parser.parse_args()
+    draft = [x for name in ("config", "register") if getattr(args, name) for x in (f"--{name}", str(Path(getattr(args, name)).resolve()))]
+    rows = merged_changes(args.branch, args.count)
     if not rows:
         raise SystemExit(f"{args.branch} has no merged pull request")
     with ThreadPoolExecutor(max_workers=min(8, os.cpu_count() or 1)) as pool:
-        results = list(pool.map(lambda row: judge(config, register, row), rows))
-    print("| commit | high-risk categories | tamper | recurring | probe | subject |\n|---|---|---|---|---|---|")
+        results = list(pool.map(lambda row: judge(draft, row), rows))
+    print("| commit | high risk | tamper | recurring | probe | subject |\n|---|---|---|---|---|---|")
     for r in results:
         kinds = ", ".join(sorted({f["kind"] for f in r["flags"]}))
-        print(f"| {r['sha']} | {', '.join(r['categories']) or '-'} | {kinds or '-'} | {', '.join(h['class'] for h in r['recurring']) or '-'} | {'yes' if r['probe'] else '-'} | {r['subject'][:60]} |")
+        print(f"| {r['sha']} | {', '.join(dict.fromkeys(r['categories'])) or '-'} | {kinds or '-'} | {', '.join(h['class'] for h in r['recurring']) or '-'} | {'yes' if r['probe'] else '-'} | {r['subject'][:60]} |")
         if args.flags:
+            for reason in r["reasons"]:
+                print(f"    {reason}")
             for f in r["flags"]:
                 print(f"    {f['kind']} {f['path']}: {f['detail']}")
             for h in r["recurring"]:
@@ -69,7 +74,7 @@ def main() -> int:
     total = len(results)
     print(f"\nhigh risk {sum(bool(r['categories']) for r in results)}/{total}, tamper {sum(bool(r['flags']) for r in results)}/{total}, "
           f"probe {sum(bool(r['probe']) for r in results)}/{total}")
-    for name in ("security", "schema", "cross_module", "public_api", "core_ui"):
+    for name in CATEGORIES:
         print(f"{name}: {sum(name in r['categories'] for r in results)}")
     for name in sorted({h["class"] for r in results for h in r["recurring"]}):
         print(f"{name}: {sum(name in [h['class'] for h in r['recurring']] for r in results)}")

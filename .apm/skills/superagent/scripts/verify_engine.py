@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""PROTOTYPE. Run the verification engine in the current repository, as superagent and a project's CI do."""
+"""Run the verification engine in the current repository, as superagent and a project's CI do."""
 
 import sys
 

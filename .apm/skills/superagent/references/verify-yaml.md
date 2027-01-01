@@ -34,6 +34,11 @@ protected_tests:
   - 'cmd/app/testdata/contract/**'
 high_risk_paths:
   - 'internal/auth/**'
+removed_lines:
+  - '^func ([A-Z]\w*)\('
+  - pattern: 'json:"([^",]+)'
+    paths:
+      - 'internal/api/**'
 contract_extra: 'verification/contract-extra.md'
 probe_extra: 'verification/probe-extra.md'
 ```
@@ -44,8 +49,9 @@ probe_extra: 'verification/probe-extra.md'
 |---|---|---|
 | `fast_loop` | 每次都跑的靜態檢查和快速測試 | 取代 |
 | `contract_e2e` | 契約和整合測試。可以加路徑條件 | 取代 |
-| `robust` | 命中 `high_risk_paths` 時才跑的深入測試 | 取代 |
+| `robust` | 命中 `high_risk_paths` 或 `removed_lines` 時才跑的深入測試 | 取代 |
 | `high_risk_paths` | 改到就是高風險，要跨模型檢查 | 取代 |
+| `removed_lines` | 移除公開函式或旗標就是高風險。可以加路徑條件 | 取代 |
 | `protected_tests` | 改到就要寫理由，而且升為高風險 | 加在一起，專案不能拿掉 Preset 的項目 |
 | `tamper_*` | 判斷測試被改弱的樣式 | 加在一起 |
 | `ci_jobs` | 要通過的 CI job | 取代 |
@@ -68,6 +74,24 @@ probe_extra: 'verification/probe-extra.md'
 
 指令超過 10 秒，而且只和某幾個目錄有關時，就加上 `paths`。它看的是檔案，不是相依關係：改共用模組也要跑時，把共用模組寫進 `paths`。整套測試由 CI 負責。
 
+## `removed_lines` 看名稱有沒有消失
+
+每一條是正規表示式，括號抓到的是名稱。引擎比較改動前後，同一個資料夾裡少了哪些名稱：
+
+- 算移除：刪掉、改名，或搬到別的資料夾。
+- 不算：新增、改說明文字、改參數，或在同一個資料夾裡搬移。
+
+沒有 `paths` 時看所有程式碼，測試不算。沒有括號時比對整行，改說明文字也會算成移除。
+
+Preset 涵蓋的範圍：
+
+| Preset | 公開函式 | 旗標 |
+|---|---|---|
+| `go` | 大寫開頭的函式，和大寫型別的方法 | cobra 的旗標和子命令、標準函式庫的 `flag` |
+| `rust` | `pub fn` | clap 寫出名稱的旗標。只寫 `long`、由欄位推出名稱的抓不到 |
+| `python` | 不以底線開頭的模組層函式。類別的方法不算 | `argparse`、`click` |
+| `ts-bun`、`ts-frontend` | `export` 的函式。`export { … }` 清單抓不到 | `commander` 的 `.option` |
+
 ## `high_risk_paths` 只列最少的路徑
 
 只放三種：登入和權限、秘密的儲存和傳送、會動到既有資料的遷移。寫檔案，不要寫整個模組。
@@ -83,7 +107,8 @@ probe_extra: 'verification/probe-extra.md'
 
 | 風險 | 由誰擋下 |
 |---|---|
-| 移除別人在用的函式、指令、旗標或欄位 | 開工前在驗收條件標 `risk: high`，以及把錄下輸出的契約測試放進 `protected_tests` |
+| 移除別人在用的函式、指令或旗標 | `removed_lines` 自動升為高風險 |
+| 改了函式的參數、檔案格式或輸出內容 | 在驗收條件標 `risk: high`，以及把錄下輸出的契約測試放進 `protected_tests` |
 | 刪除或覆寫使用者的內容 | 在驗收條件標 `risk: high`，以及 `verification/replay.json` 的類型規則 |
 | 測試被刪除、改弱或跳過 | 自動偵測，不用寫路徑 |
 

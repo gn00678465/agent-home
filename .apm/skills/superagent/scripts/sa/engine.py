@@ -1,4 +1,4 @@
-"""PROTOTYPE. The verification engine: judge a change, run its checks, keep and replay the register. Moved from verify.py."""
+"""The verification engine: judge a change, run its checks, keep and replay the register."""
 
 from __future__ import annotations
 
@@ -20,6 +20,8 @@ from typing import Any
 
 from .change import (REPLAY, Change, UsageError, any_regex, decode, default_base, git, git_text, has_test, matches, read_blobs, resolve, rules_of,
                      split_inline)
+from . import post_merge
+from .engine_version import CHECKOUT, describe, local_version
 from .tamper_guard import check_tamper, read_reasons
 from .verify_yaml import CONFIG, EXTRAS, settings, split_clauses
 
@@ -112,6 +114,13 @@ def check_register(change: Change, cfg: dict[str, Any], register: dict[str, Any]
     return problems
 
 
+def has_inline_tests(change: Change, files: list[str], tamper: dict[str, Any]) -> bool:
+    """Whether a project without test files keeps its tests in its source files."""
+    if not tamper.get("inline_tests"):
+        return False
+    return any(split_inline(p, text, tamper)[1] for p, text in change.read([f for f in files if matches(f, tamper["source_files"])]).items())
+
+
 def check_drift(change: Change, register: dict[str, Any], cfg: dict[str, Any]) -> dict[str, list[str]]:
     """Every path the project itself wrote has to match a file. A preset's path that matches nothing is normal."""
     text = change.read([CONFIG]).get(CONFIG)
@@ -122,7 +131,7 @@ def check_drift(change: Change, register: dict[str, Any], cfg: dict[str, Any]) -
     files = change.files()
     problems = [f"{where} names {p}, and no file matches it; write where the code is now, or remove it"
                 for where, p in dict.fromkeys(named) if not any(matches(f, [p]) for f in files)]
-    warnings = [] if any(matches(f, cfg["tamper"]["test_files"]) for f in files) else \
+    warnings = [] if any(matches(f, cfg["tamper"]["test_files"]) for f in files) or has_inline_tests(change, files, cfg["tamper"]) else \
         [f"no file looks like a test to preset {cfg['preset']}; weakened tests cannot be found"]
     return {"problems": problems, "warnings": warnings}
 
@@ -199,7 +208,31 @@ def check_escape(change: Change, cfg: dict[str, Any], before: dict[str, Any], af
 
 def assess_risk(change: Change, cfg: dict[str, Any]) -> list[dict[str, str]]:
     product = [p for p in sorted(change.status) if not matches(p, cfg["tamper"]["test_files"])]
-    return [{"category": "high_risk_paths", "evidence": p} for p in product if matches(p, cfg["high_risk_paths"])]
+    return [{"category": "high_risk_paths", "evidence": p} for p in product if matches(p, cfg["high_risk_paths"])] \
+        + [{"category": "removed_lines", "evidence": e} for e in removed_contracts(change, cfg, product)]
+
+
+def removed_contracts(change: Change, cfg: dict[str, Any], product: list[str]) -> list[str]:
+    """Public functions, flags and the like that are gone. What a pattern captures is the name, so a changed description or an
+    added one is no removal, and neither is a move inside one folder."""
+    gone = []
+    for rule in cfg["removed_lines"]:
+        rx = re.compile(rule["pattern"])
+        left: Counter[tuple[str, str]] = Counter()
+        where: dict[tuple[str, str], str] = {}
+        for p in product:
+            if not matches(p, rule["paths"] or cfg["tamper"]["source_files"]):
+                continue
+            for side, sign in ((change.old, 1), (change.new, -1)):
+                for line in split_inline(p, side.get(p, ""), cfg["tamper"])[0].split("\n"):
+                    hit = None if line.lstrip().startswith(("//", "#!", "# ")) else rx.search(line)
+                    if hit:
+                        key = p.rpartition("/")[0], ".".join(g for g in hit.groups() if g) or line.strip()
+                        left[key] += sign
+                        if sign > 0:
+                            where.setdefault(key, p)
+        gone += [f"{where[key]} no longer has {key[1]}" for key, n in left.items() if n > 0]
+    return list(dict.fromkeys(gone))
 
 
 def contract_section(text: str) -> str | None:
@@ -378,18 +411,24 @@ def classify(change: Change, args: argparse.Namespace, contract: dict[str, Any] 
     tier = "high" if why else "low"
     probe = list(why) + [f"{h['class']} is not covered by a test: {h['answer']}" for h in recurring if h["answer"] and not h["test"]] + (["asked for with --probe"] if args.probe else [])
     result = {
-        "base": change.base, "merge_base": change.merge_base, "commit": change.head, "rules": source,
+        "base": change.base, "merge_base": change.merge_base, "commit": change.head, "rules": source, "engine": local_version(),
         "tamper_check": tamper, "risk": {"tier": tier, "categories": [h["category"] for h in hits], "reasons": why},
         "probe": {"required": bool(probe), "reasons": probe},
         "recurring": recurring, "register": {"problems": faults, "unregistered_fix": escape}, "drift": drift,
-        "rule_files": [p for p in sorted(change.status) if p in (CONFIG, REPLAY, *(cfg[k] for k in EXTRAS))],
+        "rule_files": [p for p in sorted(change.status) if p in (CONFIG, REPLAY, *(cfg[k] for k in EXTRAS)) or runs_engine(change, p)],
         "pass": not tamper["missing_reasons"] and all(h["answer"] for h in recurring) and not faults and not escape
         and not drift["problems"],
     }
     return result, cfg
 
 
+def runs_engine(change: Change, path: str) -> bool:
+    """A workflow that checks the engine out decides which version judges the next change."""
+    return path.startswith(".github/workflows/") and any(CHECKOUT in side.get(path, "") for side in (change.old, change.new))
+
+
 def report(result: dict[str, Any]) -> None:
+    print(f"engine: {describe(result['engine'])}")
     print(f"rules: {result['rules']}")
     print(f"risk_tier: {result['risk']['tier']}")
     for reason in result["risk"]["reasons"]:
@@ -605,7 +644,7 @@ def cmd_prove(args: argparse.Namespace) -> int:
     logs.mkdir(exist_ok=True)
     proof: dict[str, Any] = {
         "commit": started[0], "dirty": bool(started[1]), "base": change.base, "merge_base": change.merge_base,
-        "finished_at": None, "contract": {"sha256": contract["sha256"], "problems": contract["problems"]},
+        "finished_at": None, "engine": result["engine"], "contract": {"sha256": contract["sha256"], "problems": contract["problems"]},
         "static_check": None, "contract_e2e": None, "ui_evidence": None,
         "tamper_check": result["tamper_check"], "risk": result["risk"], "probe": result["probe"],
         "recurring": result["recurring"], "register": result["register"], "drift": result["drift"], "replay": None, "pass": False,
@@ -681,8 +720,12 @@ def main(argv: list[str] | None = None) -> int:
     sub = add("register", cmd_register, "Check the register of problems and list its classes and open cases. Runs no test.")
     sub.add_argument("--commit", help="read the register of this commit (default: the working tree)")
     sub.add_argument("--incident", type=int, metavar="N", help="also require a finished case for issue N")
+    post_merge.add_commands(subs.add_parser("post-merge", help="What CI does after a merge.", description=post_merge.ABOUT))
     args = parser.parse_args(argv)
     try:
+        if args.command == "post-merge":
+            os.chdir(git_text("rev-parse", "--show-toplevel"))
+            return post_merge.run_command(args)
         for name in ("contract", "config", "json", "out"):
             if getattr(args, name, None):
                 setattr(args, name, str(Path(getattr(args, name)).resolve()))

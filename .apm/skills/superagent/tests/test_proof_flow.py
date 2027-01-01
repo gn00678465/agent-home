@@ -14,6 +14,7 @@ sys.path[:0] = [str(Path(__file__).resolve().parent.parent / "scripts"), str(Pat
 
 import flow  # noqa: E402
 from sa import metrics  # noqa: E402
+from sa.engine_version import local_version  # noqa: E402
 from sa.proof import same_model  # noqa: E402
 from sa.store import iso_str, utc_now  # noqa: E402
 from test_superagent import Base  # noqa: E402
@@ -223,7 +224,17 @@ class Proof(FlowBase):
         # A reason lets the change through the commands, and then a second model looks at it.
         self.assertEqual((code, checks["cross_model_check"]["pass"], checks["cross_model_check"]["needed"]), (1, False, True))
 
-    def test_the_gate_shows_a_module_nobody_sorted_and_stops_settings_that_match_nothing(self) -> None:
+    def test_the_gate_says_when_ci_used_another_engine(self) -> None:
+        self.start_writer()
+        step = "      - uses: actions/checkout@v4\n        with:\n          ref: " + "a" * 40 + "\n          path: .verify-engine\n"
+        sha = self.commit({"a.py": "x = 1\n", ".github/workflows/ci.yml": step})
+        _, res = self.prove_now()
+        self.assertEqual(res["proof"]["engine"]["digest"], local_version()["digest"])
+        code, checks = self.gate(sha)
+        self.assertEqual(code, 0)
+        self.assertIn("warning: CI uses the engine of commit aaaaaaaaaaaa, which is not on this machine", " ".join(checks["project_verification"]["notes"]))
+
+    def test_the_gate_stops_settings_that_match_nothing(self) -> None:
         self.start_writer()
         sha = self.commit({"VERIFY.yaml": flow.yaml({**flow.CONFIG, "high_risk_paths": ["pkg/old/**"]})})
         check = self.gate(sha)[1]["project_verification"]

@@ -1,0 +1,3 @@
+# CI 取得的檢查引擎，和檢查留下的紀錄
+.verify-engine/
+.verify-evidence/

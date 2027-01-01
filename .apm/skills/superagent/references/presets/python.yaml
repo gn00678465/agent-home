@@ -1,4 +1,4 @@
-# PROTOTYPE. Python packages with pytest.
+# Python packages with pytest.
 fast_loop:
   - 'py=python; if [ -f uv.lock ] && command -v uv >/dev/null; then py="uv run --frozen python"; fi; export PYTHONDONTWRITEBYTECODE=1; if $py -m ruff --version >/dev/null 2>&1; then $py -m ruff check; elif command -v ruff >/dev/null; then ruff check; else echo "ruff is not installed; syntax check only" && git ls-files -z "*.py" | xargs -0 $py -c "import ast, sys; [ast.parse(open(p, encoding=\"utf-8-sig\").read(), p) for p in sys.argv[1:]]"; fi'
   - 'py=python; if [ -f uv.lock ] && command -v uv >/dev/null; then py="uv run --frozen python"; fi; export PYTHONDONTWRITEBYTECODE=1; if $py -m pytest --version >/dev/null 2>&1; then $py -m pytest -q -m "not slow"; else echo "pytest is not installed; unittest instead" && $py -m unittest discover; fi'
@@ -13,6 +13,10 @@ high_risk_paths:
   - '**/credentials/**'
   - '**/secrets/**'
   - '**/migrations/**'
+# 移除公開函式或旗標也是高風險。括號裡抓到的是名稱，所以改說明文字或新增都不算。
+removed_lines:
+  - '^(?:async )?def ([A-Za-z]\w*)\('
+  - '\b(?:add_argument|option)\([^#]*?["''](--[\w-]+)["'']'
 tamper_test_files:
   - '**/test_*.py'
   - '**/*_test.py'

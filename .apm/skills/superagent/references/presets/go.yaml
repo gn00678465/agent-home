@@ -1,4 +1,4 @@
-# PROTOTYPE. Go modules.
+# Go modules.
 fast_loop:
   - 'out=$(git ls-files -z "*.go" | xargs -0 gofmt -l) && echo "$out" && [ -z "$out" ]'
   - 'if command -v golangci-lint >/dev/null; then if golangci-lint run --help | grep -q -- --fast-only; then golangci-lint run --fast-only; else golangci-lint run --fast; fi; else echo "golangci-lint is not installed; go vet only" && go vet ./...; fi'
@@ -15,6 +15,12 @@ high_risk_paths:
   - '**/credentials/**'
   - '**/secrets/**'
   - '**/migrations/**'
+# 移除公開函式或旗標也是高風險。括號裡抓到的是名稱，所以改說明文字或新增都不算。
+removed_lines:
+  - '^func (?:\((?:\w+ )?\*?([A-Z]\w*)(?:\[[^\]]*\])?\) )?([A-Z]\w*)[\[(]'
+  - '\b(?:Persistent)?Flags\(\)\.\w+\((?:&?[\w.\[\]]+, *)?"([\w-]+)"'
+  - '\bflag\.\w+\((?:&?[\w.]+, *)?"([\w-]+)"'
+  - '^\s*Use:\s+"([\w-]+)'
 tamper_test_files:
   - '**/*_test.go'
   - '**/testdata/**'

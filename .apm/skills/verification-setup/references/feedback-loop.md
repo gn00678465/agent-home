@@ -6,9 +6,11 @@
 2. 一題重播：拿掉修正，這條測試會失敗。
 3. 一個類型。同一類出現第二條時，這一類要有規則。
 
-檢查程式強制這三樣。登記不完整、第二條沒有規則、`fix:` commit 沒有登記時，`classify` 都不通過。
+引擎強制這三樣。登記不完整、第二條沒有規則、`fix:` commit 沒有登記時，`classify` 都不通過。
 
 ## 登記簿
+
+專案第一次漏掉問題時，把 `<SKILL>/assets/verification/replay.json` 複製到專案的 `verification/`，再加上這一條。還沒有漏掉過問題時，不用建立。從舊的審查紀錄補登過去的嚴重問題也可以，但不是必要的。
 
 ```json
 {
@@ -60,21 +62,32 @@
 - `always` 列出改了任何一行都算的檔案，通常是決定「這是不是我寫的」的那幾個。
 - `ask` 是實作者開工前和改完後要回答的問題。問具體的事，答案才有用。
 - `run` 是這一類現有的測試。
-- 在 `proof-contract.md` 的 `recurring-mistakes` 加一行 `<類型>: <填寫：問題>`。
+- 規則合併後，`ask` 會自動帶進之後每一份驗收條件的 `recurring-mistakes`。
 
 能寫成既有檢查工具的規則時，優先寫在那裡，例如 lint。它不用人回答，也不會漏。
 
 寫完用舊 PR 試算。**登記過的問題要命中，命中的 PR 要少於三分之二**。每個 PR 都命中的規則，實作者很快就會隨手填。太吵時先縮小 `paths`，再縮小 `added_lines`。
 
-## 設定
+## 確認規則擋得住
 
-`config.json` 有三個欄位：
+在暫存的 clone 裡做：
 
-| 欄位 | 內容 | Go | vitest | pytest |
-|---|---|---|---|---|
-| `run_test` | 只跑一條測試的指令。`{name}`、`{path}`、`{dir}` 會換成實際的值 | `go test -count=1 -run '^{name}$' ./{dir}` | `npx vitest run {path} -t '{name}'` | `python -m pytest {path} -k '{name}'` |
-| `did_not_build` | 測試沒有真的跑起來時的輸出。拿掉修正後出現它，不算證明 | `\\[(?:build\|setup) failed\\]` | `SyntaxError\|does not provide an export` | `ImportError\|SyntaxError` |
-| `fix_commits` | 修 bug 的 commit 標題 | `^fix(?:\\([^)]*\\))?!?:` | 同左 | 同左 |
+| 做什麼 | 要看到 |
+|---|---|
+| 寫一個和登記過的問題同類的新改動 | 不通過，印出要回答的問題 |
+| 同一個改動，commit 寫上 `Recurrence-Check:` 和測試名稱 | 通過，`prove` 有跑這條測試 |
+| 登記同一類的第二條，不寫規則 | 不通過 |
+| 執行 `python <ENGINE> replay --new` | 新登記的測試拿掉修正就會失敗 |
+
+## 重播用到的欄位
+
+Preset 已經有下面三個欄位。專案的測試要用別的方式跑時，才在 `VERIFY.yaml` 改寫：
+
+| 欄位 | 內容 |
+|---|---|
+| `run_test` | 只跑一條測試的指令。`{name}`、`{path}`、`{dir}` 會換成實際的值 |
+| `did_not_build` | 測試沒有真的跑起來時的輸出。拿掉修正後出現它，不算證明 |
+| `fix_commits` | 修 bug 的 commit 標題 |
 
 重播會另外建立暫時的 worktree。專案要先安裝相依套件才能測試時，把安裝指令寫在 `run_test` 前面。
 

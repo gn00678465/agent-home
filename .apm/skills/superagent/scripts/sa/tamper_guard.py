@@ -1,4 +1,4 @@
-"""PROTOTYPE. Was an existing test weakened? The patterns come from the language preset and the project.
+"""Was an existing test weakened? The patterns come from the language preset and the project.
 
 It reads lines, not meaning: an error check that is gone from product code, or a real database replaced by a fake one, is for
 the cross-model check (references/BLIND_SPOT_PROBE.template.md)."""

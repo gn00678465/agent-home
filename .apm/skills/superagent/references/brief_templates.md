@@ -6,9 +6,9 @@
 > [!NOTE]
 > 報告路徑以 member 的 prompt 檔為準：`dispatch` 預設為 `stages/<stage>/report-<角色>.md`，同一個角色再派時依序是 `report-<角色>-r2.md`、`-r3.md`，路徑印在 `dispatch` 輸出的 `Report:`。也可以用 `--report` 指定一個還不存在的檔案。brief 裡要寫報告路徑，就寫同一個。
 >
-> 日誌依輪次命名：第 1 輪不加前綴（`test.log`），第 n 輪（n ≥ 2）寫 `r<n>_test.log`。`verify-gate` 只看目前這一輪的日誌。
+> 日誌依輪次命名：第 1 輪不加前綴（`test.log`），第 n 輪（n ≥ 2）寫 `r<n>_test.log`。`proof-gate` 只看目前這一輪的日誌。
 >
-> 完成標記寫在報告最後一行。member 寫完報告後，照它的 prompt 執行 `post --kind done --file <報告>`，Coordinator 以這則 post 為完成訊號。`post --kind done` 會先在 member 端做本地自檢（完成標記、佔位符；寫作角色另檢本輪既有日誌的 `exit=`，空日誌不擋，特殊情況可加 `--skip-check`）。標記也用於 `verify-gate`；member 漏發 post 時，`watch` 靠它代發。
+> 完成標記寫在報告最後一行。member 寫完報告後，照它的 prompt 執行 `post --kind done --file <報告>`，Coordinator 以這則 post 為完成訊號。`post --kind done` 會先在 member 端做本地自檢（完成標記、佔位符；寫作角色另檢本輪既有日誌的 `exit=`，空日誌不擋，特殊情況可加 `--skip-check`）。標記也用於 `proof-gate`；member 漏發 post 時，`watch` 靠它代發。
 
 ---
 
@@ -27,7 +27,7 @@
 <`stage-new` 已從專案帶入這一節，保留原樣逐格填完：輸入、輸出、邊界、具體例子、`proof-commands`、`risk`、`protected-tests`。沒填完就派不出實作者；開工後要改須 Owner 同意>
 
 ## 允許改動範圍
-`verify-gate --commit` 拿 base 到 commit 的 diff 比對下面的 `scope` 區塊：一行一個 glob，相對 worktree 根目錄，`**` 跨目錄，`*` 不跨 `/`，結尾 `/` 代表整個目錄。區塊外的檔案逐一列名後擋下。
+`proof-gate --commit` 拿 base 到 commit 的 diff 比對下面的 `scope` 區塊：一行一個 glob，相對 worktree 根目錄，`**` 跨目錄，`*` 不跨 `/`，結尾 `/` 代表整個目錄。區塊外的檔案逐一列名後擋下。
 
 ```scope
 <負責的目錄>/**
@@ -35,14 +35,14 @@ test/**
 ```
 
 ## CI 負責的檢查
-`verify-gate --commit` 查同一個 commit 的 CI，下面 `ci` 區塊列的 job 都要成功：一行一個 job 名稱。專案沒有 CI 時單獨寫一行 `none: <理由>`。
+`proof-gate --commit` 查同一個 commit 的 CI，下面 `ci` 區塊列的 job 都要成功：一行一個 job 名稱。專案沒有 CI 時單獨寫一行 `none: <理由>`。
 
 ```ci
 <job 名稱>
 ```
 
 ## 設計稿必驗狀態（僅 `--user-visible` 階段）
-`verify-gate --commit` 拿 `acceptance.json` 的 `states` 比對下面的 `states` 區塊：一行一個必驗設計稿狀態名稱，`#` 開頭是註解；區塊留空即 FAIL。無設計稿的 CLI／部署階段單獨寫一行 `none: <理由>`（支援全形冒號，不可混列其他狀態）。
+`proof-gate --commit` 拿 `acceptance.json` 的 `states` 比對下面的 `states` 區塊：一行一個必驗設計稿狀態名稱，`#` 開頭是註解；區塊留空即 FAIL。無設計稿的 CLI／部署階段單獨寫一行 `none: <理由>`（支援全形冒號，不可混列其他狀態）。
 
 ```states
 <狀態 1>
@@ -65,9 +65,9 @@ test/**
 IMPL DONE
 ````
 
-使用者看得到的階段（`stage-new --user-visible` 或 `mark-user-visible`），`verify-gate --commit` 另要求 `stages/<stage>/acceptance.json`（`served_commit` 等於待驗 commit、`deploy_steps` 每步 `done: true`）：
+使用者看得到的階段（`stage-new --user-visible` 或 `mark-user-visible`），`proof-gate --commit` 另要求 `stages/<stage>/acceptance.json`（`served_commit` 等於待驗 commit、`deploy_steps` 每步 `done: true`）：
 - **有設計稿（`brief.md` 含狀態清單）**：須填 `ui_review_report`（本輪 `brief-ui-review.md` member 的合法報告）與 `states[]`（覆蓋全部宣告狀態，每筆含 `state`、`screenshot`、`expected`、`actual`、`pass: true`）。
-- **無設計稿（`states` 寫 `none: <理由>` 或舊進行中階段無 `states` 區塊）**：沿用頂層 `screenshots` 至少一張且檔案存在。格式見 SKILL.md「`verify-gate --commit` 的範圍與驗收檢查」。誰負責部署驗收，寫進 brief。
+- **無設計稿（`states` 寫 `none: <理由>` 或舊進行中階段無 `states` 區塊）**：沿用頂層 `screenshots` 至少一張且檔案存在。格式見 SKILL.md「`proof-gate --commit` 的檢查」。誰負責部署驗收，寫進 brief。
 
 ---
 
@@ -85,7 +85,7 @@ IMPL DONE
 1. **<問題標題>**（來自跨模型檢查、看畫面的審查或 PR review）
    - 位置：`<絕對路徑:行號>`
    - 根因與要求：<具體要求與預期不變量>
-   - 必補測試：<能重現問題的測試；先確認修正前會失敗，再加進專案>。同時登記到 `verification/replay.json`：類型 `<classes 的名稱>`、測試名稱。同一類第二次出現時，也要寫這一類的規則。缺測試或登記，就派不出最後一次跨模型檢查。
+   - 必補測試：<能重現問題的測試；先確認修正前會失敗，再加進專案>。同時登記到 `verification/replay.json`：類型 `<classes 的名稱>`、測試名稱。同一類第二次出現時，也要寫這一類的規則。缺測試或登記，就派不出下一次跨模型檢查。
 
 ## 驗證與回報
 - 驗收條件仍以 `brief.md` 為準。提交後再跑一次 `verify-proof` 到通過；另外留的日誌寫成 `<logs 絕對路徑>/r<n>_*.log`（結尾 `exit=<code>`）；`--user-visible` 階段有新 commit 必重部署並全量重拍截圖。
@@ -100,7 +100,7 @@ FIX R<n> DONE
 
 ## 3. 跨模型檢查（不用寫 brief）
 
-`dispatch --role review` 不帶 `--brief` 時，自動產生 `brief-probe-<n>.md`：內容是專案 `verification/blind-spot-probe.md` 的說明，加上驗收條件、diff 範圍和證明檔的路徑。檢查者看什麼、什麼會擋合併，都改專案那份檔案，不在這裡補充。
+`dispatch --role review` 不帶 `--brief` 時，自動產生 `brief-probe-<n>.md`：內容是共用範本 `BLIND_SPOT_PROBE.template.md` 的說明，加上驗收條件、diff 範圍和證明檔的路徑。專案要檢查者多看的事，寫在 `VERIFY.yaml` 的 `probe_extra` 指向的檔案，不在這裡補充。
 
 ---
 
@@ -152,6 +152,6 @@ FIX R<n> DONE
 
 ## 下一步
 - [ ] 有成立的問題：`next-round --ruling <本檔>`（會自動發 `ruling` post），再寫 `brief_r<n+1>.md`
-- [ ] 全部不成立：把測試通過的輸出寫成日誌，`verify-gate --commit <SHA> --probe-unreproduced <日誌>`
-- [ ] 兩次檢查後仍有成立的問題，或 `next-round` 回 `ROUND_LIMIT`：附兩份報告和建議問 Owner
+- [ ] 全部不成立：把測試通過的輸出寫成日誌，`proof-gate --commit <SHA> --probe-unreproduced <日誌>`
+- [ ] 跨模型檢查的次數用完仍有成立的問題，或 `next-round` 回 `ROUND_LIMIT`：附報告和建議問 Owner
 ```

@@ -1,4 +1,4 @@
-# PROTOTYPE. Web front ends with vitest and Playwright.
+# Web front ends with vitest and Playwright.
 fast_loop:
   - 'has() { [ -e "node_modules/.bin/$1" ]; }; if has oxlint; then npx --no-install oxlint --deny-warnings || exit 1; fi; if has eslint; then npx --no-install eslint --cache --cache-location node_modules/.cache/eslint/ . || exit 1; fi; has oxlint || has eslint || echo "no linter is installed"'
   - 'has() { [ -e "node_modules/.bin/$1" ]; }; if has tsc; then npx --no-install tsc --noEmit; else echo "typescript is not installed; no type check"; fi'
@@ -18,6 +18,11 @@ high_risk_paths:
   - '**/credentials/**'
   - '**/secrets/**'
   - '**/migrations/**'
+# 移除公開函式或旗標也是高風險。括號裡抓到的是名稱，所以改說明文字或新增都不算。
+removed_lines:
+  - '^export (?:default )?(?:async )?function\*? ?(\w+)'
+  - '^export const (\w+)\s*(?::[^=]+)?=\s*(?:async\s*)?(?:\(|\w+\s*=>|function\b)'
+  - '\.option\([^/]*?["''`](?:-\w,? *)?(--[\w-]+)'
 run_test: 'npx --no-install vitest run {path} -t "{name}"'
 ran_nothing: 'No test(?:s| files) found|^\s*Tests\s+\d+ skipped \(\d+\)'
 ran_something: '^\s*Tests?:?\s+.*\b[1-9]\d* passed'

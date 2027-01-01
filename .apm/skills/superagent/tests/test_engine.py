@@ -64,7 +64,8 @@ def as_yaml(settings: dict) -> str:
         out += f"{key}:\n"
         for item in value:
             if isinstance(item, dict):
-                out += f"  - run: {json.dumps(item['run'])}\n    paths:\n" + "".join(f"      - {json.dumps(p)}\n" for p in item["paths"])
+                first = next(iter(item))
+                out += f"  - {first}: {json.dumps(item[first])}\n    paths:\n" + "".join(f"      - {json.dumps(p)}\n" for p in item["paths"])
             else:
                 out += f"  - {json.dumps(item)}\n"
     return out
@@ -216,13 +217,51 @@ class Risk(Case):
                 self.assertEqual((rc, result["risk"]["categories"], result["risk"]["tier"], result["probe"]["required"]), (0, ["high_risk_paths"], "high", True))
                 self.assertIn("echo ok robust", [s["run"] for s in self.prove()[1]["contract_e2e"]["steps"]])
 
-    def test_a_removed_function_or_flag_is_high_only_when_the_contract_says_so(self) -> None:
-        self.write("lib/api.go", "func inner() {}\n")
-        self.write("cmd/run.go", "package cmd\nvar y = 1\n")
-        self.assertEqual(self.prove()[1]["risk"]["tier"], "low")
-        self.contract(risk="high")
-        proof = self.prove()[1]
-        self.assertEqual((proof["risk"]["tier"], proof["probe"]["reasons"]), ("high", ["the contract says high"]))
+    API = "// Open opens.\nfunc Open() {}\n\nfunc (c *Conn) Close(now bool) error {\n}\n\nfunc (c *conn) Close() {}\n\nfunc inner() {}\n"
+    CLI = "package cmd\nc.Flags().StringVar(&x, \"limit\", \"\", \"how many\")\nflag.Bool(\"v\", false, \"more\")\nUse: \"find [term]\",\n"
+
+    def removed(self, path: str, old: str, new: str) -> list[str]:
+        self.git("checkout", "-q", "--", ".")
+        text = {"lib/api.go": self.API, "cmd/run.go": self.CLI}[path]
+        self.assertIn(old, text)
+        self.write(path, text.replace(old, new))
+        _, result, _ = self.classify()
+        self.assertEqual(result["risk"]["tier"], "high" if result["risk"]["categories"] else "low")
+        return [r.removeprefix("removed_lines: ") for r in result["probe"]["reasons"]]
+
+    def test_a_removed_function_flag_or_command_is_high(self) -> None:
+        self.write("lib/api.go", self.API)
+        self.write("cmd/run.go", self.CLI)
+        self.commit()
+        self.git("branch", "-f", "main")
+        for path, old, new, name in (("lib/api.go", "func Open() {}\n", "", "Open"), ("lib/api.go", "func Open()", "func Start()", "Open"),
+                                     ("lib/api.go", "func Open()", "func open()", "Open"), ("lib/api.go", "func (c *Conn) Close(now bool) error {\n}\n", "", "Conn.Close"),
+                                     ("cmd/run.go", '"limit"', '"max"', "limit"), ("cmd/run.go", 'flag.Bool("v", false, "more")\n', "", "v"),
+                                     ("cmd/run.go", '"find [term]"', '"search [term]"', "find")):
+            with self.subTest(name):
+                self.assertEqual(self.removed(path, old, new), [f"{path} no longer has {name}"])
+        self.git("checkout", "-q", "--", ".")
+        (self.root / "lib/api.go").unlink()
+        self.assertEqual(len(self.classify()[1]["risk"]["categories"]), 2)
+
+    def test_what_is_added_moved_or_described_differently_is_not_removed(self) -> None:
+        self.write("lib/api.go", self.API)
+        self.write("cmd/run.go", self.CLI)
+        self.commit()
+        self.git("branch", "-f", "main")
+        for path, old, new in (("cmd/run.go", '"how many"', '"how many results"'), ("cmd/run.go", '"find [term]"', '"find [term] [path]"'), ("lib/api.go", "// Open opens.", "// Open starts."),
+                               ("lib/api.go", "Close(now bool)", "Close(force bool)"), ("lib/api.go", "func inner() {}\n", "func More() {}\n"), ("lib/api.go", "func (c *conn) Close() {}\n", "")):
+            with self.subTest(new):
+                self.assertEqual(self.removed(path, old, new), [])
+
+    def test_a_project_can_say_what_counts_as_removed(self) -> None:
+        self.write("VERIFY.yaml", as_yaml({**CONFIG, "removed_lines": [{"pattern": "json:\"([^\",]+)", "paths": ["lib/**"]}]}))
+        self.write("lib/api.go", self.API + '\tName string `json:"name"`\n')
+        self.write("cmd/run.go", self.CLI + '\tName string `json:"name"`\n')
+        self.commit()
+        self.git("branch", "-f", "main")
+        self.assertEqual(self.removed("lib/api.go", "func Open() {}\n", ""), ["lib/api.go no longer has name"])
+        self.assertEqual(self.removed("cmd/run.go", "flag.Bool", "x.Bool"), [])
 
     def test_a_test_under_a_high_risk_path_is_low(self) -> None:
         self.write("auth/key_test.go", "func TestKey(t) {\n\tt.Error(1)\n}\n")
@@ -239,6 +278,11 @@ class Risk(Case):
         self.commit()
         _, result, _ = self.classify("--commit", "HEAD")
         self.assertEqual((result["risk"]["categories"], result["rule_files"]), (["high_risk_paths"], ["VERIFY.yaml"]))
+
+    def test_a_workflow_that_picks_the_engine_is_for_a_person(self) -> None:
+        self.write(".github/workflows/ci.yml", "jobs: {}\n")
+        self.write(".github/workflows/gate.yml", "  - uses: actions/checkout@v4\n    with:\n      path: .verify-engine\n")
+        self.assertEqual(self.classify()[1]["rule_files"], [".github/workflows/gate.yml"])
 
     def test_the_probe_can_be_asked_for(self) -> None:
         _, result, _ = self.classify("--probe")
@@ -510,6 +554,7 @@ class Drift(Case):
             "protected_tests": {"protected_tests": ["gone/**"]},
             "high_risk_paths": {"high_risk_paths": ["gone/**"]},
             "contract_e2e": {"contract_e2e": ["echo ok", {"run": "echo ok", "paths": ["parser/**", "gone/**"]}]},
+            "removed_lines": {"removed_lines": ["x", {"pattern": "x", "paths": ["gone/**"]}]},
             "contract_extra": {"contract_extra": "gone/**"},
             "probe_extra": {"probe_extra": "gone/**"},
         }
@@ -531,6 +576,16 @@ class Drift(Case):
         for name in ("a_test.go", "golden/out.txt"):
             (self.root / name).unlink()
         self.assertIn("weakened tests cannot be found", self.classify()[1]["drift"]["warnings"][0])
+
+    def test_tests_inside_the_source_files_are_tests(self) -> None:
+        for name in ("a_test.go", "golden/out.txt"):
+            (self.root / name).unlink()
+        self.write("VERIFY.yaml", as_yaml({**CONFIG, "tamper_inline_tests": "^#\\[cfg\\(test\\)\\]"}))
+        self.commit()
+        self.git("branch", "-f", "main")
+        self.assertEqual(len(self.classify()[1]["drift"]["warnings"]), 1)
+        self.write("lib/api.go", "func Open() {}\n\n#[cfg(test)]\nmod tests {\nfunc TestOpen(t) {\n\tt.Error(1)\n}\n}\n")
+        self.assertEqual(self.classify()[1]["drift"]["warnings"], [])
 
     def test_settings_that_cannot_be_read_are_a_setup_error(self) -> None:
         self.write("VERIFY.yaml", "preset: go\nrisk: high\n")

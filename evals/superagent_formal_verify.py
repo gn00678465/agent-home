@@ -137,7 +137,7 @@ MAX_RESETS = 1            # bounded for finite-state checking; the cap itself is
 MAX_DISPATCHES_PER_ROUND = 2  # one below the real cap: enough for a retry and for hitting the limit
 MAX_EXCEPTION_ROUNDS = 3  # cap + 1 extra round bound for finite-state checking
 MAX_ATTEMPTS = 2          # bounded for finite-state checking
-MAX_PROBES = 2            # cross-model checks per stage, over all attempts
+MAX_PROBES = 2            # cross-model checks per stage, over all attempts; the default is 1, a project may allow more
 
 
 @dataclasses.dataclass(frozen=True)

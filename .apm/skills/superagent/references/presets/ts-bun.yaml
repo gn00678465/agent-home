@@ -1,4 +1,4 @@
-# PROTOTYPE. Projects that run on bun.
+# Projects that run on bun.
 fast_loop:
   - 'has() { [ -e "node_modules/.bin/$1" ]; }; if has biome; then bunx --no-install biome check .; elif has eslint; then bunx --no-install eslint --cache --cache-location node_modules/.cache/eslint/ .; else echo "no linter is installed"; fi'
   - 'has() { [ -e "node_modules/.bin/$1" ]; }; if has tsc; then bunx --no-install tsc --noEmit; else echo "typescript is not installed; no type check"; fi'
@@ -16,6 +16,11 @@ high_risk_paths:
   - '**/credentials/**'
   - '**/secrets/**'
   - '**/migrations/**'
+# 移除公開函式或旗標也是高風險。括號裡抓到的是名稱，所以改說明文字或新增都不算。
+removed_lines:
+  - '^export (?:default )?(?:async )?function\*? ?(\w+)'
+  - '^export const (\w+)\s*(?::[^=]+)?=\s*(?:async\s*)?(?:\(|\w+\s*=>|function\b)'
+  - '\.option\([^/]*?["''`](?:-\w,? *)?(--[\w-]+)'
 run_test: 'bun test {path} -t "{name}"'
 ran_nothing: 'No tests found|0 pass'
 ran_something: '^\s*[1-9]\d* pass'

@@ -32,7 +32,7 @@ Coordinator 守則：
 2. 省 Owner 的注意力。工程細節自己裁定並寫進 Ruling；僅在明確確認點（`set-role --confirm`、Pre-Work Review 裁切）、**Rule Exception**、產品語意空白、無法安全自動恢復的阻塞、**Red-Line Approval** 與最終驗收時詢問 Owner，而且濃縮成一個有選項的問題。
    - **Red-Line Approval 清單**：合併主分支、`git push --force`（含 `--force-with-lease`）、在 `agent-home` 執行 `git commit`、資料庫遷移、刪除正式資料、花錢或對外發佈（PR、Issue、外部推播）；已授權開立的 PR，後續以一般推送更新同一分支免重授權（強制推送除外）。推送 Stage 的功能分支讓 CI 跑（不開 PR）不需授權。
 3. Member 不直接對 Owner 說話，只透過 `post` 交接。
-4. 以證據為準。交付或合併前一定要跑 `verify-gate`。什麼算高風險、哪些測試不能動、檢查者看什麼，都由專案的 `verification/` 決定，這裡不另訂。
+4. 以證據為準。交付或合併前一定要跑 `proof-gate`。什麼算高風險、哪些測試不能動，由專案預設分支上的 `VERIFY.yaml` 和語言 Preset 決定，語法見 [verify-yaml.md](references/verify-yaml.md)。
 
 > **可選延伸（多模組／Swarm 編排）**：需要多 Stage 併發拓樸、時間盒自治或搭配 member 端 `pstack` 方法論時，可由 Owner 明確呼叫 `superagent-pstack`（`disable-model-invocation: true`）。此指標僅為可選參考，不自動觸發，避免與 `superagent-pstack` 形成循環呼叫。
 
@@ -42,7 +42,7 @@ Coordinator 守則：
 
 **一個專案一位 Coordinator**：
 
-- 只有 `init` 登記的那位能執行 Coordinator 的指令（開 Stage、派工、`verify-gate`、收尾，以及 `--as router` 的 `read`／`post`），其他人一律回 `ROUTER_CONFLICT`。要加快同一個專案，由這位 Coordinator 多開 File Scope 不重疊的 Stage。
+- 只有 `init` 登記的那位能執行 Coordinator 的指令（開 Stage、派工、`proof-gate`、收尾，以及 `--as router` 的 `read`／`post`），其他人一律回 `ROUTER_CONFLICT`。要加快同一個專案，由這位 Coordinator 多開 File Scope 不重疊的 Stage。
 - 工作牽涉幾個專案時，每個專案各自 `init`、各開 Stage，由同一位 Coordinator 用各自的 `--project` 協調先後。把 member 派到別的專案會回 `FOREIGN_WORKTREE`。
 - 沒有 origin 的兩個專案資料夾同名時，後來的那個回 `STORE_CONFLICT`。加上 origin 或改資料夾名稱。
 
@@ -50,7 +50,7 @@ Coordinator 守則：
 .superagent/<owner>-<repo>/
   config.json     kinds（write / review 的預設）、監控門檻、重做上限
   members.json    Coordinator 端點、每個 member 的位置、讀取游標、告警計數
-  state.json      目前階段；各階段的輪次、狀態、角色、最後一次 verify-gate --commit、重做紀錄
+  state.json      目前階段；各階段的輪次、狀態、角色、最後一次 proof-gate --commit、重做紀錄
   board.jsonl     所有 post，一行一則，seq 遞增；階段歸檔後也整份保留
   pushes.jsonl    每次推送一行：時間、對象、seq、ade、是否送達、hc 回報的對方狀態與 started、stderr
   stages/<stage>/ brief.md、<worker>.prompt.md、report-<角色>[-r<n>].md、acceptance.json、proof/（證明檔）、logs/、logs-attempt<n>/、watchdog/
@@ -66,23 +66,23 @@ Coordinator 守則：
 |---|---|
 | `init [--use-defaults] [--takeover]` | 載入或建立 config，並登記 Coordinator 端點。已有另一位活著的 Coordinator 時會擋下（`ROUTER_CONFLICT`），問過 Owner 才加 `--takeover` 接管；同一個 terminal，或原端點已離線則直接續跑。原本那位沒有 terminal 時查不到死活，有未結 stage 就擋下 |
 | `set-role --stage <s> --role <名稱> [--kind write\|review] [--purpose] [--ade hc\|orca\|native] [--cli claude\|codex\|agy] [--model] [--effort] [--confirm]` | 建立或修改角色。新角色要給 `--kind`；沒加 `--confirm` 時只回傳建議值（exit 3），問過 Owner 才加 `--confirm` 寫入該階段；`kind=review` 禁止 `ade=native`（`NATIVE_REVIEW_FORBIDDEN`） |
-| `stage-new --stage <s> --goal <g> [--base] [--user-visible] [--with-default-roles [--confirm]]` | 建立階段與 brief 骨架。從專案預設分支的 `verification/` 帶入驗收條件範本、受保護的測試和 CI job；專案沒有這套流程時回 `PROJECT_FLOW_MISSING`，先用 `verification-setup` 安裝。同名的未結階段目標不同時回 `STAGE_EXISTS`；開工後 `--force` 回 `CONTRACT_LOCKED`。`--with-default-roles` 依 `config.json` `kinds` 註冊 `impl`，並讓 Owner 一次同意 `impl` 和 `review` 的設定（首次或 `kinds` 變更須 `--confirm`） |
+| `stage-new --stage <s> --goal <g> [--base] [--user-visible] [--with-default-roles [--confirm]]` | 建立階段與 brief 骨架。從專案預設分支的 `VERIFY.yaml` 帶入驗收指令、受保護的測試、CI job 和專案條款。沒有這個檔案時，依根目錄的檔案選語言 Preset，不用另外設定。選不出 Preset 或設定寫錯時回 `PROJECT_FLOW_MISSING`，照訊息補 `VERIFY.yaml`。同名的未結階段目標不同時回 `STAGE_EXISTS`；開工後 `--force` 回 `CONTRACT_LOCKED`。`--with-default-roles` 依 `config.json` `kinds` 註冊 `impl`，並讓 Owner 一次同意 `impl` 和 `review` 的設定（首次或 `kinds` 變更須 `--confirm`） |
 | `mark-user-visible --stage <s>` | 把既有階段補標成使用者看得到，並作廢上一次 gate 結果。沒有取消標記的指令 |
 | `dispatch --stage <s> --role <r> [--brief <f>] [--marker] [--worktree <目錄>] [--create-worktree-branch <分支>] [--owner-ack <裁定>] [--contract-ack <裁定>] [--dry-run]` | 依角色設定啟動 member 並登記；工作目錄屬於別的專案時回 `FOREIGN_WORKTREE`。派 `write` 角色前檢查驗收條件（`brief` 角色除外），沒填完回 `CONTRACT_INCOMPLETE`；第一次派工就鎖定內容，之後改動要 Owner 同意並帶 `--contract-ack`。`review` 角色不帶 `--brief` 就是**跨模型檢查**：自動產生 `stages/<s>/brief-probe-<n>.md`，限制見「4. 跨模型檢查」；`review` 禁止 `ade=native`。指定 `stages/<s>/brief-ui-review.md` 時略過 `prior_rulings` 維持黑盒隔離，當輪用過的 `ui-review` 名稱不可重用（`UI_REVIEW_NAME_REUSE`）。帶 `--create-worktree-branch` 且未傳 `--worktree` 時預設建於 `<專案>/.worktree/<stage>` 並寫入 `.git/info/exclude` |
-| `verify-proof --stage <s> --worktree <目錄>` | member 提交後執行：用專案預設分支的 `verification/verify.py` 跑驗收條件裡的指令和防偷改檢查，證明檔存到 `stages/<s>/proof/`。用 `heavy` 包起來跑；沒通過 exit 1；有未提交的改動時照樣會跑，但 `verify-gate` 不採用那份證明檔 |
+| `verify-proof --stage <s> --worktree <目錄>` | member 提交後執行：用專案預設分支的設定跑檢查指令、驗收條件裡的指令和防偷改檢查，證明檔存到 `stages/<s>/proof/`。用 `heavy` 包起來跑；沒通過 exit 1；有未提交的改動時照樣會跑，但 `proof-gate` 不採用那份證明檔 |
 | `post --as <me> --to router\|<worker>\|all --kind brief\|done\|ask\|answer\|note\|alert\|ruling [--stage <s>] [--reply-to <seq>] [--owner-ack <裁定>] [--skip-check] --text\|--file` | 發 post 並推送通知；member 發 `done` 前先跑本地自檢（標記、佔位符、本輪既有日誌 `exit=`） |
 | `read --as <me> [--peek] [--since N]` | 讀未讀的 post，並把游標推到最新 |
 | `watch [--auto-nudge] [--loop]` / `watch-start` | 巡檢與背景啟動；詳見 [watchdog_protocol.md](references/watchdog_protocol.md) |
 | `hook-stop --as <worker>` | member CLI 的 Stop hook 呼叫，Coordinator 不必手動執行 |
 | `diagnose --worker <id>` | 單一 member 的畫面、日誌、子行程樹 |
-| `verify-gate --stage <s> --report <f> --marker <m> [--commit] [--round N] [--owner-ack <路徑>=<理由>]… [--probe-unreproduced <日誌>] [--probe-ack <裁定>]` | 檢查完成標記、佔位符、本輪日誌 `exit=`、commit；帶 `--commit` 時另擋：這個 commit 沒有通過的證明檔、測試被改弱卻沒寫理由、該做的跨模型檢查還沒通過、看畫面的審查 `VERDICT: FAIL`、brief `scope` 區塊外的改動、`ci` 區塊列的 CI job 沒有在這個 commit 上成功，以及 `--user-visible` 階段缺真實環境驗收紀錄。見「5. 收尾」 |
+| `proof-gate`（舊名 `verify-gate` 仍可用）`--stage <s> --report <f> --marker <m> [--commit] [--round N] [--owner-ack <路徑>=<理由>]… [--probe-unreproduced <日誌>] [--probe-ack <裁定>]` | 檢查完成標記、佔位符、本輪日誌 `exit=`、commit；帶 `--commit` 時另擋：這個 commit 沒有通過的證明檔、測試被改弱卻沒寫理由、該做的跨模型檢查還沒通過、看畫面的審查 `VERDICT: FAIL`、brief `scope` 區塊外的改動、`ci` 區塊列的 CI job 沒有在這個 commit 上成功，以及 `--user-visible` 階段缺真實環境驗收紀錄。見「5. 收尾」 |
 | `preflight [--worktree <目錄>] [--timeout <秒>] [--confirm]` | 派工前檢查：預設角色是否已獲 Owner 同意，並照派工的方式真的啟動每一種角色，讓它在自己的沙箱執行 `config.json` `preflight` 列的指令。信任、登入、權限提示與指令失敗都算 FAIL。`--confirm` 登記 Owner 已同意 `kinds`。設定檔有 `preflight` 時，沒通過的角色 `dispatch` 會回 `PREFLIGHT_REQUIRED` |
 | `heavy [--wait-timeout <秒>] -- <指令>` | 執行一個重的指令（編譯、測試套件、靜態檢查）。同一個 store（`<home>/.superagent/`）派工的所有專案共用一把鎖，一次只跑一個；可用記憶體低於 6 GB 時先等；等超過上限（預設 2400 秒）回 exit 75，指令沒有執行。鎖由作業系統持有，持有者結束就解開，不用手動清。每次的等待和執行秒數記在 `.superagent/heavy/runs.jsonl` |
 | `next-round --stage <s> --ruling <ruling_r<n>.md> [--owner-ack <理由>]` | 跨模型檢查或 PR review 要求修正時開下一輪，並自動把 `ruling` 寫上 board；已到 `max_review_rounds`（預設 2，既有專案依 `config.json`）時回 exit 2 和 `ROUND_LIMIT`，帶 `--owner-ack` 才開啟單輪 Rule Exception（綁定 Stage／Attempt／Round、記入 `round_history`、不影響 Attempt） |
 | `board [--stage <s>] [--all]` | 單一專案 **Stage Status**。每個未歸檔階段一行：狀態、輪次、gate、member 數、跨模型檢查次數；`--stage` 加列 member 與角色，`--all` 加列已歸檔階段 |
 | `reset-stage --stage <s> --reason <r>` / `--owner-ack <裁定>` | 記一次從 base 重做（遞增 `attempt`，隔離舊裁定，驗收條件可以重寫；跨模型檢查次數不歸零）；達上限就停下交給 Owner |
 | `close-worker --worker <id> [--remove-worktree]` | 結束 member 並清理。其他執行中的 member 或未結案的階段還在用同一個 worktree 時，`--remove-worktree` 回 `WORKTREE_IN_USE`（exit 1），member 也不關閉 |
-| `overview [--detail] [--watch [秒]] [--json]` | 跨專案 **Portfolio Overview**，不帶 `--project`。加 `--detail` 展開所有未結 stage 的 `goal`、未解 `ask` 與近期 `ruling`；預設單行亦顯示 `unread`、閒置時間與推導的下一步。每個 store 一行：專案、分支與 worktree 數、最需要注意的 stage／round、active member 數、燈號（待 Owner 拍板／卡住或 `ROUND_LIMIT`／已過 `verify-gate` 待合併／待驗收／執行中／閒置）、最後一次工作事件時間。專案路徑取自 `repos.local.md`，沒列的用 `config.json` 的 `project_root`；格式不符的行會略過並列出警告；標籤不認得、`docs` 或 `[reference]` 條目的路徑不存在，或 `reference` 找不到同名條目也不是存在的路徑時也列出警告，但該行照常使用。`--watch` 預設每 3 秒刷新 |
+| `overview [--detail] [--watch [秒]] [--json]` | 跨專案 **Portfolio Overview**，不帶 `--project`。加 `--detail` 展開所有未結 stage 的 `goal`、未解 `ask` 與近期 `ruling`；預設單行亦顯示 `unread`、閒置時間與推導的下一步。每個 store 一行：專案、分支與 worktree 數、最需要注意的 stage／round、active member 數、燈號（待 Owner 拍板／卡住或 `ROUND_LIMIT`／已過 `proof-gate` 待合併／待驗收／執行中／閒置）、最後一次工作事件時間。專案路徑取自 `repos.local.md`，沒列的用 `config.json` 的 `project_root`；格式不符的行會略過並列出警告；標籤不認得、`docs` 或 `[reference]` 條目的路徑不存在，或 `reference` 找不到同名條目也不是存在的路徑時也列出警告，但該行照常使用。`--watch` 預設每 3 秒刷新 |
 | `stage-close --stage <s> [--owner-ack <裁定>] [--keep-worktree] [--force-remove-worktree]` | **Stage Closure**：把結束的階段移到 `archive/<s>/`，並預設自動移除該階段的乾淨 linked worktree（不刪分支；有未提交改動時會擋下）；`<home>/.superagent/machine.json` 有 `metrics_file` 時順便寫一行量測紀錄；觸發條件見「5. 收尾」 |
 
 ### 進度查詢路由
@@ -130,7 +130,7 @@ superagent.py set-role --project $P --stage 01-x --role migration --kind write -
 
 1. `config.json` 加上 `preflight`，列出 brief 會叫該類角色執行的指令，寫法要和 brief 一致：`{"write": ["…"], "review": ["…"]}`。指令要短，每個上限 60 秒。
 2. 執行 `preflight --worktree <member 的工作目錄>`。有 FAIL 就先修，修好再跑。
-3. 列出後續所有階段需要 Owner 決定的事：規格沒寫的、稿件矛盾、既有測試要放寬、驗收條件要改、兩次跨模型檢查後仍有問題、範圍外的檔案。每項附預設作法，一次問完，答案寫進每個階段都會引用的共用規則。
+3. 列出後續所有階段需要 Owner 決定的事：規格沒寫的、稿件矛盾、既有測試要放寬、驗收條件要改、跨模型檢查次數用完仍有問題、範圍外的檔案。每項附預設作法，一次問完，答案寫進每個階段都會引用的共用規則。
 4. 換模型、換 CLI 或 brief 用了新的指令後重跑。
 
 ## 1. Intake
@@ -144,7 +144,7 @@ superagent.py set-role --project $P --stage 01-x --role migration --kind write -
 目標與成功條件明確後，先拆 Stage，再逐一執行 `stage-new`，將目標、交付範圍與驗收方式寫入 `brief.md`。拆解的目的是讓 Stage 同時進行：
 
 - **拆不拆**：一位 member 讀得完、做得完就是一個 Stage。要讀的內容加上過程預計超過 20 萬 token 時，依功能目錄切開。只要幾分鐘就做完的，併回去。
-- **共用的先做**：兩個以上 Stage 都會改的元件，抽成前面的 Stage；其他 Stage 從它通過 `verify-gate` 的 commit 開始，同時進行。
+- **共用的先做**：兩個以上 Stage 都會改的元件，抽成前面的 Stage；其他 Stage 從它通過 `proof-gate` 的 commit 開始，同時進行。
 - **共用文件最後改**：各 Stage 把要補的內容寫進報告，由最後的 Stage 統一更新。
 - **File Scope 寫到功能目錄**，例如 `src/features/login/**`。範圍重疊的 Stage 依序做，不重疊的同時派工。
 - **brief 要自足**：直接附上需要的規格段落，讓 member 不必讀整份文件。
@@ -153,7 +153,7 @@ superagent.py set-role --project $P --stage 01-x --role migration --kind write -
 
 複雜的階段先派一個 `write` 類角色（例如 `brief`）補齊 `brief.md`。brief 要有 Mandate、Proof Contract（驗收條件）、`scope`（File Scope）區塊、驗證指令和完成標記，路徑一律寫絕對路徑（`scope` 區塊例外，見下）。
 
-允許改動範圍（**File Scope**）寫在 brief 的 `scope` 區塊，`verify-gate --commit` 只認這個區塊，不讀散文。一行一個 glob，相對 Workspace 根目錄；`**` 跨目錄，`*` 不跨 `/`，結尾 `/` 代表整個目錄，`#` 開頭是註解。`stage-new` 產生的骨架帶一個空區塊，空區塊代表不允許改任何檔案。範圍只認 `brief.md` 的區塊：修正輪的 `brief_r<n>.md` 不能放寬或改變範圍，裡面的 `scope` 區塊不生效。修正輪需要改範圍外的檔案時，只能由 Owner 逐檔 `--owner-ack`。
+允許改動範圍（**File Scope**）寫在 brief 的 `scope` 區塊，`proof-gate --commit` 只認這個區塊，不讀散文。一行一個 glob，相對 Workspace 根目錄；`**` 跨目錄，`*` 不跨 `/`，結尾 `/` 代表整個目錄，`#` 開頭是註解。`stage-new` 產生的骨架帶一個空區塊，空區塊代表不允許改任何檔案。範圍只認 `brief.md` 的區塊：修正輪的 `brief_r<n>.md` 不能放寬或改變範圍，裡面的 `scope` 區塊不生效。修正輪需要改範圍外的檔案時，只能由 Owner 逐檔 `--owner-ack`。
 
 區塊寫法：
 
@@ -164,11 +164,12 @@ test/**
 ```
 ````
 
-**Proof Contract（驗收條件）**開工前就要寫完，member 才能自己證明做對了。`stage-new` 帶入專案的範本，逐格填：
+**Proof Contract（驗收條件）**開工前就要寫完，member 才能自己證明做對了。`stage-new` 帶入共用範本、專案的指令和專案條款，逐格填：
 
 - 輸入、輸出、邊界：寫從外部看得到的結果，附至少一個具體例子。
 - `proof-commands`：一行一個指令，全部通過才算做完。2 分鐘內跑完；CI 負責的整套檢查不列。
-- `risk`：`low` 或 `high`。五類高風險（安全、資料格式、跨模組、公開 API、核心 UI）由程式依專案設定判定，只會往上升。路徑看不出來的風險，在這裡寫 `high`。
+- `conditional-commands`：改到某些路徑才跑的指令，由程式帶入，不用填。
+- `risk`：`low` 或 `high`。改到登入、秘密或資料遷移，以及移除公開函式或旗標，程式會自動升為高風險，只升不降。程式看不出來的寫 `high`：改了公開函式的參數、檔案或資料格式，或會刪除、覆寫使用者的內容。
 - `protected-tests`：已從專案設定帶入，不能刪；可以加這次特別要保護的測試。
 
 沒填完，`dispatch` 不派實作者。派出後內容就鎖定：要改先問 Owner，再帶 `--contract-ack "<裁定>"` 派一次。已跑過的證明檔隨之作廢。
@@ -204,7 +205,7 @@ superagent.py dispatch --project $P --stage 01-x --role impl --marker "IMPL DONE
 - 自動啟動 `watch` 迴圈。Coordinator 在 Orca 時開一個 Orca terminal 來跑，其他情況用 hc 背景 terminal。
 - 角色是 `native` 時，輸出 `native_spawn.prompt`。Coordinator 用自己的 subagent 工具把它原樣交給 subagent。
 
-`dispatch` 輸出的 `Report:` 就是這次的報告路徑，`verify-gate --report` 用它。同一個角色再派一次（例如關掉卡死的 member 後重派）時，報告依序改成 `report-<角色>-r2.md`、`-r3.md`，舊報告保留，它的完成標記也不會讓 `watch` 把新 member 當成已完成。同一 `(stage, attempt, round, role)` 預設最多派工 `max_dispatches_per_round` 次（預設 3），超過回 `DISPATCH_LIMIT`（exit 2），需 Owner 附 `--owner-ack "<理由>"` 解鎖。`--report` 指定的檔案已經存在時，`dispatch` 回 `REPORT_EXISTS`。
+`dispatch` 輸出的 `Report:` 就是這次的報告路徑，`proof-gate --report` 用它。同一個角色再派一次（例如關掉卡死的 member 後重派）時，報告依序改成 `report-<角色>-r2.md`、`-r3.md`，舊報告保留，它的完成標記也不會讓 `watch` 把新 member 當成已完成。同一 `(stage, attempt, round, role)` 預設最多派工 `max_dispatches_per_round` 次（預設 3），超過回 `DISPATCH_LIMIT`（exit 2），需 Owner 附 `--owner-ack "<理由>"` 解鎖。`--report` 指定的檔案已經存在時，`dispatch` 回 `REPORT_EXISTS`。
 
 member 執行 `post --kind done` 時，會先在本地檢查完成標記與佔位符；非 `review` 角色還會檢查本輪既有日誌的 `exit=`（空日誌不擋，避免誤擋 `brief`；特殊情況可加 `--skip-check`）。沒過會直接在 member 端 exit 1 退件，不會送進 board。
 
@@ -219,14 +220,14 @@ member 執行 `post --kind done` 時，會先在本地檢查完成標記與佔�
 Coordinator 停在對話框時，hc 會拒收推送。提問框（hc 回報 `blocked`、`kind: question`）開超過 `state_stall_sec` 又有沒送到的 post 時，watch 補推前會先按 Esc 取消提問，Coordinator 會看到提問被拒，可以改用文字再問；權限框不碰。Coordinator 正在 working 時，post 當下不推，免得通知排到回合結束才出現。Claude Code 閒置但背景有 Monitor 等工作時也回報 working，所以最舊的未通知 post 等滿 `state_stall_sec` 後，watch 就不管狀態直接推。`hc send` 結束碼 0 但回報 `started: false`（例如貼進 ctrl+o 對話紀錄檢視）也算沒送到。這幾種都不前進 `last_notified_seq`。watch 每輪比對 board 與 `last_notified_seq`，找出還沒通知到的未讀 post，在下一輪補推一則附未讀數的提醒；watch 只在沒有 `active`、`ready` member，且（Coordinator 有推送通道時）沒有尚未通知到的未讀 post 時休眠，三者在同一次加鎖讀取中確認。watch 的警報依階段分則發送，每則帶 `stage`。細節見 [watchdog_protocol.md](references/watchdog_protocol.md)。
 
 - member 提交後自己跑 `verify-proof`，沒過就修到過，再發 `done`。它的 prompt 已寫好這行指令。
-- 收到 `done`：跑不帶 `--commit` 的 `verify-gate`，沒過就退回補齊。過了就推送功能分支讓 CI 開始跑，不開 PR。member 不等 CI，名額直接給下一件工作。
+- 收到 `done`：跑不帶 `--commit` 的 `proof-gate`，沒過就退回補齊。過了就推送功能分支讓 CI 開始跑，不開 PR。member 不等 CI，名額直接給下一件工作。
 - CI 失敗：再派一次寫作角色，附上失敗的 job 和日誌連結，同一輪修完，不跑 `next-round`。
 - 收到 `ask`：決定後用 `post --as router --to <worker> --kind answer --reply-to <seq>` 回覆，member 會收到推送。member 不同意裁定也用 `ask` 提出；涉及驗收條件或產品取捨時問 Owner。
 - 收到 `alert`：照 watchdog_protocol.md 的表格處理。
 
 ## 4. 跨模型檢查（最後一步，只在需要時做）
 
-CI 全部成功後跑 `verify-gate --commit <SHA>`。它用專案預設分支的規則重算這個 commit 的風險和防偷改標記，`cross_model_check` 一行說明要不要檢查：
+CI 全部成功後跑 `proof-gate --commit <SHA>`。它用專案預設分支的規則重算這個 commit 的風險和防偷改標記，`cross_model_check` 一行說明要不要檢查：
 
 - **不需要**：低風險、沒有標記。gate 直接通過，進入步驟 5。
 - **需要**：高風險、測試被改弱（寫了理由也算）、或驗收條件的 `risk` 寫 `high`（手動指定就用這個）。只剩這一項沒過時，派一位和實作者不同模型的檢查者：
@@ -235,25 +236,32 @@ CI 全部成功後跑 `verify-gate --commit <SHA>`。它用專案預設分支的
 superagent.py dispatch --project $P --stage 01-x --role review --worktree <實作的工作目錄>
 ```
 
-`verify-gate` 在 `project_verification` 下印出 `warning:` 時，代表專案有新模組還沒分類風險。請寫作角色在這個 PR 補進 `verification/config.json`；設定指到不存在的路徑則會直接擋下。
+`proof-gate` 在 `project_verification` 下印出 `warning:` 時不會擋，但要處理：
 
-檢查者只看驗收條件、這次的 diff 和證明檔，說明取自專案的 `verification/blind-spot-probe.md`。報告收到後 `close-worker`，再跑一次 `verify-gate --commit`：
+| 提醒 | 做法 |
+|---|---|
+| `no file looks like a test` | 測試被改弱時查不出來。請寫作角色在 `VERIFY.yaml` 補 `tamper_test_files` |
+| CI 用的引擎版本和這台機器不同，或無法比較 | 結果可能和 CI 不同。更新本機的 superagent，或請 Owner 決定要不要更新專案釘住的版本 |
+
+設定指到不存在的路徑則會直接擋下。
+
+檢查者只看驗收條件、這次的 diff 和證明檔。說明用共用範本，專案有 `probe_extra` 時加在後面。報告收到後 `close-worker`，再跑一次 `proof-gate --commit`：
 
 - `VERDICT: PASS`：gate 通過。之後只有合併 `main` 進來時，結果繼續有效；程式再改過就由 Owner 決定（`--probe-ack`）。不擋合併的觀察記進報告或 PR，不為它再開一輪。
 - `VERDICT: FAIL`：只有會弄丟資料、有安全漏洞、嚴重破壞契約的問題才會出現這個判定，報告附能重現的測試。先在這個 commit 跑那些測試：
-  - **測試失敗，問題成立**：寫 `ruling_r<n>.md`，跑 `next-round`，派寫作角色修正，把重現的測試加進專案，並登記到 `verification/replay.json`（問題屬於哪一類；同類第二次要寫規則）。修好、gate 又只剩這項時，再派最後一次檢查，它只看修正的部分。
-  - **測試通過，問題不成立**：把輸出寫成日誌（最後一行 `exit=0`），用 `verify-gate --commit <SHA> --probe-unreproduced <日誌>` 放行。
+  - **測試失敗，問題成立**：寫 `ruling_r<n>.md`，跑 `next-round`，派寫作角色修正，把重現的測試加進專案，並登記到 `verification/replay.json`（問題屬於哪一類；同類第二次要寫規則；專案還沒有這個檔案時建立它）。修好之後，次數還沒用完就再派一次，它只看修正的部分；用完了就問 Owner。
+  - **測試通過，問題不成立**：把輸出寫成日誌（最後一行 `exit=0`），用 `proof-gate --commit <SHA> --probe-unreproduced <日誌>` 放行。
 
-每個階段**最多檢查兩次**，重做也不歸零。第二次仍有成立的問題，就把兩份報告和建議交給 Owner；Owner 接受時帶 `--probe-ack "<裁定>"`。
+每個階段**預設只檢查一次**，重做也不歸零。專案可以用 `VERIFY.yaml` 的 `max_probe_rounds` 調高。次數用完後，把報告、修正和建議交給 Owner；Owner 接受時帶 `--probe-ack "<裁定>"`。
 
 | `dispatch --role review` 被拒 | 原因和做法 |
 |---|---|
-| `PROBE_TOO_EARLY` | 其他檢查還沒過。先讓 `verify-gate --commit` 只剩 `cross_model_check` |
+| `PROBE_TOO_EARLY` | 其他檢查還沒過。先讓 `proof-gate --commit` 只剩 `cross_model_check` |
 | `PROBE_RUNNING` | 上一位還沒結束 |
 | `PROBE_SAME_MODEL` | 和實作者同一個模型。用 `set-role` 換成另一家 |
 | `PROBE_NEEDS_TEST` | 修正沒有動到任何測試。補上重現問題的測試 |
 | `PROBE_NEEDS_CASE` | 修正沒有登記問題。在 `verification/replay.json` 加一條，寫明類型和測試 |
-| `PROBE_LIMIT` | 兩次用完，或上一次已通過。問 Owner |
+| `PROBE_LIMIT` | 次數用完，或上一次已通過。問 Owner |
 
 檢查者沒寫報告就結束（逾時、額度用完）不算次數，關掉後再派一位。
 
@@ -263,7 +271,7 @@ superagent.py dispatch --project $P --stage 01-x --role review --worktree <實�
 
 - `next-round --stage <s> --ruling ruling_r<n>.md` 會發出一則 `ruling` post，之後 `dispatch` 把本階段的 `ruling` 帶給新的寫作 member（不帶給檢查者）。接著寫 `brief_r<n+1>.md`；`scope`、`states` 和驗收條件仍以 `brief.md` 為準，日誌寫成 `logs/r<n+1>_*.log`。
 - 已到 `max_review_rounds`（預設 2）時，`next-round` 回 exit 2 和 `ROUND_LIMIT`，`dispatch` 也會拒絕。brief 漏掉必要條件時，用 `reset-stage --reason "<brief 的結構性空白>"`，修訂 `brief.md` 並從 base 重做：`round` 歸 1、遞增 `attempt`、舊日誌移到 `logs-attempt<n>/`。Owner 明確同意多修一輪時（例如 PR review），用 `next-round --stage <s> --ruling ruling_r<n>.md --owner-ack "<理由>"` 開啟單輪 **Rule Exception**（記入 `round_history`，不影響 `Attempt`）。
-- `verify-gate` 只檢查目前這一輪的日誌：第 1 輪是沒有 `r<n>_` 前綴的 `.log`，第 n 輪是 `r<n>_*.log`。已有證明檔時可以沒有日誌；有日誌就要 `exit=0`。要檢查別輪就加 `--round`（帶 `--commit` 時只能用當輪）。
+- `proof-gate` 只檢查目前這一輪的日誌：第 1 輪是沒有 `r<n>_` 前綴的 `.log`，第 n 輪是 `r<n>_*.log`。已有證明檔時可以沒有日誌；有日誌就要 `exit=0`。要檢查別輪就加 `--round`（帶 `--commit` 時只能用當輪）。
 - 同一階段最多重做 `max_stage_resets` 次（預設 2）。超過時，`reset-stage` 回 exit 2 和 `STAGE_HALTED`，`dispatch` 和 `stage-new` 都會拒絕。把 `reset_history` 交給 Owner 裁定，裁定後用 `reset-stage --owner-ack "<裁定>"` 解除。
 
 ### 與 Standalone Review（`review-forge`）的分界
@@ -272,30 +280,30 @@ superagent.py dispatch --project $P --stage 01-x --role review --worktree <實�
 
 1. Coordinator 撰寫 `ruling_r<n>.md`（明列並引用對應的 `RF` ID）。
 2. 執行 `next-round --stage <s> --ruling ruling_r<n>.md`（消耗一輪 Round；已達 `max_review_rounds` 時須附 Owner Rule Exception `--owner-ack "<理由>"`）。
-3. 派 `write` Member 修正並重跑 **Verify Gate**。
+3. 派 `write` Member 修正並重跑 **Proof Gate**。
 
 ## 5. 收尾、PR、Delivery Verdict 與 Stage Closure
 
-`verify-gate --commit <SHA>` 通過後，依序執行：
+`proof-gate --commit <SHA>` 通過後，依序執行：
 
 1. **停進程、留 Workspace**：對該 Stage 的 Member 執行 `close-worker --worker <id>`（不加 `--remove-worktree`，保留 Workspace 供 PR、合併與驗收；Member 回報後仍停在輸入提示，不會自己結束）。
-2. **先出示 Verify Gate 證據**：向 Owner 呈現已過 `verify-gate --commit` 的驗證摘要。
+2. **先出示 Proof Gate 證據**：向 Owner 呈現已過 `proof-gate --commit` 的驗證摘要。
 3. **開 PR（若需要）**：
    - 先取得 Owner **Red-Line Approval**。
    - Coordinator 核對目標 repo、Stage 分支與已驗證 commit SHA，於該 Stage Workspace 內呼叫 `pull-request`（包含 `git push -u origin HEAD`；**Member 禁止呼叫 `pull-request`**）。
    - 開 PR 後**保留 Workspace**，絕不於開 PR 時觸發 `stage-close`。
-   - **PR 更新邊界**：PR 經授權建立後，同一 Stage 分支因 PR review 修正並重過 Verify Gate 的後續一般 push **免再次授權**；`git push --force` 仍屬紅線。
+   - **PR 更新邊界**：PR 經授權建立後，同一 Stage 分支因 PR review 修正並重過 Proof Gate 的後續一般 push **免再次授權**；`git push --force` 仍屬紅線。
    - **PR review 修正**：消耗正常 Round；達 `max_review_rounds` 時以 `next-round --owner-ack "<理由>"` 開啟單輪 Rule Exception（綁定 Stage／Attempt／Round、記入 `round_history`、不影響 Attempt）。
 4. **Delivery Verdict（完工判定）**：
-   - Coordinator 直接讀取 `.apm/skills/done-or-not/SKILL.md`（`done-or-not` 維持 `disable-model-invocation: true`）產出 Delivery Verdict：已開 PR 時附 PR 連結，不需 PR 則直接輸出。若 PR review 產生新 commit 並重過 Verify Gate，須重新產出 Delivery Verdict。
+   - Coordinator 直接讀取 `.apm/skills/done-or-not/SKILL.md`（`done-or-not` 維持 `disable-model-invocation: true`）產出 Delivery Verdict：已開 PR 時附 PR 連結，不需 PR 則直接輸出。若 PR review 產生新 commit 並重過 Proof Gate，須重新產出 Delivery Verdict。
    - 實證工件一律寫入目標專案**主目錄**的 `.reports/`（**絕不**寫進 linked worktree `<專案>/.worktree/<stage>`）。當 Coordinator 在 Stage Workspace 內作業時，不可依賴 `cwd`，須依 `repos.local.md`（或 `config.json` 的 `project_root`、`git -C <workspace> worktree list` 第一筆主工作樹路徑）定位目標專案主目錄。
-5. **Handoff（同機暫停／交接）**：同機中斷、休眠或等待 Owner 拍板時，彙整 `board`、`overview`、`state.json`、`board.jsonl` 與各 stage `verify-gate` 結果寫入 `.superagent/<owner>-<repo>/handoff-brief.md` 並在對話中回報；僅供同機續跑，**不是** Delivery Verdict。格式包含：
-   - **100 字以內白話總結**：已過 `verify-gate` 待合併、進行中、擱置與一句原因。
+5. **Handoff（同機暫停／交接）**：同機中斷、休眠或等待 Owner 拍板時，彙整 `board`、`overview`、`state.json`、`board.jsonl` 與各 stage `proof-gate` 結果寫入 `.superagent/<owner>-<repo>/handoff-brief.md` 並在對話中回報；僅供同機續跑，**不是** Delivery Verdict。格式包含：
+   - **100 字以內白話總結**：已過 `proof-gate` 待合併、進行中、擱置與一句原因。
    - **待 Owner 拍板清單**：每項附推薦選項、證據路徑（`report`／`logs`）、風險與批准後可直接執行的指令。
    - **下次續跑切入點**：接續的 stage 與對應分支；不確定的一律寫 `unknown`。
 6. **Stage Closure（`stage-close`）**：僅在 PR 已 `MERGED`（見 agent-home `AGENTS.md`「工作規則」第 2 條）或沒開 PR 而 Owner 確認不再於該 Workspace 修改，且下方前置條件全過後，才執行 `stage-close --stage <s>`。它把階段紀錄、該階段的 member 紀錄和 `stages/<s>/` 移到 `archive/<s>/`，並**預設自動移除該階段的乾淨 linked worktree**（不刪分支；需保留現場加 `--keep-worktree`，有未提交改動要強制刪除加 `--force-remove-worktree`）。
 
-### `verify-gate --commit` 的檢查
+### `proof-gate --commit` 的檢查
 
 只有帶 `--commit` 的 gate 會寫進 `state.json` 的 `last_gate`，`stage-close` 只認這筆。不帶 `--commit` 的 gate 照樣可跑，結果只印出來，不會蓋掉帶 commit 的結果。gate 執行期間若 stage 的 `user_visible`、`attempt`、`base`、`brief.md` 內容或派工狀態（`dispatch_seq`／進行中的 `dispatch`）變了，這次結果不記錄，回 `stage_unchanged` 失敗，重跑即可。
 
@@ -331,8 +339,8 @@ superagent.py dispatch --project $P --stage 01-x --role review --worktree <實�
 | 情境 | 動作 | 說明 |
 |---|---|---|
 | member 回報完成、逾時，或同機暫停（Handoff） | 只跑 `close-worker`（不跑 `stage-close`） | 只停進程、保留 Workspace 供審閱、合併或續跑 |
-| `verify-gate` 剛過，或已開 PR 但尚未 `MERGED` | 只跑 `close-worker`（不跑 `stage-close`） | 保留 Workspace 承接 PR review 修正，並維持 `overview` 提醒 |
-| **正常結案**：PR 已 `MERGED`（見 agent-home `AGENTS.md`「工作規則」第 2 條），或沒開 PR 而 Owner 確認不再於該 Workspace 修改 | `stage-close --stage <s>`（免 `--owner-ack`） | 須先關閉所有 member 且 `verify-gate --commit` 已過；歸檔並自動清 linked worktree |
+| `proof-gate` 剛過，或已開 PR 但尚未 `MERGED` | 只跑 `close-worker`（不跑 `stage-close`） | 保留 Workspace 承接 PR review 修正，並維持 `overview` 提醒 |
+| **正常結案**：PR 已 `MERGED`（見 agent-home `AGENTS.md`「工作規則」第 2 條），或沒開 PR 而 Owner 確認不再於該 Workspace 修改 | `stage-close --stage <s>`（免 `--owner-ack`） | 須先關閉所有 member 且 `proof-gate --commit` 已過；歸檔並自動清 linked worktree |
 | **棄置／取消結案**：Arena 落選、達 `ROUND_LIMIT` 放棄、或 Owner 裁定取消 | `stage-close --stage <s> --owner-ack "<原因>"` | 須先關閉所有 member；歸檔並自動清掉廢棄的 linked worktree（若有未提交髒檔加 `--force-remove-worktree`） |
 
 `stage-close` 分兩步：先決定收尾，再整理檔案與 worktree。
@@ -340,7 +348,7 @@ superagent.py dispatch --project $P --stage 01-x --role review --worktree <實�
 決定收尾前，它檢查這些前置條件，不符就 exit 1，什麼都不寫：
 
 - 該階段沒有 `active`、`ready` 的 member，也沒有進行中的 `dispatch` 保留槽。有活著的 member 時先 `close-worker`，並從它的 cleanup 輸出確認後端已停止。用了 `--skip-backend` 或停止失敗時，該 member 的行程可能還在跑；closed 代表 Coordinator 不再接收它的產出，所以它之後的 `post` 會被拒絕。
-- 階段若已處於 `halted` 或 `round_limit`，即使已有舊的 `verify-gate --commit` 通過紀錄，也必須附非空 `--owner-ack "<裁定>"` 才能結案。其餘開放階段須最後一次 `verify-gate --commit` 在目前的 round 和 attempt 通過（不帶 `--commit` 的 gate 不算）；不符時須由 Owner 裁定後加 `--owner-ack "<裁定>"`，裁定會記進收尾決定。
+- 階段若已處於 `halted` 或 `round_limit`，即使已有舊的 `proof-gate --commit` 通過紀錄，也必須附非空 `--owner-ack "<裁定>"` 才能結案。其餘開放階段須最後一次 `proof-gate --commit` 在目前的 round 和 attempt 通過（不帶 `--commit` 的 gate 不算）；不符時須由 Owner 裁定後加 `--owner-ack "<裁定>"`，裁定會記進收尾決定。
 
 條件都符合時，`stage-close` 在 `state.json` 的階段紀錄寫入 `closed`，內含時間、`owner_ack` 和該階段的 member 紀錄。同一次寫入也清掉指向這個階段的 `active_stage`。收尾決定只存在這裡，`archive/<s>/` 的檔案都不算。
 
@@ -360,17 +368,17 @@ superagent.py dispatch --project $P --stage 01-x --role review --worktree <實�
 
 已決定收尾、還沒整理完的階段是 closed。`board` 的階段清單不列它；`board --all` 把它列在已歸檔區，標 `tidying`（JSON 為 `"tidied": false`）。從決定收尾起：
 
-- `dispatch`、`set-role`、`reset-stage`、`next-round`、`verify-gate` 指定這個階段時 exit 1，回 `STAGE_CLOSED`，state 不變。
+- `dispatch`、`set-role`、`reset-stage`、`next-round`、`proof-gate` 指定這個階段時 exit 1，回 `STAGE_CLOSED`，state 不變。
 - `post` 拒絕歸屬這個階段的貼文。用 `--reply-to` 回覆它的舊 post、它已關閉的 member 發的 post，都算在內；用 `--stage` 指定別的開放階段也一樣被拒。
 - watcher 不帶階段的 `post` 照常接受，因為 `active_stage` 已清掉。
 - 同名的 `stage-new` 一律拒絕。歸檔完成後，`archive/<s>/` 仍佔用這個名稱。
 - `board`、`read`、`close-worker` 只讀取或關閉，不受限。
 - 已歸檔的階段再跑 `stage-close`，會回報已歸檔並 exit 0。
-- 已歸檔或不存在的階段，`verify-gate` 回報找不到階段，exit 1，不寫 state。
+- 已歸檔或不存在的階段，`proof-gate` 回報找不到階段，exit 1，不寫 state。
 
 `archive/<s>/files/` 已有檔案時，搬移失敗，階段停在 closed，不會遺失檔案。清掉那些檔案，再重跑 `stage-close`。階段還開著時，`archive/<s>/` 的雜物不影響任何指令。
 
-`board` 的階段狀態由資料推導：`halted…`、`round_limit` 照原值；有 `active` 或 `ready` member 是 `running`；最後一次 `verify-gate --commit` 在目前 round 和 attempt 通過是 `closable`；其餘是 `idle`。
+`board` 的階段狀態由資料推導：`halted…`、`round_limit` 照原值；有 `active` 或 `ready` member 是 `running`；最後一次 `proof-gate --commit` 在目前 round 和 attempt 通過是 `closable`；其餘是 `idle`。
 
 ## 常見錯誤
 
@@ -380,14 +388,14 @@ superagent.py dispatch --project $P --stage 01-x --role review --worktree <實�
 - 用 `stage-new --force` 或換階段名稱，繞過重做上限或輪次上限。
 - 收尾沒有 `stage-close`，`board` 上的階段一直是 `closable`。
 - `stage-close` 中斷後沒有重跑。階段停在 closed，`board --all` 標 `tidying`。重跑同一行即可補完。
-- 修正輪的日誌沒加 `r<n>_` 前綴。`verify-gate` 找不到本輪日誌，回報 `logs_present` 失敗；在 brief 裡寫清楚日誌檔名。
+- 修正輪的日誌沒加 `r<n>_` 前綴。`proof-gate` 找不到本輪日誌，回報 `logs_present` 失敗；在 brief 裡寫清楚日誌檔名。
 - 跨模型檢查沒過，卻沒跑 `next-round` 就派修正。round 停在原地，上限也擋不住。
-- CI 還沒跑完就想派跨模型檢查。`dispatch` 回 `PROBE_TOO_EARLY`；它是最後一步，只做一到兩次。
+- CI 還沒跑完就想派跨模型檢查。`dispatch` 回 `PROBE_TOO_EARLY`；它是最後一步，預設只做一次。
 - 為了讓測試通過而刪斷言或加跳過標記。gate 會擋，寫了理由也會升為高風險，多一次檢查。
 - 跨模型檢查 `VERDICT: FAIL` 就直接當成立。先跑它附的測試；通過就用 `--probe-unreproduced` 放行。
-- 沒有先在這個階段 `set-role` 就派工，`dispatch` 回 `ROLE_UNDEFINED`；缺 model／effort 回 `ROLE_UNPINNED`；覆寫已確認角色的 `ade`/`cli`/`model`/`effort` 回 `ROLE_OVERRIDE_FORBIDDEN`（請走 `set-role --confirm`）。派工預留進行中時 `next-round`/`reset-stage` 回 `DISPATCH_IN_FLIGHT`，途中階段異動則派工中止回 `DISPATCH_STALE`；派工失敗後已清掉的 `last_gate` 不還原，須重跑 `verify-gate`。
+- 沒有先在這個階段 `set-role` 就派工，`dispatch` 回 `ROLE_UNDEFINED`；缺 model／effort 回 `ROLE_UNPINNED`；覆寫已確認角色的 `ade`/`cli`/`model`/`effort` 回 `ROLE_OVERRIDE_FORBIDDEN`（請走 `set-role --confirm`）。派工預留進行中時 `next-round`/`reset-stage` 回 `DISPATCH_IN_FLIGHT`，途中階段異動則派工中止回 `DISPATCH_STALE`；派工失敗後已清掉的 `last_gate` 不還原，須重跑 `proof-gate`。
 - Coordinator 換了 terminal 卻沒再跑 `init`。之後的指令都回 `ROUTER_CONFLICT`。
 - brief 的 `ci` 區塊寫了 `none:`，專案其實有 CI。整套檢查會在本機重跑，member 的名額被等鎖占掉。
 - 直接跑重的指令，沒有經過 `heavy`。同時跑幾套完整測試可能耗盡記憶體。
-- brief 只用散文寫允許範圍，沒有 `scope` 區塊。`verify-gate --commit` 回 `scope` 失敗。
-- 修正輪換了 commit 卻沿用舊的 `acceptance.json`。`served_commit` 對不上，`verify-gate --commit` 擋下，要重新部署再驗收。
+- brief 只用散文寫允許範圍，沒有 `scope` 區塊。`proof-gate --commit` 回 `scope` 失敗。
+- 修正輪換了 commit 卻沿用舊的 `acceptance.json`。`served_commit` 對不上，`proof-gate --commit` 擋下，要重新部署再驗收。

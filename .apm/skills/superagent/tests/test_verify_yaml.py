@@ -54,11 +54,18 @@ class Parser(unittest.TestCase):
     def test_a_half_written_condition_is_an_error(self) -> None:
         head = "contract_e2e:\n"
         for text, line, words in (("  - run: 'a'\n", 2, "needs `paths:`"), ("  - run: 'a'\n    paths:\n  - 'b'\n", 2, "needs `paths:`"), ("  - run: 'a'\n    paths:\nrobust: []\n", 2, "needs `paths:`"),
-                                  ("  - run: 'a'\n    path:\n      - 'b'\n", 3, "unknown key path"), ("  - paths:\n      - 'b'\n", 2, "start a conditional command with `- run:`"),
-                                  ("  - run:\n    paths:\n      - 'b'\n", 2, "has no command"), ("  - run: 'a'\n    paths: ['b']\n", 3, "paths is a list"),
+                                  ("  - run: 'a'\n    path:\n      - 'b'\n", 3, "unknown key path"), ("  - paths:\n      - 'b'\n", 2, "start an item with paths with `- run:`"),
+                                  ("  - run:\n    paths:\n      - 'b'\n", 2, "has no value"), ("  - run: 'a'\n    paths: ['b']\n", 3, "paths is a list"),
                                   ("  - run: 'a'\n    paths:\n      - 'b'\n    paths:\n      - 'c'\n", 5, "paths is there twice"), ("  - 'a'\n    paths:\n      - 'b'\n", 3, "cannot read")):
             with self.subTest(text):
                 self.fails(head + text, line, words)
+
+    def test_a_removed_line_can_have_paths(self) -> None:
+        self.assertEqual(parse("removed_lines:\n  - '^def (x)'\n  - pattern: 'json'\n    paths:\n      - 'lib/**'\n", "x"),
+                         {"removed_lines": ["^def (x)", {"pattern": "json", "paths": ["lib/**"]}]})
+        self.fails("removed_lines:\n  - run: 'a'\n    paths:\n      - 'b'\n", 2, "start an item with paths with `- pattern:`")
+        with self.assertRaises(UsageError):
+            settings("preset: go\nremoved_lines:\n  - '('\n", [], "VERIFY.yaml")
 
     def test_the_example_of_the_reference_can_be_read(self) -> None:
         text = (ROOT / "references" / "verify-yaml.md").read_text(encoding="utf-8").split("```yaml\n")[1].split("```")[0]
@@ -121,6 +128,23 @@ class Presets(unittest.TestCase):
                 ran = [bool(re.search(cfg["ran_something"], t, re.M) or not re.search(cfg["ran_nothing"], t, re.M)) for t in (passed, nothing) if t]
                 self.assertEqual(ran, [True, False][:len(ran)])
                 self.assertEqual([bool(re.search(cfg["did_not_build"], t, re.M)) for t in (failed, broken)], [False, True])
+
+
+    def test_what_each_preset_calls_public(self) -> None:
+        """(a line that offers something, the name it has), and lines that offer nothing to others."""
+        for name, public, private in (
+            ("go", {"func Open() {": "Open", "func (c *Conn) Close() error {": "Conn.Close", "func Map[T any](x T) {": "Map", '\tc.Flags().StringVarP(&x, "limit", "l", "", "how many")': "limit",
+                    '\tc.PersistentFlags().Bool("quiet", false, "")': "quiet", '\tUse:   "find [term]",': "find"}, ("func open() {", "func (c *conn) Close() {", "\tx.Open()")),
+            ("rust", {"pub fn open() {": "open", "    pub async fn close(&self) {": "close", '    #[arg(long = "limit")]': "limit", 'Arg::new("quiet")': "quiet"}, ("fn open() {", "pub(crate) fn open() {")),
+            ("python", {"def find(a):": "find", "async def find(a):": "find", 'p.add_argument("--limit", type=int)': "--limit", 'p.add_argument("-l", "--limit")': "--limit",
+                        '@click.option("--limit", help="x")': "--limit"}, ("def _find(a):", "    def find(self):")),
+            ("ts-bun", {"export function find(a: string) {": "find", "export default async function find() {": "find", "export const find = (a: string) => a": "find",
+                        "export const find = async () => {": "find", ".option('-l, --limit <n>', 'how many')": "--limit"}, ("function find() {", "export const LIMIT = 3", "export type A = string")),
+        ):
+            patterns = [re.compile(e["pattern"]) for e in preset(name)["removed_lines"]]
+            found = {line: [".".join(g for g in m.groups() if g) for rx in patterns if (m := rx.search(line))] for line in (*public, *private)}
+            self.assertEqual(found, {**{k: [v] for k, v in public.items()}, **{k: [] for k in private}}, name)
+        self.assertEqual(preset("ts-bun")["removed_lines"], preset("ts-frontend")["removed_lines"])
 
 
 class Clauses(unittest.TestCase):

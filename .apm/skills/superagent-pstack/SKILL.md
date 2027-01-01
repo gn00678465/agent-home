@@ -28,7 +28,7 @@ disable-model-invocation: true
 1. 讀 `agent-home` 根目錄 `AGENTS.md` 與 `@repos.local.md`，列出目標專案完整路徑並以 `git -C <path> remote get-url origin` 比對 remote；讀取前先 `fetch`，修改前先 `status`；跨 2 個以上 repo 先停下詢問。
 2. 載入 `superagent` skill（`SKILL.md` 與 `references/backends.md`、`brief_templates.md`、`watchdog_protocol.md`）。
 3. 執行 `init` 登記（或更新）Coordinator 端點；所有執行期狀態集中在 `.superagent/<owner>-<repo>/`（不寫入目標專案）。
-4. **斷點續跑檢查**：若 `.superagent/<owner>-<repo>/state.json` 或 `handoff-brief.md` 已存在，執行 `board`、`read --as router` 與 `overview`，略過已過 `verify-gate` 的 stage，直接從上次保留的 worktree 與未完成 stage 續跑。
+4. **斷點續跑檢查**：若 `.superagent/<owner>-<repo>/state.json` 或 `handoff-brief.md` 已存在，執行 `board`、`read --as router` 與 `overview`，略過已過 `proof-gate` 的 stage，直接從上次保留的 worktree 與未完成 stage 續跑。
 5. **派工前檢查（必做）**：第一次 `dispatch` 前照 `superagent/SKILL.md`「派工前檢查」設定並跑過 `preflight`，把後面所有階段要 Owner 決定的事一次問完。
 6. 非核心阻斷的缺失標為 `'unknown'`，按最保守安全假設推進並記錄；僅在影響核心產品語意、跨 repo 或無法安全自動恢復時停下詢問。
 
@@ -46,19 +46,19 @@ disable-model-invocation: true
 | 重構／大型遷移 | **Parallel Coverage** + 分階段驗證 | `poteto-mode/SKILL.md`、`poteto-mode/worker.md`、`poteto-mode/playbooks/refactoring.md`（跨階段加 `poteto-mode/playbooks/multi-phase-plan.md` 或 `figure-it-out/SKILL.md`） |
 | 畫面不能變的遷移或重構 | **Parallel Coverage**：每個元件各開一個 stage，共用元件先完成 | `poteto-mode/SKILL.md`、`poteto-mode/worker.md`、`poteto-mode/playbooks/visual-parity.md` |
 | 效能調校 | 單一 stage | `poteto-mode/SKILL.md`、`poteto-mode/worker.md`、`poteto-mode/playbooks/perf-issue.md`、`benchmark-checklist/SKILL.md` |
-| 高不確定性／架構選型 | **Arena**：每個候選各開一個獨立 stage（避免失敗日誌互擋 `verify-gate`），Coordinator 評比後擇優融合 | 各候選讀 `poteto-mode/playbooks/prototype.md`（或 `feature.md`） |
+| 高不確定性／架構選型 | **Arena**：每個候選各開一個獨立 stage（避免失敗日誌互擋 `proof-gate`），Coordinator 評比後擇優融合 | 各候選讀 `poteto-mode/playbooks/prototype.md`（或 `feature.md`） |
 
-跨模型檢查不選拓樸：它只在高風險時由 `verify-gate` 要求，做法見第 4 節。
+跨模型檢查不選拓樸：它只在高風險時由 `proof-gate` 要求，做法見第 4 節。
 
 ## 2. 薄 Brief 合約、角色設定與隔離派工
 
-- **預設跳過「專派 member 寫 brief → 審 brief」**：目標專案要先裝好驗證流程，沒有時 `stage-new` 會停下，用 `verification-setup` 安裝。一般 stage 由 Coordinator 執行 `stage-new --stage <s> --goal <g>`（Owner 會在真實環境看到結果時加 `--user-visible`，事後才發現就跑 `mark-user-visible --stage <s>`）後，直接填完 `stages/<stage>/brief.md` 即 `dispatch` 開工（僅高風險大重構才前置審 brief）。**不可手改 `<worker>.prompt.md`**，`dispatch` 會自動生成並覆寫它。
+- **預設跳過「專派 member 寫 brief → 審 brief」**：目標專案不用先安裝驗證流程，`stage-new` 會依語言 Preset 和專案的 `VERIFY.yaml` 帶入設定；它停下並回 `PROJECT_FLOW_MISSING` 時，照訊息補 `VERIFY.yaml`。一般 stage 由 Coordinator 執行 `stage-new --stage <s> --goal <g>`（Owner 會在真實環境看到結果時加 `--user-visible`，事後才發現就跑 `mark-user-visible --stage <s>`）後，直接填完 `stages/<stage>/brief.md` 即 `dispatch` 開工（僅高風險大重構才前置審 brief）。**不可手改 `<worker>.prompt.md`**，`dispatch` 會自動生成並覆寫它。
 - **薄 `brief.md` 範本（只寫合約，不寫實作步驟）**：`stage-new` 已產生 `## Proof Contract`，逐格填完並保留原樣，其餘照下面補：
 
 ````markdown
 # <stage> 合約
 - Mandate（目標）：<1–3 句預期結果；若 Objective 含 Proof Bar／Hard Invariant，僅拆入本 Stage 相關條目>
-- 允許改動範圍（File Scope）：`verify-gate --commit` 只認下面的 `scope` 區塊。一行一個 glob，相對 Workspace 根目錄；`**` 跨目錄，`*` 不跨 `/`。範圍外的檔案會被逐一列名擋下，例外要 Owner 逐檔 `--owner-ack '<路徑>=<理由>'`。
+- 允許改動範圍（File Scope）：`proof-gate --commit` 只認下面的 `scope` 區塊。一行一個 glob，相對 Workspace 根目錄；`**` 跨目錄，`*` 不跨 `/`。範圍外的檔案會被逐一列名擋下，例外要 Owner 逐檔 `--owner-ack '<路徑>=<理由>'`。
 
 ```scope
 <負責的目錄>/**
@@ -69,7 +69,7 @@ test/**
 <保留 stage-new 從專案帶入的內容並填完：輸入、輸出、邊界、具體例子、proof-commands、risk、protected-tests。沒填完就派不出實作者；開工後要改須 Owner 同意>
 
 ## 其他條件
-- CI 負責的檢查：`verify-gate --commit` 查同一個 commit 的 CI，下面的 job 都要成功（專案沒有 CI 才寫 `none: <理由>`）。怎麼選見 `superagent/SKILL.md` §2。
+- CI 負責的檢查：`proof-gate --commit` 查同一個 commit 的 CI，下面的 job 都要成功（專案沒有 CI 才寫 `none: <理由>`）。怎麼選見 `superagent/SKILL.md` §2。
 
 ```ci
 <job 名稱>
@@ -110,10 +110,10 @@ test/**
 
 ## 4. 閘門驗收與跨模型檢查
 
-- **順序**：`write` member 自己跑 `verify-proof` 通過並發 `done` → 推送分支、CI 全部成功 → `verify-gate --commit <SHA>` → 只有它說需要時，才做跨模型檢查。低風險又沒有改弱測試的改動，到這裡就通過。
-- **跨模型檢查**：`dispatch --stage <s> --role review --worktree <實作的工作目錄>`，不帶 `--brief`，說明檔由專案的 `verification/blind-spot-probe.md` 產生。不指派 `pstack` 檔案、不自訂審查重點，也不平行派兩位。每個 stage 最多兩次，只有弄丟資料、安全漏洞、嚴重破壞契約會擋；判定和後續處理照 `superagent/SKILL.md` §4。
+- **順序**：`write` member 自己跑 `verify-proof` 通過並發 `done` → 推送分支、CI 全部成功 → `proof-gate --commit <SHA>` → 只有它說需要時，才做跨模型檢查。低風險又沒有改弱測試的改動，到這裡就通過。
+- **跨模型檢查**：`dispatch --stage <s> --role review --worktree <實作的工作目錄>`，不帶 `--brief`，說明檔自動產生。不指派 `pstack` 檔案、不自訂審查重點，也不平行派兩位。每個 stage 預設一次（專案用 `max_probe_rounds` 調高），只有弄丟資料、安全漏洞、嚴重破壞契約會擋；判定和後續處理照 `superagent/SKILL.md` §4。
 - **看畫面的審查**：`--user-visible` 有設計稿的階段，先部署，再沿用 `review` 角色派黑盒 `ui-review`（`--name ui-r<n>-<s> --brief stages/<s>/brief-ui-review.md --report stages/<s>/report-ui-review-r<n>.md`，同輪重派如 `ui-r2b-<s>`，每輪全量重驗所有 `states`）。它屬於自己證明的一部分，不算跨模型檢查的次數。
-- 宣告完成前必過 `verify-gate --stage <s> --report <f> --marker <m> --commit <SHA>`，確認完成標記、無佔位符、本輪日誌皆 `exit=0`、已正確 commit、這個 commit 有通過的證明檔、需要的跨模型檢查已通過、改動都在 brief 的 `scope` 區塊內、`ci` 區塊的 job 在這個 commit 上都成功，且使用者看得到的階段有對上這個 commit 的 `acceptance.json`。
+- 宣告完成前必過 `proof-gate --stage <s> --report <f> --marker <m> --commit <SHA>`，確認完成標記、無佔位符、本輪日誌皆 `exit=0`、已正確 commit、這個 commit 有通過的證明檔、需要的跨模型檢查已通過、改動都在 brief 的 `scope` 區塊內、`ci` 區塊的 job 在這個 commit 上都成功，且使用者看得到的階段有對上這個 commit 的 `acceptance.json`。
 
 ## 5. 錯誤沉澱與高風險形式化驗證
 
@@ -126,11 +126,11 @@ test/**
 ## 6. 紅線審批與 PR 流程
 
 - 以下操作未經 Owner **Red-Line Approval** 絕對不做：合併到 `main`（或受保護主分支）、`git push --force`（含 `--force-with-lease`）、在 `agent-home` 本身執行 `git commit`、資料庫遷移、刪除正式資料、任何花錢或對外公開（發 PR／Issue／外部推播）的操作。
-- 碰到紅線只暫停該 stage，把最後一步前的工作（分支 commit、過 `verify-gate` 的報告與待執行指令）全部備妥，其他 stage 照常推進。
-- **Post-Verify Gate PR 順序與更新邊界**（詳見 `superagent/SKILL.md` §5）：
-  1. `Verify Gate` 通過 → 先出示證據 → 取得 Owner **Red-Line Approval** → Coordinator 核對目標 repo、Stage 分支與已驗證 commit SHA → 於該 Stage Workspace 內呼叫 `pull-request`（含 `git push -u origin HEAD`；Member 禁止呼叫）→ 產出附 PR 連結的 **Delivery Verdict**（不需 PR 則直接產出）。
-  2. 開 PR 後**保留 Workspace**（不觸發 `stage-close`）。PR 經授權建立後，同一 Stage 分支因 PR review 修正並重過 Verify Gate 的後續一般 push **免再次授權**；`git push --force`（含 `--force-with-lease`）仍屬紅線。
-  3. PR review 修正消耗正常 Round（達上限用 `next-round --owner-ack "<理由>"`），產生新 commit 並重過 Verify Gate 後重新產出 Delivery Verdict。
+- 碰到紅線只暫停該 stage，把最後一步前的工作（分支 commit、過 `proof-gate` 的報告與待執行指令）全部備妥，其他 stage 照常推進。
+- **Post-Proof Gate PR 順序與更新邊界**（詳見 `superagent/SKILL.md` §5）：
+  1. `Proof Gate` 通過 → 先出示證據 → 取得 Owner **Red-Line Approval** → Coordinator 核對目標 repo、Stage 分支與已驗證 commit SHA → 於該 Stage Workspace 內呼叫 `pull-request`（含 `git push -u origin HEAD`；Member 禁止呼叫）→ 產出附 PR 連結的 **Delivery Verdict**（不需 PR 則直接產出）。
+  2. 開 PR 後**保留 Workspace**（不觸發 `stage-close`）。PR 經授權建立後，同一 Stage 分支因 PR review 修正並重過 Proof Gate 的後續一般 push **免再次授權**；`git push --force`（含 `--force-with-lease`）仍屬紅線。
+  3. PR review 修正消耗正常 Round（達上限用 `next-round --owner-ack "<理由>"`），產生新 commit 並重過 Proof Gate 後重新產出 Delivery Verdict。
 
 ## 7. Handoff、Delivery Verdict 與 Stage Closure
 
@@ -145,5 +145,5 @@ test/**
 
 `stage-close` 會歸檔 stage 並**預設自動移除 `.worktree/<stage>`**（不刪 git 分支；有未提交髒檔時會以 `WORKTREE_DIRTY` 擋下）。**開 PR 時絕不觸發 `stage-close`**，僅於以下條件與所有前置條件全過後執行：
 
-- **正常結案（免 `--owner-ack`）**：PR 已 `MERGED`（見 agent-home `AGENTS.md`「工作規則」第 2 條），或沒開 PR 而 Owner 確認不再於該 Workspace 修改，且該 stage 已過 `verify-gate --commit`（不帶 `--commit` 的 gate 不算）、無活著的 member → 執行 `stage-close --stage <s>`。
+- **正常結案（免 `--owner-ack`）**：PR 已 `MERGED`（見 agent-home `AGENTS.md`「工作規則」第 2 條），或沒開 PR 而 Owner 確認不再於該 Workspace 修改，且該 stage 已過 `proof-gate --commit`（不帶 `--commit` 的 gate 不算）、無活著的 member → 執行 `stage-close --stage <s>`。
 - **棄置結案（必帶 `--owner-ack "<原因>"`）**：Arena 落選候選、達 `ROUND_LIMIT` 決定放棄、或 Owner 裁定取消 → 先 `close-worker` 再執行 `stage-close --stage <s> --owner-ack "<原因>"`（若有未提交髒檔加 `--force-remove-worktree`）。

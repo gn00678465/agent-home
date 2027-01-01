@@ -28,7 +28,8 @@ def yaml(config: dict[str, Any]) -> str:
         out += f"{key}:\n"
         for item in value:
             if isinstance(item, dict):
-                out += f"  - run: {json.dumps(item['run'])}\n    paths:\n" + "".join(f"      - {json.dumps(p)}\n" for p in item["paths"])
+                first = next(iter(item))
+                out += f"  - {first}: {json.dumps(item[first])}\n    paths:\n" + "".join(f"      - {json.dumps(p)}\n" for p in item["paths"])
             else:
                 out += f"  - {json.dumps(item)}\n"
     return out

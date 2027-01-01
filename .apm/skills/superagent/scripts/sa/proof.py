@@ -1,4 +1,4 @@
-"""PROTOTYPE. The engine lives here; a project only has VERIFY.yaml, or nothing when a language preset fits it.
+"""The engine lives here; a project only has VERIFY.yaml, or nothing when a language preset fits it.
 
 The settings are always read from the default branch, so a change cannot rewrite the rules that judge it.
 """
@@ -17,6 +17,7 @@ from typing import Any
 
 from .store import Repo, emit, foreign_repo, refuse_closed, run_cmd, stage_phase
 from .change import UsageError
+from .engine_version import compare, local_version
 from .verify_yaml import CONFIG, EXTRAS, settings, split_clauses
 from .watch import check_report_marker
 
@@ -47,6 +48,12 @@ def rules_ref(project: Path) -> str:
 def show(project: Path, ref: str, path: str) -> str | None:
     res = run_cmd(["git", "-C", str(project), "show", f"{ref}:{path}"], timeout=10.0)
     return res["stdout"] if res["ok"] else None
+
+
+def workflows(project: Path, commit: str) -> dict[str, str]:
+    """The workflow files CI ran for this commit."""
+    listing = run_cmd(["git", "-C", str(project), "ls-tree", "-r", "--name-only", commit, "--", ".github/workflows"], timeout=10.0)
+    return {p: show(project, commit, p) or "" for p in listing["stdout"].splitlines() if p.endswith((".yml", ".yaml"))}
 
 
 def read_flow(project: Path) -> dict[str, Any]:
@@ -200,7 +207,8 @@ def check_verification(repo: Repo, rec: dict[str, Any], stage: str, commit: str,
         hint.append(f"the last proof of this commit did not pass: {proof['path']}")
     data = judged["data"]
     reasons = list(dict.fromkeys([*data["probe"]["reasons"], *((proof or {}).get("probe") or {}).get("reasons", [])]))
-    notes = [f"warning: {w}" for w in (data.get("drift") or {}).get("warnings", [])]
+    versions = compare(workflows(repo.project, sha), (proof or {}).get("engine") or local_version())
+    notes = [f"warning: {w}" for w in [*(data.get("drift") or {}).get("warnings", []), *versions]]
     return {**out, "pass": not hint, "rules": ref, "hint": hint, "notes": notes, "proof": proof["path"] if proof else None,
             "risk_tier": "high" if "high" in (data["risk"]["tier"], ((proof or {}).get("risk") or {}).get("tier")) else "low",
             "tamper_flags": len(data["tamper_check"]["flags"]), "probe_reasons": reasons}

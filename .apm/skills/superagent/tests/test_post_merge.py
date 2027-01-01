@@ -1,18 +1,22 @@
 from __future__ import annotations
 
-import importlib.util
 import json
 import os
+import re
+import shlex
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
 
-SOURCE = Path(__file__).resolve().parents[1] / "scripts" / "sa" / "post_merge.py"
-spec = importlib.util.spec_from_file_location("post_merge", SOURCE)
-post_merge = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(post_merge)
+SKILL = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(SKILL / "scripts"))
+
+from sa import engine, post_merge  # noqa: E402
+
+TEMPLATE = SKILL.parent / "verification-setup" / "assets" / ".github" / "workflows" / "post-merge.yml"
 
 REPO = "o/r"
 
@@ -211,6 +215,26 @@ class Incident(Case):
     def test_what_is_no_incident_may_close(self) -> None:
         self.register()
         self.assertEqual((self.close(state="not_planned"), self.close("Install fails")), ("", ""))
+
+
+class Commands(Case):
+    """CI reaches all of this through one script, with the lines of the workflow template."""
+
+    def test_the_lines_of_the_template_reach_their_function(self) -> None:
+        text = re.sub(r"\\\n\s*", "", TEMPLATE.read_text(encoding="utf-8"))
+        lines = re.findall(r"verify_engine\.py (post-merge .*)$", text, re.M)
+        event = Path("../event.json").resolve()
+        event.write_text(json.dumps({"issue": {"number": 9}}), encoding="utf-8")
+        values = {"$GITHUB_SHA": self.sha, "$RUN_ID": "5", "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID": "https://run/5"}
+        reached = []
+        with mock.patch.dict(os.environ, {"GITHUB_REPOSITORY": REPO, "GITHUB_EVENT_PATH": str(event)}), \
+                mock.patch.object(post_merge, "watch", lambda *a: reached.append(("watch", *a)) or 0), \
+                mock.patch.object(post_merge, "anomaly", lambda *a: reached.append(("anomaly", *a)) or 1), \
+                mock.patch.object(post_merge, "incident_closed", lambda *a: reached.append(("incident", *a)) or 0):
+            codes = [engine.main([values.get(a, a) for a in shlex.split(line)]) for line in lines]
+        self.assertEqual(codes, [1, 0, 0])
+        self.assertEqual(reached, [("anomaly", REPO, self.sha, "the run of the real program failed", "https://run/5", "post-merge.yml"),
+                                   ("watch", REPO, "5", 300 * 60), ("incident", REPO, {"issue": {"number": 9}})])
 
 
 if __name__ == "__main__":

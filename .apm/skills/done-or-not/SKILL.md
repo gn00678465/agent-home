@@ -78,7 +78,7 @@ uv run <superagent-skill>/scripts/superagent.py board --project <path> --all --o
 - **同分鐘多版本保留與 PR 重驗重發**：
   - `.reports/history/` 不可覆寫既有版本；若同分鐘已有相同檔名，附加後綴（如 `-v2`、`-v3` 或秒數）保留全部歷史。
   - `.reports/latest-done.md` 以**直接覆寫複製**更新為最新一次通過驗證的版本（避免 Windows 符號連結權限問題）。
-  - 若 PR review 產生新 commit 並重新通過 **Verify Gate**，必須重新簽發一份新的 **Delivery Verdict**（新增歷史檔並更新 `latest-done.md`）。
+  - 若 PR review 產生新 commit 並重新通過 **Proof Gate**，必須重新簽發一份新的 **Delivery Verdict**（新增歷史檔並更新 `latest-done.md`）。
 
 ---
 

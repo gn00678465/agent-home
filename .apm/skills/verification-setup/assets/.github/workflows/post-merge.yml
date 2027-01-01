@@ -50,13 +50,21 @@ jobs:
         with:
           fetch-depth: 0
           ref: main
+      - name: Get the verification engine
+        uses: actions/checkout@v4
+        with:
+          repository: gn00678465/agent-home
+          ref: <填寫：agent-home 的完整 commit SHA>
+          path: .verify-engine
+          sparse-checkout: .apm/skills/superagent
+          persist-credentials: false
       - name: Record the incident and prepare the revert
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          python3 verification/post_merge.py anomaly --sha "$GITHUB_SHA" --reason "the run of the real program failed" \
+          python3 .verify-engine/.apm/skills/superagent/scripts/verify_engine.py post-merge anomaly --sha "$GITHUB_SHA" --reason "the run of the real program failed" \
             --url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" --workflow post-merge.yml
 
   ci-failed:
@@ -78,6 +86,14 @@ jobs:
         with:
           fetch-depth: 0
           ref: main
+      - name: Get the verification engine
+        uses: actions/checkout@v4
+        with:
+          repository: gn00678465/agent-home
+          ref: <填寫：agent-home 的完整 commit SHA>
+          path: .verify-engine
+          sparse-checkout: .apm/skills/superagent
+          persist-credentials: false
       - name: Run the failed jobs once more, then decide
         env:
           GH_TOKEN: ${{ github.token }}
@@ -85,7 +101,7 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          python3 verification/post_merge.py watch --run-id "$RUN_ID"
+          python3 .verify-engine/.apm/skills/superagent/scripts/verify_engine.py post-merge watch --run-id "$RUN_ID"
 
   incident-closed:
     if: github.event_name == 'issues' && startsWith(github.event.issue.title, '[Incident]')
@@ -96,7 +112,15 @@ jobs:
       issues: write
     steps:
       - uses: actions/checkout@v4
+      - name: Get the verification engine
+        uses: actions/checkout@v4
+        with:
+          repository: gn00678465/agent-home
+          ref: <填寫：agent-home 的完整 commit SHA>
+          path: .verify-engine
+          sparse-checkout: .apm/skills/superagent
+          persist-credentials: false
       - name: An incident needs a test and a class before it closes
         env:
           GH_TOKEN: ${{ github.token }}
-        run: python3 verification/post_merge.py incident-closed
+        run: python3 .verify-engine/.apm/skills/superagent/scripts/verify_engine.py post-merge incident-closed

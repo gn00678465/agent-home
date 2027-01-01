@@ -1,3 +1,5 @@
+"""After a merge: run failed jobs again, record an incident, prepare the revert. `verify_engine.py post-merge` runs it in CI."""
+
 from __future__ import annotations
 
 import argparse
@@ -9,6 +11,7 @@ import tempfile
 import time
 from typing import Any
 
+ABOUT = "What happens after a merge. It never merges."
 PREFIX = "[Incident]"
 POLL_SECONDS = 60
 
@@ -151,10 +154,9 @@ def incident_closed(repo: str, event: dict[str, Any]) -> int:
     return 0
 
 
-def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="What happens after a merge. It never merges.")
+def add_commands(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--repo", default=os.environ.get("GITHUB_REPOSITORY"), required="GITHUB_REPOSITORY" not in os.environ)
-    subs = parser.add_subparsers(dest="command", required=True)
+    subs = parser.add_subparsers(dest="event", required=True)
     sub = subs.add_parser("watch", help="Run the failed jobs of a run on main once more; handle a second failure as an anomaly.")
     sub.add_argument("--run-id", required=True)
     sub.add_argument("--limit-minutes", type=float, default=300)
@@ -164,14 +166,12 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_argument("--url", required=True)
     sub.add_argument("--workflow", required=True, help="the workflow file whose run must have passed on the commit before")
     subs.add_parser("incident-closed", help="Open a closed incident again while the register has no finished case for it.")
-    args = parser.parse_args(argv)
-    if args.command == "watch":
+
+
+def run_command(args: argparse.Namespace) -> int:
+    if args.event == "watch":
         return watch(args.repo, args.run_id, args.limit_minutes * 60)
-    if args.command == "anomaly":
+    if args.event == "anomaly":
         return anomaly(args.repo, args.sha, args.reason, args.url, args.workflow)
     with open(os.environ["GITHUB_EVENT_PATH"], encoding="utf-8") as event:
         return incident_closed(args.repo, json.load(event))
-
-
-if __name__ == "__main__":
-    sys.exit(main())

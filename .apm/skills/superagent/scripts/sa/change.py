@@ -1,4 +1,4 @@
-"""PROTOTYPE. What a change is: its files before and after, read from git, and which part of them is tests."""
+"""What a change is: its files before and after, read from git, and which part of them is tests."""
 
 from __future__ import annotations
 

@@ -1,58 +1,30 @@
 # 判斷測試被改弱的樣式
 
-檢查程式把測試檔切成一個個測試，比較每個測試改動前後的斷言和跳過標記各有幾行。`functions` 負責切開，第一個有內容的括號群組就是測試名稱。
+引擎把測試檔切成一個個測試，比較每個測試改動前後的斷言和跳過標記各有幾行。
 
-每一組都是起點。專案有自己的斷言函式時，加進 `assertions`。
+Preset 已經有 Go、Rust、Python 和 JavaScript／TypeScript 的樣式，見 [`presets/`](../../superagent/references/presets/)。專案寫的會加在 Preset 後面，不會取代它。
 
-## Go
+| 欄位 | 內容 |
+|---|---|
+| `tamper_test_files` | 哪些檔案是測試 |
+| `tamper_source_files` | 哪些檔案是程式碼。停用檢查的註解在這裡面找 |
+| `tamper_functions` | 測試從哪一行開始。第一個有內容的括號群組是測試名稱 |
+| `tamper_assertions` | 哪一行是斷言。少了就標出來 |
+| `tamper_skips` | 哪一行讓測試不執行。多了就標出來 |
+| `tamper_suppressions` | 哪一行停用檢查，或把真的東西換成假的。多了就標出來 |
+| `tamper_inline_tests` | 測試寫在原始碼裡時，那一段從哪裡開始。只適用大括號語言 |
 
-```json
-"tamper": {
-  "test_files": ["**/*_test.go", "**/testdata/**"],
-  "source_files": ["**/*.go"],
-  "functions": ["^func (?:\\([^)]*\\) )?(\\w+)[\\[(]"],
-  "assertions": ["\\b[tbf]\\.(?:Error|Errorf|Fatal|Fatalf|Fail|FailNow)\\(", "\\b(?:assert|require)\\.\\w+\\("],
-  "skips": ["\\b[tbf]\\.(?:Skip|Skipf|SkipNow)\\("],
-  "suppressions": ["//\\s*nolint", "//\\s*lint:ignore"]
-},
-"ran_nothing": "no tests to run|no test files",
-"ran_something": "^ok\\s+\\S+\\s+(?:[\\d.]+s|\\(cached\\))\\s*(?:coverage:.*)?$"
+專案有自己的斷言函式時，加進 `tamper_assertions`：
+
+```yaml
+tamper_assertions:
+  - '\bassertSameFile\('
 ```
 
-## JavaScript 和 TypeScript
-
-```json
-"tamper": {
-  "test_files": ["**/*.test.ts", "**/*.spec.ts", "**/*.test.tsx", "**/*.spec.tsx", "**/*.test.js", "**/*.spec.js"],
-  "source_files": ["**/*.ts", "**/*.tsx", "**/*.js", "**/*.jsx"],
-  "functions": ["^\\s*(?:it|test)(?:\\.\\w+)*\\(\\s*(?:'([^']+)'|\"([^\"]+)\"|`([^`]+)`)"],
-  "assertions": ["\\bexpect\\(", "\\bassert(?:\\.\\w+)?\\("],
-  "skips": ["\\b(?:it|test|describe)\\.(?:skip|only|todo|fixme)\\b", "\\bx(?:it|describe)\\("],
-  "suppressions": ["eslint-disable", "@ts-ignore", "@ts-expect-error", "@ts-nocheck", "biome-ignore", "oxlint-disable"]
-},
-"ran_nothing": "No test(?:s| files) found|no tests",
-"ran_something": "^\\s*Tests?:?\\s+.*\\b[1-9]\\d* passed"
-```
-
-`.only` 會讓其他測試不執行，所以算成跳過。路徑樣式不支援大括號，所以每個副檔名各寫一項。快照檔 `**/__snapshots__/**` 列進 `protected_tests`。
-
-## Python
-
-```json
-"tamper": {
-  "test_files": ["**/test_*.py", "**/*_test.py", "**/conftest.py"],
-  "source_files": ["**/*.py"],
-  "functions": ["^\\s*(?:async )?def (\\w+)\\("],
-  "assertions": ["^\\s*assert\\b", "\\bself\\.assert\\w+\\(", "\\bpytest\\.raises\\("],
-  "skips": ["@pytest\\.mark\\.(?:skip|skipif|xfail)", "\\bpytest\\.skip\\(", "@unittest\\.skip", "\\bself\\.skipTest\\("],
-  "suppressions": ["#\\s*type:\\s*ignore", "#\\s*noqa", "#\\s*pyright:\\s*ignore", "#\\s*nosec"]
-},
-"ran_nothing": "no tests ran|Ran 0 tests",
-"ran_something": "\\b[1-9]\\d* passed|^Ran [1-9]\\d* tests?"
-```
-
-裝飾器寫在函式上一行，會算進前一個測試。所以新增一個帶有跳過標記的測試，會標到它前面那個測試，寫理由即可通過。
+路徑樣式不支援大括號，所以每個副檔名各寫一項。
 
 ## 抓不到的情況
 
-斷言還在、期望值改錯時抓不到。重要的測試列進 `protected_tests`，或列進 `replay.json`，內容一改就會標出。
+- 斷言還在、期望值改錯。重要的測試列進 `protected_tests`，或登記到 `replay.json`，內容一改就會標出。
+- 刪掉一條有用的斷言，又補一條沒用的。
+- 測試改連假的資料庫或服務。跨模型檢查的說明有請檢查者看這件事。

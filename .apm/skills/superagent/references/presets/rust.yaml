@@ -1,4 +1,4 @@
-# PROTOTYPE. Cargo workspaces.
+# Cargo workspaces.
 fast_loop:
   - 'cargo check --workspace --all-targets'
   - 'if cargo clippy --version >/dev/null 2>&1; then cargo clippy --workspace --all-targets -- -D warnings; else echo "clippy is not installed; cargo check only"; fi'
@@ -15,6 +15,11 @@ high_risk_paths:
   - '**/credentials/**'
   - '**/secrets/**'
   - '**/migrations/**'
+# 移除公開函式或旗標也是高風險。括號裡抓到的是名稱，所以改說明文字或新增都不算。
+removed_lines:
+  - '^\s*pub (?:(?:async|const|unsafe) )*fn (\w+)'
+  - '\blong\s*=\s*"([\w-]+)"'
+  - '\bArg::new\("([\w-]+)"\)'
 tamper_test_files:
   - 'tests/**'
   - '**/tests/**'

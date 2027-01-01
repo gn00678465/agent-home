@@ -1,7 +1,7 @@
-"""PROTOTYPE. A project's VERIFY.yaml on top of a language preset, turned into the settings the engine reads.
+"""A project's VERIFY.yaml on top of a language preset, turned into the settings the engine reads.
 
 The parser takes only what references/verify-yaml.md writes: `key: value`, `key:` followed by `- item` lines, and in
-`contract_e2e` also `- run:` with `paths:`. Anything else is an error with its line number.
+`contract_e2e` and `removed_lines` also `- run:` or `- pattern:` with `paths:`. Anything else is an error with its line number.
 """
 
 from __future__ import annotations
@@ -18,11 +18,12 @@ PRESETS = Path(__file__).resolve().parents[2] / "references" / "presets"
 # What a file in the root says about the language. A lock file of bun tells its two presets apart.
 MARKERS = {"go.mod": "go", "Cargo.toml": "rust", "pyproject.toml": "python", "package.json": "ts-frontend"}
 COMMANDS = ("fast_loop", "contract_e2e", "robust")
-CONDITIONAL = {"contract_e2e"}
+# Lists whose items can be limited to some paths, and the key such an item starts with.
+CONDITIONAL = {"contract_e2e": "run", "removed_lines": "pattern"}
 # Files of the project whose text is added to the shared templates.
 EXTRAS = ("contract_extra", "probe_extra")
 TAMPER = ("test_files", "source_files", "functions", "assertions", "skips", "suppressions")
-LISTS = {*COMMANDS, "protected_tests", "high_risk_paths", "ci_jobs", *(f"tamper_{k}" for k in TAMPER)}
+LISTS = {*COMMANDS, "protected_tests", "high_risk_paths", "removed_lines", "ci_jobs", *(f"tamper_{k}" for k in TAMPER)}
 PATTERNS = ("ran_nothing", "ran_something", "did_not_build", "fix_commits", "tamper_inline_tests")
 VALUES = {"preset", "max_probe_rounds", "timeout_sec", "run_test", *PATTERNS, *EXTRAS}
 # Blocks of a brief that commands read; a project's own clauses may not bring a second one.
@@ -55,11 +56,11 @@ def scalar(text: str, where: str) -> str:
 def parse(text: str, source: str) -> dict[str, Any]:
     out: dict[str, Any] = {}
     key, column = None, None  # the list being filled, and the column of its dashes
-    entry: dict[str, Any] | None = None  # the conditional command being filled
+    entry: dict[str, Any] | None = None  # the item with paths being filled
 
     def finish() -> None:
         if entry and not entry["paths"]:
-            raise UsageError(f"{entry['where']}: a command with `run:` needs `paths:` and at least one `- path` under it")
+            raise UsageError(f"{entry['where']}: an item with `{CONDITIONAL[key]}:` needs `paths:` and at least one `- path` under it")
 
     for number, line in enumerate(text.replace("\r\n", "\n").split("\n"), 1):
         where = f"{source}:{number}"
@@ -79,17 +80,18 @@ def parse(text: str, source: str) -> dict[str, Any]:
             entry = None
             named = re.match(r"([A-Za-z_]\w*):(?:\s+(.*))?$", item.group(1))
             if named and key in CONDITIONAL:
-                if named.group(1) != "run":
-                    raise UsageError(f"{where}: unknown key {named.group(1)}; start a conditional command with `- run:`")
-                entry = {"run": scalar(named.group(2) or "", where), "paths": [], "open": False, "where": where}
-                if not entry["run"]:
-                    raise UsageError(f"{where}: `run:` has no command")
+                first = CONDITIONAL[key]
+                if named.group(1) != first:
+                    raise UsageError(f"{where}: unknown key {named.group(1)}; start an item with paths with `- {first}:`")
+                entry = {first: scalar(named.group(2) or "", where), "paths": [], "open": False, "where": where}
+                if not entry[first]:
+                    raise UsageError(f"{where}: `{first}:` has no value")
                 out[key].append(entry)
             else:
                 out[key].append(scalar(item.group(1), where))
         elif inner and entry and indent == column + 2:
             if inner.group(1) != "paths":
-                raise UsageError(f"{where}: unknown key {inner.group(1)}; a conditional command has `run:` and `paths:`")
+                raise UsageError(f"{where}: unknown key {inner.group(1)}; an item with paths has `{CONDITIONAL[key]}:` and `paths:`")
             if entry["open"]:
                 raise UsageError(f"{where}: paths is there twice")
             if inner.group(2) and not inner.group(2).startswith("#"):
@@ -114,7 +116,7 @@ def parse(text: str, source: str) -> dict[str, Any]:
             raise UsageError(f"{where}: cannot read {line.strip()!r}; write `key: value`, or `- item` under a key")
     finish()
     for name in CONDITIONAL & out.keys():
-        out[name] = [{"run": e["run"], "paths": e["paths"]} if isinstance(e, dict) else e for e in out[name]]
+        out[name] = [{CONDITIONAL[name]: e[CONDITIONAL[name]], "paths": e["paths"]} if isinstance(e, dict) else e for e in out[name]]
     return out
 
 
@@ -152,7 +154,7 @@ def split_clauses(text: str, source: str) -> tuple[str, str]:
 
 
 def settings(text: str | None, root_files: list[str], source: str) -> tuple[dict[str, Any], str]:
-    """Commands and high-risk paths of the project replace the preset's; protected tests and patterns are added to it."""
+    """Commands and what counts as high risk replace the preset's; protected tests and the patterns of weakened tests are added to it."""
     own = parse(text, source) if text is not None else {}
     preset = own.get("preset") or detect(root_files)
     path = PRESETS / f"{preset}.yaml"
@@ -160,7 +162,7 @@ def settings(text: str | None, root_files: list[str], source: str) -> tuple[dict
         raise UsageError(f"{source}: there is no preset {preset}; use one of {', '.join(sorted(p.stem for p in PRESETS.glob('*.yaml')))}")
     base = parse(path.read_text(encoding="utf-8"), path.name)
     merged: dict[str, Any] = {**base, **own}
-    for key in LISTS - set(COMMANDS) - {"high_risk_paths", "ci_jobs"}:
+    for key in LISTS - set(COMMANDS) - {"high_risk_paths", "removed_lines", "ci_jobs"}:
         merged[key] = list(dict.fromkeys([*base.get(key, []), *own.get(key, [])]))
     cfg = {
         "preset": preset, "timeout_sec": number(merged, "timeout_sec", 1800, source), "ci_jobs": merged.get("ci_jobs", []),
@@ -170,12 +172,13 @@ def settings(text: str | None, root_files: list[str], source: str) -> tuple[dict
         "robust": merged.get("robust", []),
         "protected_tests": [{"path": p, "why": "a protected test of this project"} for p in merged["protected_tests"]],
         "high_risk_paths": merged.get("high_risk_paths", []),
+        "removed_lines": [e if isinstance(e, dict) else {"pattern": e, "paths": []} for e in merged.get("removed_lines", [])],
         "own_paths": [*own.get("protected_tests", []), *own.get("high_risk_paths", []), *(own[k] for k in EXTRAS if own.get(k)),
-                      *(p for e in own.get("contract_e2e", []) if isinstance(e, dict) for p in e["paths"])],
+                      *(p for k in CONDITIONAL for e in own.get(k, []) if isinstance(e, dict) for p in e["paths"])],
         "tamper": {**{k: merged[f"tamper_{k}"] for k in TAMPER}, "inline_tests": merged.get("tamper_inline_tests", "")},
         **{k: merged.get(k, "") for k in ("run_test", *PATTERNS[:4], *EXTRAS)},
     }
-    for pattern in [p for k in TAMPER[2:] for p in cfg["tamper"][k]] + [merged.get(k, "") for k in PATTERNS]:
+    for pattern in [p for k in TAMPER[2:] for p in cfg["tamper"][k]] + [merged.get(k, "") for k in PATTERNS] + [e["pattern"] for e in cfg["removed_lines"]]:
         try:
             re.compile(pattern)
         except re.error as exc:
