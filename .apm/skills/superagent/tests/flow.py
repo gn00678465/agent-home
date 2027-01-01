@@ -22,6 +22,8 @@ CONFIG = {
              **{k: {"why": "no such surface", "none": True} for k in ("schema", "cross_module", "public_api", "core_ui")}},
 }
 
+SETTINGS_FILES = ("contract/keep.txt", "tests/keep.txt", "auth/keep.txt")
+
 
 def git(project: Path, *argv: str) -> str:
     return subprocess.run(["git", "-C", str(project), "-c", "user.name=t", "-c", "user.email=t@t", "-c", "core.autocrlf=false", *argv],
@@ -33,8 +35,12 @@ def install(project: Path, **config: Any) -> str:
     folder = project / "verification"
     shutil.copytree(ASSETS, folder, ignore=shutil.ignore_patterns("__pycache__"))
     (folder / "config.json").write_text(json.dumps({**CONFIG, **config}), encoding="utf-8")
+    # Every path the settings name has to exist, or the gate says the settings are out of date.
+    for name in SETTINGS_FILES:
+        (project / name).parent.mkdir(exist_ok=True)
+        (project / name).touch()
     git(project, "checkout", "-q", "-B", "main")
-    git(project, "add", "-A", "verification")
+    git(project, "add", "-A", "verification", *SETTINGS_FILES)
     git(project, "commit", "-q", "-m", "verification flow")
     return git(project, "rev-parse", "HEAD")
 
