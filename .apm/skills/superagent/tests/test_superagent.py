@@ -19,8 +19,9 @@ from typing import Iterator
 from unittest import mock
 
 SCRIPTS = Path(__file__).resolve().parent.parent / "scripts"
-sys.path.insert(0, str(SCRIPTS))
+sys.path[:0] = [str(SCRIPTS), str(Path(__file__).resolve().parent)]
 
+import flow  # noqa: E402
 from sa.adaptors import ADAPTORS, LaunchRequest, get_adaptor  # noqa: E402
 from sa.adaptors.hc_adaptor import HcAdaptor  # noqa: E402
 from sa.ade import ensure_watcher, is_router_live, notify, watcher_name  # noqa: E402
@@ -45,9 +46,8 @@ class Base(unittest.TestCase):
         self.home, self.proj = root / "home", root / "proj"
         self.home.mkdir()
         self.proj.mkdir()
-        for d in (self.home, self.proj):
-            subprocess.run(["git", "-C", str(d), "init", "-q"], check=True)
-        subprocess.run(["git", "-C", str(self.proj), "remote", "add", "origin", "git@github.com:own/demo.git"], check=True)
+        subprocess.run(["git", "-C", str(self.home), "init", "-q"], check=True)
+        flow.copy_demo(self.proj)
         self.env = {k: os.environ.pop(k, None) for k in ("SUPERAGENT_HOME", "HC_TERMINAL_ID", "ORCA_TERMINAL_HANDLE",
                                                              "ORCA_AGENT_SESSION_ID", "CLAUDE_CODE_SESSION_ID")}
         os.environ["SUPERAGENT_HOME"] = str(self.home)
@@ -75,12 +75,30 @@ class Base(unittest.TestCase):
         self.tmp.cleanup()
 
     def run_cli(self, *argv: str) -> int:
+        if argv[0] == "verify-gate" and "--commit" in argv and self.auto_proof:
+            self.prove(argv[argv.index("--stage") + 1], argv[argv.index("--commit") + 1])
         rc = main([argv[0], "--project", str(self.proj), *argv[1:]])
         if argv[0] == "stage-new" and rc == 0:
-            # The demo project has no CI, and the gate rejects a brief that leaves the skeleton's `ci` block empty.
-            brief = Repo(self.proj).stage_dir(argv[argv.index("--stage") + 1]) / "brief.md"
-            brief.write_text(brief.read_text(encoding="utf-8").replace("```ci\n```", "```ci\nnone: demo\n```"), encoding="utf-8")
+            flow.fill_contract(Repo(self.proj).stage_dir(argv[argv.index("--stage") + 1]) / "brief.md")
         return rc
+
+    def unlock_contract(self) -> None:
+        with self.repo.lock():
+            st = self.repo.load_state()
+            st["stages"]["s1"].pop("contract_sha256", None)
+            self.repo.save_state(st)
+
+    # The gate needs a proof of the commit; tests about something else get one without asking.
+    auto_proof = True
+
+    def prove(self, stage: str, commit: str) -> None:
+        repo = Repo(self.proj)
+        rec = repo.load_state()["stages"].get(stage)
+        sha = subprocess.run(["git", "-C", str(self.proj), "rev-parse", "-q", "--verify", f"{commit}^{{commit}}"],
+                             capture_output=True, text=True).stdout.strip()
+        if sha and rec and not rec.get("closed") and Path(rec["brief_path"]).is_file():
+            flow.lock_contract(repo, stage)
+            flow.give_proof(repo, stage, sha)
 
     def head_sha(self) -> str:
         """The project's HEAD, committing an empty one first if the repo has none; s1's base is HEAD, so the diff is empty."""
@@ -695,7 +713,7 @@ class Roles(Base):
         self.assertEqual(self.run_cli("set-role", "--stage", "s1", "--role", "perf-review", "--effort", "low"), 0)  # update keeps kind
         self.assertEqual(self.roles()["perf-review"]["cli"], "agy")
         self.assertNotIn("roles", self.repo.load_config())
-        self.assertEqual(self.run_cli("dispatch", "--stage", "s1", "--role", "perf-review", "--dry-run"), 0)
+        self.assertEqual(self.run_cli("dispatch", "--stage", "s1", "--role", "perf-review", "--dry-run", "--brief", str(self.repo.stage_dir("s1") / "brief.md")), 0)
         # Another stage does not borrow s1's role: it has to be confirmed again there.
         self.run_cli("stage-new", "--stage", "s2", "--goal", "g", "--base", "HEAD")
         out = Path(self.tmp.name) / "d.json"
@@ -968,7 +986,7 @@ class Orca(Base):
         self.assertEqual((w["backend_ref"], w["workdir"]), ("ctx_3f7057003a90", str(Path("/home/u/orca/workspaces/demo/sa-wt-probe"))))
 
 
-class RulingsAndObjections(Base):
+class Rulings(Base):
     def gate(self, report: Path, marker: str = "IMPL DONE", *extra: str) -> tuple[int, dict]:
         out = Path(self.tmp.name) / "gate.json"
         out.unlink(missing_ok=True)
@@ -991,7 +1009,7 @@ class RulingsAndObjections(Base):
             ["git", "-C", str(self.proj), "rev-parse", "HEAD"], check=True, capture_output=True, text=True
         ).stdout.strip()
 
-    def test_next_round_posts_ruling_and_dispatch_injects_into_review_prompt(self) -> None:
+    def test_next_round_posts_ruling_and_dispatch_injects_it_into_the_fix_prompt(self) -> None:
         self.add_worker("active-w")
         self.add_worker("ready-w")
         with self.repo.lock():
@@ -1010,96 +1028,18 @@ class RulingsAndObjections(Base):
         self.assertEqual(post["to"], ["active-w"])
         self.assertEqual(self.repo.load_members()["workers"]["ready-w"]["status"], "ready")
 
-        self.run_cli("set-role", "--stage", "s1", "--role", "rev", "--kind", "review", "--ade", "hc", "--confirm")
+        self.run_cli("set-role", "--stage", "s1", "--role", "fix", "--kind", "write", "--ade", "hc", "--confirm")
         dout = Path(self.tmp.name) / "d.json"
-        self.assertEqual(self.run_cli("dispatch", "--stage", "s1", "--role", "rev", "--dry-run", "--output", str(dout)), 0)
+        self.assertEqual(self.run_cli("dispatch", "--stage", "s1", "--role", "fix", "--dry-run", "--output", str(dout)), 0)
         d = json.loads(dout.read_text(encoding="utf-8"))
         self.assertIn(str(ruling_path.resolve()), d["instructions"])
-        self.assertIn("只有新證據足以推翻原裁定時", d["instructions"])
-        self.assertNotIn("逐條核對", d["instructions"])
-        self.assertIn("--kind objection", d["instructions"])
+        self.assertIn("--kind ask", d["instructions"])
 
-    def test_objection_blocks_gate_until_reply_to_and_escalation_requires_owner_ack(self) -> None:
-        self.add_worker("w1")
-        self.add_worker("w2")
-        report = self.repo.stage_dir("s1") / "report.md"
-        report.write_text("ok\nIMPL DONE\n")
-        (self.repo.stage_dir("s1") / "logs" / "test.log").write_text("ok\nexit=0\n")
-
-        # Coordinator posts a ruling (#1), w1 asks an unrelated question (#2), w1 objects to #1 (#3).
-        r_res = post_message(self.repo, "router", ["w1"], "ruling", "駁回 P2", stage="s1", push=False)
-        rseq = r_res["post"]["seq"]
-        ask_res = post_message(self.repo, "w1", ["router"], "ask", "路徑?", push=False)
-        obj_res = post_message(self.repo, "w1", ["router"], "objection", "P2 成立", reply_to=rseq, push=False)
-        oseq = obj_res["post"]["seq"]
-
-        # Answering the unrelated ask must NOT resolve the objection.
-        post_message(self.repo, "router", ["w1"], "answer", "用絕對路徑", reply_to=ask_res["post"]["seq"], push=False)
-        code, res = self.gate(report)
-        self.assertEqual(code, 1)
-        self.assertFalse(self.check_by_name(res, "unresolved_objections")["pass"])
-
-        # Coordinator resolves first-level objection with --reply-to oseq.
-        ans_out = Path(self.tmp.name) / "ans.json"
-        self.assertEqual(
-            self.run_cli("post", "--as", "router", "--to", "w1", "--kind", "answer", "--reply-to", str(oseq),
-                         "--text", "維持原判：已核對", "--no-push", "--output", str(ans_out)),
-            0,
-        )
-        ans_seq = json.loads(ans_out.read_text(encoding="utf-8"))["post"]["seq"]
-        code, res = self.gate(report)
-        self.assertEqual(code, 0)
-
-        # Re-objection (replying to Coordinator's answer) escalates: Coordinator cannot self-close without --owner-ack.
-        reobj_res = post_message(self.repo, "w1", ["router"], "objection", "再異議：仍會失效", reply_to=ans_seq, push=False)
-        reseq = reobj_res["post"]["seq"]
-        err_out = Path(self.tmp.name) / "err.json"
-        self.assertEqual(
-            self.run_cli("post", "--as", "router", "--to", "w1", "--kind", "answer", "--reply-to", str(reseq),
-                         "--text", "我還是不同意", "--no-push", "--output", str(err_out)),
-            2,
-        )
-        self.assertEqual(json.loads(err_out.read_text(encoding="utf-8"))["error_code"], "ESCALATION_REQUIRED")
-        code, res = self.gate(report)
-        self.assertEqual(code, 1)
-        self.assertTrue(self.check_by_name(res, "unresolved_objections")["unresolved"][0]["requires_owner_ack"])
-
-        # Owner ruling unlocks the re-objection.
-        self.assertEqual(
-            self.run_cli("post", "--as", "router", "--to", "w1", "--kind", "ruling", "--reply-to", str(reseq),
-                         "--owner-ack", "Owner 裁定改用 monotonic clock", "--text", "依 Owner 裁定採納", "--no-push"),
-            0,
-        )
-        code, _ = self.gate(report)
-        self.assertEqual(code, 0)
-
-        # Multi-worker objection on a new ruling (#R2): 2 distinct workers objecting requires --owner-ack.
-        r2_seq = post_message(self.repo, "router", ["w1", "w2"], "ruling", "跳過驗證", stage="s1", push=False)["post"]["seq"]
-        o1 = post_message(self.repo, "w1", ["router"], "objection", "不安全", reply_to=r2_seq, push=False)["post"]["seq"]
-        post_message(self.repo, "w2", ["router"], "objection", "我也不贊成", reply_to=r2_seq, push=False)
-        self.assertEqual(
-            self.run_cli("post", "--as", "router", "--to", "w1", "--kind", "answer", "--reply-to", str(o1),
-                         "--text", "照做", "--no-push"),
-            2,
-        )
-        # One Owner ruling targeting the shared ruling r2_seq resolves both workers' objections.
-        self.assertEqual(
-            self.run_cli("post", "--as", "router", "--to", "w1,w2", "--kind", "ruling", "--reply-to", str(r2_seq),
-                         "--owner-ack", "Owner 裁定保留驗證", "--text", "保留驗證", "--no-push"),
-            0,
-        )
-        code, _ = self.gate(report)
-        self.assertEqual(code, 0)
-
-    def test_reset_stage_and_owner_ack_isolate_attempts(self) -> None:
+    def test_reset_stage_keeps_counting_attempts(self) -> None:
         self.add_worker("w1")
         report = self.repo.stage_dir("s1") / "report.md"
         report.write_text("ok\nIMPL DONE\n")
         (self.repo.stage_dir("s1") / "logs" / "test.log").write_text("ok\nexit=0\n")
-        post_message(self.repo, "w1", ["router"], "objection", "舊 attempt 的異議", push=False)
-        self.assertEqual(self.gate(report)[0], 1)
-
-        # Resetting increments attempt to 2; old attempt's objection must not block attempt 2.
         self.assertEqual(self.run_cli("reset-stage", "--stage", "s1", "--reason", "brief gap"), 0)
         self.assertEqual(self.repo.load_state()["stages"]["s1"]["attempt"], 2)
         (self.repo.stage_dir("s1") / "logs" / "test.log").write_text("ok\nexit=0\n")
@@ -1113,207 +1053,6 @@ class RulingsAndObjections(Base):
         self.assertEqual((st["reset_count"], st["attempt"]), (0, 4))
         (self.repo.stage_dir("s1") / "logs" / "test.log").write_text("ok\nexit=0\n")
         self.assertEqual(self.gate(report)[0], 0)
-
-    def test_fail_to_pass_ruling_reactivates_reviewer_and_guards_merge(self) -> None:
-        sha = self.make_commit()
-        self.run_cli("set-role", "--stage", "s1", "--role", "rev", "--kind", "review", "--ade", "hc", "--confirm")
-        self.add_worker("rev-s1", ade="hc", marker="VERDICT: PASS|VERDICT: FAIL")
-        with self.repo.lock():
-            m = self.repo.load_members()
-            m["workers"]["rev-s1"].update(kind="review", round=1, attempt=1)
-            self.repo.save_members(m)
-        rev_report = Path(self.repo.load_members()["workers"]["rev-s1"]["report_path"])
-        rev_report.write_text("P2 issue\nVERDICT: FAIL\n")
-        self.assertEqual(
-            self.run_cli("post", "--as", "rev-s1", "--to", "router", "--kind", "done", "--file", str(rev_report), "--no-push"),
-            0,
-        )
-        self.assertEqual(self.repo.load_members()["workers"]["rev-s1"]["status"], "ready")
-
-        impl_report = self.repo.stage_dir("s1") / "report-impl.md"
-        impl_report.write_text("done\nIMPL DONE\n")
-        (self.repo.stage_dir("s1") / "logs" / "test.log").write_text("ok\nexit=0\n")
-
-        # Checking the review report itself without --commit must pass (not blocked by unaddressed_fail_reviews).
-        code, _ = self.gate(rev_report, "VERDICT: PASS|VERDICT: FAIL", "--allow-empty-logs")
-        self.assertEqual(code, 0)
-
-        # Merge gate (--commit) fails when a current-round FAIL review has no ruling.
-        code, res = self.gate(impl_report, "IMPL DONE", "--commit", sha)
-        self.assertEqual(code, 1)
-        self.assertFalse(self.check_by_name(res, "unaddressed_fail_reviews")["pass"])
-
-        # Coordinator sends targeted ruling to ready reviewer -> reactivates it and blocks gate on pending_ruling_acks.
-        rout = Path(self.tmp.name) / "r.json"
-        self.assertEqual(
-            self.run_cli("post", "--as", "router", "--to", "rev-s1", "--kind", "ruling",
-                         "--text", "核對後 P2 不成立", "--no-push", "--output", str(rout)),
-            0,
-        )
-        rseq = json.loads(rout.read_text(encoding="utf-8"))["post"]["seq"]
-        self.assertEqual(self.repo.load_members()["workers"]["rev-s1"]["status"], "active")
-        code, res = self.gate(impl_report, "IMPL DONE", "--commit", sha)
-        self.assertEqual(code, 1)
-        self.assertTrue(self.check_by_name(res, "unaddressed_fail_reviews")["pass"])
-        self.assertFalse(self.check_by_name(res, "pending_ruling_acks")["pass"])
-
-        # Stop hook blocks rev-s1 first to read, then to ack or object.
-        with self.repo.lock():
-            self.assertIn("read", stop_decision(self.repo, "rev-s1") or "")
-        self.run_cli("read", "--as", "rev-s1")
-        with self.repo.lock():
-            reason = stop_decision(self.repo, "rev-s1") or ""
-            self.assertIn(f"--reply-to {rseq}", reason)
-
-        # Reviewer confirms ruling -> status returns to ready and merge verify-gate passes.
-        self.assertEqual(
-            self.run_cli("post", "--as", "rev-s1", "--to", "router", "--kind", "note",
-                         "--reply-to", str(rseq), "--text", "同意裁定", "--no-push"),
-            0,
-        )
-        self.assertEqual(self.repo.load_members()["workers"]["rev-s1"]["status"], "ready")
-        code, _ = self.gate(impl_report, "IMPL DONE", "--commit", sha)
-        self.assertEqual(code, 0)
-
-    def test_unpushable_native_reviewer_ack_warns_and_unlocks_with_owner_ack(self) -> None:
-        self.add_worker("rev-nat", ade="native", marker="VERDICT: PASS|VERDICT: FAIL")
-        with self.repo.lock():
-            m = self.repo.load_members()
-            m["workers"]["rev-nat"].update(status="ready", kind="review", done_seq=1)
-            self.repo.save_members(m)
-        rout = Path(self.tmp.name) / "rn.json"
-        self.assertEqual(
-            self.run_cli("post", "--as", "router", "--to", "rev-nat", "--kind", "ruling",
-                         "--text", "駁回 P2", "--no-push", "--output", str(rout)),
-            0,
-        )
-        rpayload = json.loads(rout.read_text(encoding="utf-8"))
-        self.assertEqual(rpayload["unpushable_ack_workers"], ["rev-nat"])
-        rseq = rpayload["post"]["seq"]
-        report = self.repo.stage_dir("s1") / "report.md"
-        report.write_text("ok\nIMPL DONE\n")
-        (self.repo.stage_dir("s1") / "logs" / "test.log").write_text("ok\nexit=0\n")
-        self.assertEqual(self.gate(report)[0], 1)
-        self.assertEqual(
-            self.run_cli("post", "--as", "router", "--to", "rev-nat", "--kind", "ruling",
-                         "--reply-to", str(rseq), "--owner-ack", "Owner 確認可合併", "--no-push"),
-            0,
-        )
-        self.assertEqual(self.gate(report)[0], 0)
-
-    def test_watch_skips_marker_on_reactivated_reviewer_and_all_ruling_skips_ready(self) -> None:
-        self.add_worker("rev-s1", ade="hc", marker="VERDICT: PASS|VERDICT: FAIL")
-        self.add_worker("impl-s1", ade="hc", marker="IMPL DONE")
-        with self.repo.lock():
-            m = self.repo.load_members()
-            m["workers"]["rev-s1"].update(kind="review", round=1, attempt=1)
-            m["workers"]["impl-s1"].update(status="ready", done_seq=1)
-            self.repo.save_members(m)
-        rev_report = Path(self.repo.load_members()["workers"]["rev-s1"]["report_path"])
-        rev_report.write_text("P2\nVERDICT: FAIL\n")
-        self.assertEqual(
-            self.run_cli("post", "--as", "rev-s1", "--to", "router", "--kind", "done", "--file", str(rev_report), "--no-push"),
-            0,
-        )
-
-        # Broadcast ruling (--to all) must not wake up already-ready workers or add require_ack_from.
-        self.assertEqual(
-            self.run_cli("post", "--as", "router", "--to", "all", "--stage", "s1", "--kind", "ruling",
-                         "--text", "設計補充", "--no-push"),
-            0,
-        )
-        bcast = self.repo.read_board()[-1]
-        self.assertEqual(bcast["to"], [])
-        self.assertNotIn("require_ack_from", bcast)
-        self.assertEqual(self.repo.load_members()["workers"]["impl-s1"]["status"], "ready")
-
-        # Targeted ruling reactivates rev-s1; watch_tick must NOT misread the old report marker as MARKER_WITHOUT_POST.
-        self.assertEqual(
-            self.run_cli("post", "--as", "router", "--to", "rev-s1", "--kind", "ruling", "--text", "駁回 P2", "--no-push"),
-            0,
-        )
-        events = self.tick("2026-01-01T00:00:00Z", {"rev-s1": {"agent_status": "working", "screen_text": "reading"}})["events"]
-        self.assertNotIn("MARKER_WITHOUT_POST", [e["event"] for e in events])
-        self.assertEqual(self.repo.load_members()["workers"]["rev-s1"]["status"], "active")
-
-        # Closing a FAIL reviewer cannot bypass pending_ruling_acks.
-        self.add_worker("rev-closed", ade="hc", marker="VERDICT: PASS|VERDICT: FAIL")
-        with self.repo.lock():
-            m = self.repo.load_members()
-            m["workers"]["rev-closed"].update(kind="review", status="closed", done_seq=1)
-            self.repo.save_members(m)
-        cout = Path(self.tmp.name) / "rc.json"
-        self.assertEqual(
-            self.run_cli("post", "--as", "router", "--to", "rev-closed", "--kind", "ruling",
-                         "--text", "駁回", "--no-push", "--output", str(cout)),
-            0,
-        )
-        cp = json.loads(cout.read_text(encoding="utf-8"))
-        self.assertEqual(cp["post"]["require_ack_from"], ["rev-closed"])
-        self.assertEqual(cp["unpushable_ack_workers"], ["rev-closed"])
-
-    def test_first_objection_to_ask_answer_is_not_re_objection(self) -> None:
-        self.add_worker("w1")
-        ask_seq = post_message(self.repo, "w1", ["router"], "ask", "要用 A 還是 B？", push=False)["post"]["seq"]
-        ans_seq = post_message(self.repo, "router", ["w1"], "answer", "用 A", reply_to=ask_seq, push=False)["post"]["seq"]
-        obj_seq = post_message(self.repo, "w1", ["router"], "objection", "A 會破壞既有契約", reply_to=ans_seq, push=False)["post"]["seq"]
-
-        # First objection against a normal ask-answer must be resolvable by Coordinator without --owner-ack.
-        ans2_out = Path(self.tmp.name) / "ans2.json"
-        self.assertEqual(
-            self.run_cli("post", "--as", "router", "--to", "w1", "--kind", "answer",
-                         "--reply-to", str(obj_seq), "--text", "已核對，維持 A 並補遷移", "--no-push", "--output", str(ans2_out)),
-            0,
-        )
-        ans2_seq = json.loads(ans2_out.read_text(encoding="utf-8"))["post"]["seq"]
-
-        # Only objecting again to Coordinator's answer-to-objection escalates as re_objection.
-        reobj_seq = post_message(self.repo, "w1", ["router"], "objection", "再異議", reply_to=ans2_seq, push=False)["post"]["seq"]
-        self.assertEqual(
-            self.run_cli("post", "--as", "router", "--to", "w1", "--kind", "answer",
-                         "--reply-to", str(reobj_seq), "--text", "維持原判", "--no-push"),
-            2,
-        )
-
-    def test_unrelated_owner_ack_ruling_does_not_clear_fail_review(self) -> None:
-        sha = self.make_commit()
-        self.add_worker("impl-s1", ade="hc", marker="IMPL DONE")
-        self.add_worker("rev-s1", ade="hc", marker="VERDICT: PASS|VERDICT: FAIL")
-        with self.repo.lock():
-            m = self.repo.load_members()
-            m["workers"]["rev-s1"].update(kind="review", round=1, attempt=1)
-            self.repo.save_members(m)
-        rev_report = Path(self.repo.load_members()["workers"]["rev-s1"]["report_path"])
-        rev_report.write_text("P1 issue\nVERDICT: FAIL\n")
-        self.assertEqual(
-            self.run_cli("post", "--as", "rev-s1", "--to", "router", "--kind", "done", "--file", str(rev_report), "--no-push"),
-            0,
-        )
-        rev_done_seq = self.repo.load_members()["workers"]["rev-s1"]["done_seq"]
-
-        impl_report = self.repo.stage_dir("s1") / "report-impl.md"
-        impl_report.write_text("ok\nIMPL DONE\n")
-        (self.repo.stage_dir("s1") / "logs" / "test.log").write_text("ok\nexit=0\n")
-
-        # An unrelated owner_ack ruling sent to impl-s1 must NOT clear rev-s1's FAIL review.
-        self.assertEqual(
-            self.run_cli("post", "--as", "router", "--to", "impl-s1", "--kind", "ruling",
-                         "--owner-ack", "Owner: 無關裁定", "--no-push"),
-            0,
-        )
-        code, res = self.gate(impl_report, "IMPL DONE", "--commit", sha)
-        self.assertEqual(code, 1)
-        self.assertFalse(self.check_by_name(res, "unaddressed_fail_reviews")["pass"])
-
-        # An owner_ack ruling explicitly replying to rev-s1's done (or targeting rev-s1) DOES address it.
-        self.assertEqual(
-            self.run_cli("post", "--as", "router", "--to", "rev-s1", "--kind", "ruling",
-                         "--reply-to", str(rev_done_seq), "--owner-ack", "Owner: 接受已知限制可合併", "--no-push"),
-            0,
-        )
-        code, res = self.gate(impl_report, "IMPL DONE", "--commit", sha)
-        self.assertEqual(code, 0)
-        self.assertTrue(self.check_by_name(res, "unaddressed_fail_reviews")["pass"])
 
 
 class LocalDoneCheck(Base):
@@ -1841,11 +1580,11 @@ class BoardView(Base):
 
     def test_counts_detail_and_archive_listing(self) -> None:
         self.add_worker("w1")
-        post_message(self.repo, "w1", ["router"], "objection", "不同意", push=False)
+        post_message(self.repo, "w1", ["router"], "ask", "不同意", push=False)
         self.run_cli("set-role", "--stage", "s1", "--role", "impl", "--kind", "write", "--confirm")
         b = self.board("--stage", "s1")
         r = b["stages"][0]
-        self.assertEqual((b["board_head"], b["router_unread"], r["unresolved_objections"], r["pending_ruling_acks"]), (1, [1], 1, 0))
+        self.assertEqual((b["board_head"], b["router_unread"], r["cross_model_checks"]), (1, [1], 0))
         self.assertEqual([w["id"] for w in b["stage_detail"]["workers"]], ["w1"])
         self.assertIn("impl", b["stage_detail"]["roles"])
         self.assertNotIn("archived", b)
@@ -1872,8 +1611,11 @@ class BoardView(Base):
         self.assertEqual(self.row()["status"], "idle")  # the pass belongs to attempt 1
         self.pass_gate()
         self.assertEqual(self.row()["status"], "closable")
-        self.run_cli("stage-new", "--stage", "s1", "--goal", "g2", "--base", "HEAD", "--force")
-        self.assertEqual(self.row()["status"], "idle")  # a rewritten brief needs a new gate
+        # Work has started on this contract, so --force may not swap it for another.
+        self.assertEqual(self.run_cli("stage-new", "--stage", "s1", "--goal", "g2", "--base", "HEAD", "--force"), 1)
+        self.assertEqual(self.row()["status"], "closable")
+        self.assertEqual(self.run_cli("stage-new", "--stage", "s1", "--goal", "g", "--base", "HEAD"), 0)
+        self.assertEqual(self.row()["status"], "idle")
 
 
 class GateChecks(Base):
@@ -2068,6 +1810,7 @@ class GateChecks(Base):
 
         def rebuild(*a: object, **kw: object) -> dict:
             result = check_scope(*a, **kw)
+            self.unlock_contract()
             self.assertEqual(self.run_cli("stage-new", "--stage", "s1", "--goal", "g2", "--base", self.base, "--force"), 0)
             return result
 
@@ -2165,21 +1908,6 @@ class StageClose(Base):
         self.assertEqual((code, res["error_code"], res["live_workers"]), (1, "STAGE_NOT_CLOSABLE", ["w1", "w2"]))
         self.assertFalse(self.repo.archive_dir("s1").exists())
         self.assertEqual(self.snapshot(), before)
-
-    def test_objection_and_pending_ack_block_even_with_owner_ack(self) -> None:
-        self.add_worker("w1")
-        self.set_worker("w1", status="closed")
-        oseq = post_message(self.repo, "w1", ["router"], "objection", "不同意", stage="s1", push=False)["post"]["seq"]
-        before = self.snapshot()
-        self.assertEqual(self.close("--owner-ack", "close")[0], 1)
-        self.assertEqual(self.snapshot(), before)
-        post_message(self.repo, "router", ["w1"], "answer", "已核對", reply_to=oseq, push=False)
-        rseq = post_message(self.repo, "router", ["w1"], "ruling", "駁回", stage="s1", push=False)["post"]["seq"]
-        code, res = self.close("--owner-ack", "close")
-        self.assertEqual((code, res["pending_ruling_acks"]), (1, [{"ruling_seq": rseq, "worker_id": "w1"}]))
-        self.assertFalse(self.repo.archive_dir("s1").exists())
-        post_message(self.repo, "router", ["w1"], "ruling", "Owner 已裁定", reply_to=rseq, owner_ack="ok", push=False)
-        self.assertEqual(self.close("--owner-ack", "close")[0], 0)
 
     def test_gate_must_pass_unless_owner_ack_or_stopped(self) -> None:
         self.assertEqual(self.close()[0], 1)  # no gate yet
@@ -2442,6 +2170,7 @@ class StageCloseInterrupted(Base):
         # N2: k=1 crashed before the decision, so nothing was written and s1 is still open.
         self.assertEqual(self.close(k=1)[0], 1)
         self.assertFalse(self.repo.archive_dir("s1").exists())
+        self.unlock_contract()
         self.assertEqual(self.run_cli("stage-new", "--stage", "s1", "--goal", "again", "--base", "HEAD", "--force"), 0)
         self.assertEqual(self.repo.load_state()["stages"]["s1"]["goal"], "again")
 
@@ -2499,9 +2228,9 @@ class StageCloseInterrupted(Base):
                      ("set-role", "--stage", "s1", "--role", "impl", "--model", "m2"),
                      ("dispatch", "--stage", "s1", "--role", "impl", "--name", "late"),
                      ("close-worker", "--worker", "late", "--skip-backend"),
-                     ("stage-new", "--stage", "s1", "--goal", "g", "--base", "HEAD", "--force")):
+                     ("stage-new", "--stage", "s1", "--goal", "g", "--base", "HEAD")):
             self.assertEqual((argv[0], self.cli(*argv)[0]), (argv[0], 0))
-        self.assertEqual(self.gate(), 0)  # stage-new --force voided the earlier pass
+        self.assertEqual(self.gate(), 0)  # stage-new voided the earlier pass
         self.assertEqual(self.close()[0], 0)
         self.assertEqual(json.loads((adir / "stage.json").read_text(encoding="utf-8"))["stage"], "s1")
 
@@ -2730,14 +2459,6 @@ class Overview(Base):
         self.edit_stage(status="round_limit")
         self.assertEqual(self.row()["light"], "stuck")
         self.edit_stage(status="halted:owner_required")
-        self.assertEqual(self.row()["light"], "owner")
-
-    def test_escalated_objection_waits_for_the_owner(self) -> None:
-        for wid in ("w1", "w2"):
-            self.add_worker(wid)
-        ruling = post_message(self.repo, "router", ["w1", "w2"], "ruling", "r", push=False)["post"]["seq"]
-        for wid in ("w1", "w2"):
-            post_message(self.repo, wid, ["router"], "objection", "no", reply_to=ruling, push=False)
         self.assertEqual(self.row()["light"], "owner")
 
     def test_the_most_urgent_stage_is_shown(self) -> None:

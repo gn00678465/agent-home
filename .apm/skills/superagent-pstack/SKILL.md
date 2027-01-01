@@ -47,12 +47,13 @@ disable-model-invocation: true
 | 畫面不能變的遷移或重構 | **Parallel Coverage**：每個元件各開一個 stage，共用元件先完成 | `poteto-mode/SKILL.md`、`poteto-mode/worker.md`、`poteto-mode/playbooks/visual-parity.md` |
 | 效能調校 | 單一 stage | `poteto-mode/SKILL.md`、`poteto-mode/worker.md`、`poteto-mode/playbooks/perf-issue.md`、`benchmark-checklist/SKILL.md` |
 | 高不確定性／架構選型 | **Arena**：每個候選各開一個獨立 stage（避免失敗日誌互擋 `verify-gate`），Coordinator 評比後擇優融合 | 各候選讀 `poteto-mode/playbooks/prototype.md`（或 `feature.md`） |
-| 跨模型獨立審查 | **Gauntlet**：實作完成後，同 stage 平行派 1–2 個 `review` role | `interrogate/SKILL.md`、`blast-radius/SKILL.md`（效能加 `benchmark-checklist/SKILL.md`；純文件／規則加 `no-prose/SKILL.md`） |
+
+跨模型檢查不選拓樸：它只在高風險時由 `verify-gate` 要求，做法見第 4 節。
 
 ## 2. 薄 Brief 合約、角色設定與隔離派工
 
-- **預設跳過「專派 member 寫 brief → 審 brief」**：一般 stage 由 Coordinator 執行 `stage-new --stage <s> --goal <g>`（Owner 會在真實環境看到結果時加 `--user-visible`，事後才發現就跑 `mark-user-visible --stage <s>`）後，直接寫完 10–15 行薄合約 `stages/<stage>/brief.md` 即 `dispatch` 開工（僅高風險大重構才前置審 brief）。**不可手改 `<worker>.prompt.md`**，`dispatch` 會自動生成並覆寫它。
-- **薄 `brief.md` 範本（只寫合約，不寫實作步驟）**：
+- **預設跳過「專派 member 寫 brief → 審 brief」**：目標專案要先裝好驗證流程，沒有時 `stage-new` 會停下，用 `verification-setup` 安裝。一般 stage 由 Coordinator 執行 `stage-new --stage <s> --goal <g>`（Owner 會在真實環境看到結果時加 `--user-visible`，事後才發現就跑 `mark-user-visible --stage <s>`）後，直接填完 `stages/<stage>/brief.md` 即 `dispatch` 開工（僅高風險大重構才前置審 brief）。**不可手改 `<worker>.prompt.md`**，`dispatch` 會自動生成並覆寫它。
+- **薄 `brief.md` 範本（只寫合約，不寫實作步驟）**：`stage-new` 已產生 `## Proof Contract`，逐格填完並保留原樣，其餘照下面補：
 
 ````markdown
 # <stage> 合約
@@ -64,6 +65,10 @@ disable-model-invocation: true
 test/**
 ```
 
+## Proof Contract
+<保留 stage-new 從專案帶入的內容並填完：輸入、輸出、邊界、具體例子、proof-commands、risk、protected-tests。沒填完就派不出實作者；開工後要改須 Owner 同意>
+
+## 其他條件
 - CI 負責的檢查：`verify-gate --commit` 查同一個 commit 的 CI，下面的 job 都要成功（專案沒有 CI 才寫 `none: <理由>`）。怎麼選見 `superagent/SKILL.md` §2。
 
 ```ci
@@ -78,17 +83,18 @@ test/**
 
 - User-Visible Acceptance（僅 `--user-visible` 階段）：Member 可協助部署與真實環境截圖並回報 Coordinator；由 Coordinator 核對 `served_commit` 後依 `superagent/SKILL.md` §5 寫入 `stages/<stage>/acceptance.json`。
 - 禁止與紅線：不合併 main、不 force push、不跨範圍改檔、不碰資料庫遷移或對外發佈
-- 驗收指令（必過 exit=0）：`<這次改到的測試，以及 CI 沒有的檢查>`。CI 會跑的整套檢查不在本機重跑；重的指令用 `superagent.py heavy --project <專案> -- <指令>` 執行。輸出寫到 <logs 絕對路徑> 下的 `.log`，每份最後一行單獨寫 `exit=<結束碼>`；第 n 輪修正的檔名加 `r<n>_` 前綴。
+- 自己證明：驗收指令寫在 `proof-commands`，只列這次改到的測試和 CI 沒有的檢查，2 分鐘內跑完。提交後執行 prompt 裡的 `verify-proof` 指令，修到通過。另外跑的重指令用 `superagent.py heavy --project <專案> -- <指令>` 執行；要留日誌就寫到 <logs 絕對路徑> 下的 `.log`，最後一行單獨寫 `exit=<結束碼>`，第 n 輪的檔名加 `r<n>_` 前綴。
+- 既有測試：不刪斷言、不加跳過或停用檢查的標記、不動 `protected-tests`。真的要改，在 commit 訊息寫 `Test-Change-Reason: <路徑> -- <理由>`。
 - pstack 讀取：全部 pstack skill 設為 disable-model-invocation: true，勿等自動觸發。開工前先定位本機最新版 pstack 根目錄（優先選含 `skills/poteto-mode/worker.md` 的版本，如 `~/.codex/plugins/cache/...` 或 `~/.claude/plugins/cache/...`），直接 Read 以下檔案：<依第 1 節填入清單>（TS 檔補讀 `typescript-best-practices/SKILL.md`）。找不到則依本合約執行並在報告註明 `pstack: unavailable`。
 - Member 邊界：
   1. 禁用 `pstack` 內的 `swarm`、`autonomous-run`（`/loop`）、`opening-a-pr`、`shipping` 與 `pull-request`；禁止透過 `hc`／Orca 派工或另建 worktree。
   2. 僅在指定 skill 明確要求時（如 `no-comments`、`interrogate`）可使用 harness 內建 subagent，但不得修改 worktree 以外檔案，且 `post --kind done` 前須全部結束。
-  3. 實作收尾前套用 `no-comments/SKILL.md`、`unslop/SKILL.md` 與 `show-me-your-work/SKILL.md` 實測紀錄，結尾寫出報告（末行 `DONE_<STAGE_ID>`）並 `post --kind done`。`show-me-your-work` 要求的跨廠商交叉審查跳過，由 Coordinator 派的 `review` 角色負責。
+  3. 實作收尾前套用 `no-comments/SKILL.md`、`unslop/SKILL.md` 與 `show-me-your-work/SKILL.md` 實測紀錄，結尾寫出報告（末行 `DONE_<STAGE_ID>`）並 `post --kind done`。`show-me-your-work` 要求的跨廠商交叉審查跳過，需要時由 Coordinator 在最後一步做。
   4. 遵守 `<agent-home 絕對路徑>/AGENTS.md`「工作規則」第 3、4 條。
 ````
 
 - **角色設定與派工**：
-  - 一般階段直接以 `stage-new --stage <s> --goal <g> --with-default-roles` 一次註冊 `impl`（`write`：`hc + claude opus high`）與 `review`（`review`：`hc + codex gpt-6.3-astra medium`）。這兩組是固定角色；superagent 內建的 review 預設不同，`config.json` 的 `kinds` 要是這兩組（`init` 回 `CONFIG_MISSING` 時選指定；已有設定檔不一致就改回；既有 stage 的角色不跟著 `kinds` 更新，續派前用 `set-role` 改回）。首次或 `config.json` `kinds` 的 `ade`/`cli`/`model`/`effort` 變更時回 exit 3（`ROLE_CONFIRM_REQUIRED`），經 Owner 確認一次補 `--confirm` 後，後續階段設定未變動即直接沿用免重問。自訂角色仍用 `set-role --confirm`。
+  - 一般階段直接以 `stage-new --stage <s> --goal <g> --with-default-roles` 註冊 `impl`（`write`：`hc + claude opus high`），並讓 Owner 一次同意 `review`（`hc + codex gpt-6.3-astra medium`）的設定；`review` 只在需要跨模型檢查時才派。這兩組是固定設定；superagent 內建的 review 預設不同，`config.json` 的 `kinds` 要是這兩組（`init` 回 `CONFIG_MISSING` 時選指定；已有設定檔不一致就改回；既有 stage 的角色不跟著 `kinds` 更新，續派前用 `set-role` 改回）。首次或 `config.json` `kinds` 的 `ade`/`cli`/`model`/`effort` 變更時回 exit 3（`ROLE_CONFIRM_REQUIRED`），經 Owner 確認一次補 `--confirm` 後，後續階段設定未變動即直接沿用免重問。自訂角色仍用 `set-role --confirm`。
   - **`effort` 鎖定**：工作途中不調整 `effort`，避免快取失效。
   - 以 `dispatch --stage <s> --role <r> --marker DONE_<STAGE_ID> --create-worktree-branch feat/<stage>` 啟動（是否帶 `--create-worktree-branch` 依 agent-home `AGENTS.md`「工作規則」第 1 條；同時最多 3 個 member，要放寬由 Owner 逐批核准，只對那一批有效）；預設自動建立在 `<目標專案>/.worktree/<stage>` 並寫入目標專案 `.git/info/exclude`。member 指令優先使用 `python3`（`>= 3.10`），不符才退回 `uv run --no-cache`。
   - 所有交接一律透過 `board.jsonl`，由 Coordinator 透過 `read --as router` 彙整拍板。
@@ -99,23 +105,22 @@ test/**
   - 本機有裝 `hc` 時，`dispatch` 會自動啟動 `watch`；Coordinator 在 Orca 時，`watch` 跑在 Orca terminal 補推（快速輪詢每 `fast_poll_sec` 2 秒檢查、同批未讀冷卻 `retry_cooldown_sec` 10 秒，完整巡檢維持 `poll_interval_sec` 180 秒）。
   - `hc + codex` 沒有 Stop hook，需依賴 `watch` 巡檢；疑似卡死先以 `diagnose --worker <id>` 檢查終端畫面與子行程樹。
   - **禁止阻塞推送**：仍有 active member 時，Coordinator 不可開著互動式提問框（如 `AskUserQuestion`），一律用純文字詢問。
-- **預設 2 輪（`max_review_rounds=2`，既有專案依 `config.json`）**：實作 → 審查 → Coordinator 撰寫 `ruling_r<n>.md` → `next-round` 續派修正。修正輪的 `brief_r<n>.md` 不能放寬或改變 `scope`，gate 只認 `brief.md` 的區塊；範圍外的檔案只能由 Owner 逐檔 `--owner-ack`。偶發失敗最多重跑一次；再失敗或達 `ROUND_LIMIT`（exit 2）時原則停止該 stage（不硬推、不無限 `reset-stage`），記錄失敗指令、日誌路徑與一句擱置原因並以 `close-worker` 清理。僅在 Owner 明確核准時（如 PR review 修正），才以 `next-round --owner-ack "<理由>"` 開啟單輪 **Rule Exception**（綁定 Stage／Attempt／Round、記入 `round_history`、不影響 Attempt）。
+- **修正**：本機檢查或 CI 失敗，在同一輪由寫作 member 修到過。跨模型檢查或 PR review 要求修正，才寫 `ruling_r<n>.md` 並跑 `next-round`；預設最多 2 輪（`max_review_rounds`，既有專案依 `config.json`）。修正輪的 `brief_r<n>.md` 不能改變 `scope` 和驗收條件；範圍外的檔案只能由 Owner 逐檔 `--owner-ack`。偶發失敗最多重跑一次；再失敗或達 `ROUND_LIMIT`（exit 2）時停止該 stage（不硬推、不無限 `reset-stage`），記錄失敗指令、日誌路徑與一句擱置原因並以 `close-worker` 清理。Owner 明確核准時（如 PR review 修正），才以 `next-round --owner-ack "<理由>"` 多開一輪。
 - **時間盒感知**：距截止時間剩 10–15 分鐘或收到收尾指令時，停開新 stage，進入第 7 節。
 
-## 4. 跨模型審查與閘門驗收
+## 4. 閘門驗收與跨模型檢查
 
-- `write` member 發出 `post --kind done` 後，Coordinator 派跨模型 `review` member（單一或 **Gauntlet** 平行 role）讀取 `interrogate/SKILL.md` 與 `blast-radius/SKILL.md`（無 `pstack` 時走「對抗找漏洞＋實跑受波及測試」準則）：
-  - 只保留實測可復現並附日誌的問題，未驗證的臆測直接移除；
-  - 輸出含 `VERDICT: PASS` 或 `VERDICT: FAIL` 的 `report-<角色>.md`。
-- `review` 角色不共用實作的 `brief.md`（它的末行標記是 `DONE_<STAGE_ID>`）。`dispatch --stage <s> --role <r> --worktree <目標專案>/.worktree/<stage>` 未傳 `--brief` 時會自動產生唯讀 `stages/<stage>/brief-review.md`（自動注入基準分支 `git show <base>:REVIEW.md` 與第 2 輪起 Diff-Only，套用預設標記 `VERDICT: PASS|VERDICT: FAIL`）；派工進實作的同一個工作目錄（實作在主目錄時不帶 `--worktree`），不加 `--create-worktree-branch`。`--user-visible` 有設計稿的階段另先部署後沿用 `review` 角色派黑盒 `ui-review`（`--name ui-r<n>-<s> --brief stages/<s>/brief-ui-review.md --report stages/<s>/report-ui-review-r<n>.md`，同輪重派如 `ui-r2b-<s>`，每輪全量重驗所有 `states`）。
-- 宣告完成前必過 `verify-gate --stage <s> --report <f> --marker <m> --commit <SHA>`，確認完成標記、無佔位符、本輪日誌皆 `exit=0`、已正確 commit、無未解 `objection` 或 `VERDICT: FAIL`、改動都在 brief 的 `scope` 區塊內、`ci` 區塊的 job 在這個 commit 上都成功，且使用者看得到的階段有對上這個 commit 的 `acceptance.json`。
+- **順序**：`write` member 自己跑 `verify-proof` 通過並發 `done` → 推送分支、CI 全部成功 → `verify-gate --commit <SHA>` → 只有它說需要時，才做跨模型檢查。低風險又沒有改弱測試的改動，到這裡就通過。
+- **跨模型檢查**：`dispatch --stage <s> --role review --worktree <實作的工作目錄>`，不帶 `--brief`，說明檔由專案的 `verification/blind-spot-probe.md` 產生。不指派 `pstack` 檔案、不自訂審查重點，也不平行派兩位。每個 stage 最多兩次，只有弄丟資料、安全漏洞、嚴重破壞契約會擋；判定和後續處理照 `superagent/SKILL.md` §4。
+- **看畫面的審查**：`--user-visible` 有設計稿的階段，先部署，再沿用 `review` 角色派黑盒 `ui-review`（`--name ui-r<n>-<s> --brief stages/<s>/brief-ui-review.md --report stages/<s>/report-ui-review-r<n>.md`，同輪重派如 `ui-r2b-<s>`，每輪全量重驗所有 `states`）。它屬於自己證明的一部分，不算跨模型檢查的次數。
+- 宣告完成前必過 `verify-gate --stage <s> --report <f> --marker <m> --commit <SHA>`，確認完成標記、無佔位符、本輪日誌皆 `exit=0`、已正確 commit、這個 commit 有通過的證明檔、需要的跨模型檢查已通過、改動都在 brief 的 `scope` 區塊內、`ci` 區塊的 job 在這個 commit 上都成功，且使用者看得到的階段有對上這個 commit 的 `acceptance.json`。
 
 ## 5. 錯誤沉澱與高風險形式化驗證
 
 - **錯誤沉澱（`pstack:correct`）**：同一錯誤出現 2 次時，派短小 `write` 修正輪次或獨立 stage，於 `brief.md` 指示 member 讀取 `pstack/skills/correct/SKILL.md`，依「架構 → 型別 → lint → 測試 → 文件」轉成目標專案內的自動化檢查並拿真實錯例驗證。無法自動化防堵時，才由 Coordinator 在 `.superagent/<owner>-<repo>/rules.md`（不進目標專案版控）加一行規則，並在後續 `brief.md` 與 `ruling_r<n>.md` 引用。
 - **形式化驗證（僅限高風險核心：併發、重試、狀態機、parser；一般 CRUD／UI 不開）**：
   1. **建立**：首次觸及高風險核心模組時，派獨立 `write` stage 讓 member 讀 `create-formal-verification-skill/SKILL.md`，在**目標專案本地**建立形式化驗證 skill。
-  2. **把關**：後續動到受保護模組的 stage，直接將該形式化驗證指令納入薄 `brief.md` 與 `verify-gate`（必過 `exit=0`）。
+  2. **把關**：後續動到受保護模組的 stage，直接將該形式化驗證指令寫進 `proof-commands`；超過 2 分鐘的放 CI。
   3. **防飄移**：大重構後或驗證失敗時，派維護輪次讓 member 讀 `maintain-formal-verification-skill/SKILL.md`，明確判定是模型飄移（更新 model）或程式碼真 bug（退回 `next-round`）。
 
 ## 6. 紅線審批與 PR 流程
@@ -140,5 +145,5 @@ test/**
 
 `stage-close` 會歸檔 stage 並**預設自動移除 `.worktree/<stage>`**（不刪 git 分支；有未提交髒檔時會以 `WORKTREE_DIRTY` 擋下）。**開 PR 時絕不觸發 `stage-close`**，僅於以下條件與所有前置條件全過後執行：
 
-- **正常結案（免 `--owner-ack`）**：PR 已 `MERGED`（見 agent-home `AGENTS.md`「工作規則」第 2 條），或沒開 PR 而 Owner 確認不再於該 Workspace 修改，且該 stage 已過 `verify-gate --commit`（不帶 `--commit` 的 gate 不算）、無活著的 member、無未解 Objection／待確認 Ruling → 執行 `stage-close --stage <s>`。
+- **正常結案（免 `--owner-ack`）**：PR 已 `MERGED`（見 agent-home `AGENTS.md`「工作規則」第 2 條），或沒開 PR 而 Owner 確認不再於該 Workspace 修改，且該 stage 已過 `verify-gate --commit`（不帶 `--commit` 的 gate 不算）、無活著的 member → 執行 `stage-close --stage <s>`。
 - **棄置結案（必帶 `--owner-ack "<原因>"`）**：Arena 落選候選、達 `ROUND_LIMIT` 決定放棄、或 Owner 裁定取消 → 先 `close-worker` 再執行 `stage-close --stage <s> --owner-ack "<原因>"`（若有未提交髒檔加 `--force-remove-worktree`）。

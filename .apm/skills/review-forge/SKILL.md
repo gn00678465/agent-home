@@ -11,10 +11,10 @@ Review Forge runs a conservative, feature-scoped **Standalone Review**. Every re
 scope → review → synthesize → vote → report → (Owner checks items) → fix → verify
 ```
 
-## Boundary (Standalone Review vs Loop Review)
+## Boundary (Standalone Review vs Cross-Model Check)
 
 - **Start / Stop / Output**: Invoked explicitly for a **Standalone Review** of a frozen target. Writes all artifacts exclusively under `.review/<feature>/` and stops after `final-report.md` (or `summary.md`) until the **Owner** checks items for `fix`.
-- **No `superagent` Loop Review interference**: Never interfere with `superagent` **Loop Review**, never act as a Stage's `review` Member, and never edit a retained Stage **Workspace** directly (see [Fix Routing](#fix-routing-retained-stage-workspace-check)).
+- **No `superagent` Cross-Model Check interference**: Never interfere with `superagent` **Cross-Model Check**, never act as a Stage's `review` Member, and never edit a retained Stage **Workspace** directly (see [Fix Routing](#fix-routing-retained-stage-workspace-check)).
 
 ## Commands
 

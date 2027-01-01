@@ -1,0 +1,370 @@
+"""The project's verification flow inside a stage: contract before work, proof per commit, and the last cross-model check."""
+
+from __future__ import annotations
+
+import json
+import sys
+import unittest
+from datetime import timedelta
+from pathlib import Path
+from typing import Any
+from unittest import mock
+
+sys.path[:0] = [str(Path(__file__).resolve().parent.parent / "scripts"), str(Path(__file__).resolve().parent)]
+
+import flow  # noqa: E402
+from sa import metrics  # noqa: E402
+from sa.proof import same_model  # noqa: E402
+from sa.store import iso_str, utc_now  # noqa: E402
+from test_superagent import Base  # noqa: E402
+
+OK = {"ok": True, "returncode": 0, "stdout": "started\n", "stderr": "", "elapsed_sec": 0.0}
+
+
+class FlowBase(Base):
+    auto_proof = False
+
+    def setUp(self) -> None:
+        super().setUp()
+        # Launching a member is the only thing commands.py runs here; git in the other modules stays real.
+        launch = mock.patch("sa.commands.run_cmd", return_value=OK)
+        launch.start()
+        self.addCleanup(launch.stop)
+        self.sdir = self.repo.stage_dir("s1")
+        self.brief = self.sdir / "brief.md"
+        self.report = self.sdir / "report-impl.md"
+        self.edit_brief("```scope\n```", "```scope\n**\n```")
+
+    def edit_brief(self, old: str, new: str) -> None:
+        text = self.brief.read_text(encoding="utf-8")
+        self.assertIn(old, text)
+        self.brief.write_text(text.replace(old, new), encoding="utf-8")
+
+    def cli(self, *argv: str) -> tuple[int, dict]:
+        out = Path(self.tmp.name) / "out.json"
+        out.unlink(missing_ok=True)
+        code = self.run_cli(*argv, "--output", str(out))
+        return code, json.loads(out.read_text(encoding="utf-8")) if out.exists() else {}
+
+    def stage(self) -> dict[str, Any]:
+        return self.repo.load_state()["stages"]["s1"]
+
+    def approve_roles(self) -> None:
+        self.assertEqual(self.cli("stage-new", "--stage", "s1", "--goal", "g", "--base", "main", "--with-default-roles", "--confirm")[0], 0)
+
+    def start_writer(self) -> None:
+        self.approve_roles()
+        self.assertEqual(self.cli("dispatch", "--stage", "s1", "--role", "impl")[0], 0)
+        self.report.write_text("ok\nIMPL DONE\n", encoding="utf-8")
+        flow.git(self.proj, "checkout", "-q", "-b", "feat/s1")
+
+    def commit(self, files: dict[str, str], message: str = "change") -> str:
+        for name, text in files.items():
+            (self.proj / name).parent.mkdir(parents=True, exist_ok=True)
+            (self.proj / name).write_text(text, encoding="utf-8")
+        flow.git(self.proj, "add", "-A")
+        flow.git(self.proj, "commit", "-q", "-m", message)
+        return flow.git(self.proj, "rev-parse", "HEAD")
+
+    def gate(self, commit: str, *extra: str) -> tuple[int, dict[str, dict]]:
+        code, res = self.cli("verify-gate", "--stage", "s1", "--report", str(self.report), "--marker", "IMPL DONE", "--commit", commit, *extra)
+        return code, {c["name"]: c for c in res["checks"]}
+
+    def check_done(self, wid: str, verdict: str) -> None:
+        """The cross-model checker reports and ends."""
+        worker = self.repo.load_members()["workers"][wid]
+        Path(worker["report_path"]).write_text(f"## 擋合併的問題\n\n1. x\n\nVERDICT: {verdict}\n", encoding="utf-8")
+        self.assertEqual(self.run_cli("close-worker", "--worker", wid, "--skip-backend"), 0)
+
+
+class Contract(FlowBase):
+    def test_a_project_without_the_flow_cannot_open_a_stage(self) -> None:
+        flow.git(self.proj, "rm", "-rq", "verification/blind-spot-probe.md")
+        flow.git(self.proj, "commit", "-q", "-m", "drop")
+        code, res = self.cli("stage-new", "--stage", "s2", "--goal", "g")
+        self.assertEqual((code, res["error_code"]), (1, "PROJECT_FLOW_MISSING"))
+        self.assertFalse(self.repo.stage_dir("s2").exists())
+        self.assertNotIn("s2", self.repo.load_state()["stages"])
+
+    def test_the_brief_is_filled_from_the_default_branch_only(self) -> None:
+        flow.git(self.proj, "checkout", "-q", "-b", "feat/x")
+        self.commit({"verification/config.json": json.dumps({**flow.CONFIG, "ci_jobs": ["unit"], "protected_tests": []})})
+        self.assertEqual(self.cli("stage-new", "--stage", "s2", "--goal", "g")[0], 0)
+        self.assertIn("```protected-tests\ncontract/**\n```", (self.repo.stage_dir("s2") / "brief.md").read_text(encoding="utf-8"))
+        flow.git(self.proj, "checkout", "-q", "main")
+        flow.git(self.proj, "merge", "-q", "--ff-only", "feat/x")
+        self.assertEqual(self.cli("stage-new", "--stage", "s3", "--goal", "g")[0], 0)
+        text = (self.repo.stage_dir("s3") / "brief.md").read_text(encoding="utf-8")
+        self.assertIn("```ci\nunit\n```", text)
+        self.assertIn("```protected-tests\n```", text)
+
+    def test_work_cannot_start_until_the_contract_is_filled(self) -> None:
+        self.approve_roles()
+        filled = self.brief.read_text(encoding="utf-8")
+        for part in ("```risk\nlow\n```", "contract/**\n", "true\n"):
+            self.assertIn(part, filled)
+            self.brief.write_text(filled.replace(part, ""), encoding="utf-8")
+            code, res = self.cli("dispatch", "--stage", "s1", "--role", "impl")
+            self.assertEqual((part, code, res["error_code"]), (part, 1, "CONTRACT_INCOMPLETE"))
+        self.assertEqual(self.repo.load_members()["workers"], {})
+        self.assertNotIn("contract_sha256", self.stage())
+        # The member that writes the brief is the one exception.
+        self.run_cli("set-role", "--stage", "s1", "--role", "brief", "--kind", "write", "--confirm")
+        self.assertEqual(self.cli("dispatch", "--stage", "s1", "--role", "brief")[0], 0)
+        self.assertNotIn("contract_sha256", self.stage())
+
+    def test_the_contract_is_fixed_once_work_starts(self) -> None:
+        self.start_writer()
+        sha = self.commit({"a.py": "x = 1\n"})
+        flow.give_proof(self.repo, "s1", sha)
+        self.assertEqual(self.gate(sha)[0], 0)
+        first = self.stage()["contract_sha256"]
+        self.edit_brief("```proof-commands\ntrue", "```proof-commands\ntrue # easier")
+        code, checks = self.gate(sha)
+        self.assertEqual(code, 1)
+        self.assertIn("changed after work started", " ".join(checks["project_verification"]["hint"]))
+        again = ("dispatch", "--stage", "s1", "--role", "impl", "--name", "impl-2")
+        self.assertEqual(self.cli(*again)[1]["error_code"], "CONTRACT_INCOMPLETE")
+        self.assertEqual(self.cli("stage-new", "--stage", "s1", "--goal", "g", "--force")[1]["error_code"], "CONTRACT_LOCKED")
+        self.assertEqual(self.cli(*again, "--contract-ack", "負責人同意")[0], 0)
+        rec = self.stage()
+        self.assertNotEqual(rec["contract_sha256"], first)
+        self.assertEqual(rec["contract_history"][-1]["owner_ack"], "負責人同意")
+        # A proof of the old contract is not a proof of the new one.
+        self.assertIn("no proof of", " ".join(self.gate(sha)[1]["project_verification"]["hint"]))
+
+
+class Proof(FlowBase):
+    def prove_now(self) -> tuple[int, dict]:
+        return self.cli("verify-proof", "--stage", "s1", "--worktree", str(self.proj))
+
+    def test_verify_proof_runs_the_projects_checks_and_the_gate_takes_it_for_that_commit_only(self) -> None:
+        self.assertEqual(self.prove_now()[1]["error_code"], "CONTRACT_NOT_LOCKED")
+        self.start_writer()
+        sha = self.commit({"a.py": "x = 1\n"})
+        code, res = self.prove_now()
+        self.assertEqual((code, res["proof"]["pass"], res["proof"]["dirty"]), (0, True, False))
+        code, checks = self.gate(sha)
+        self.assertEqual(code, 0, checks)
+        self.assertEqual(checks["cross_model_check"]["notes"], ["not needed: low risk"])
+        self.assertEqual((self.stage()["last_gate"]["risk_tier"], self.stage()["last_gate"]["tamper_flags"]), ("low", 0))
+        later = self.commit({"a.py": "x = 2\n"})
+        self.assertIn(f"no proof of {later}", self.gate(later)[1]["project_verification"]["hint"][0])
+
+    def test_a_failing_check_or_uncommitted_work_is_no_proof(self) -> None:
+        self.edit_brief("```proof-commands\ntrue", "```proof-commands\ntest -f b.py")
+        self.start_writer()
+        sha = self.commit({"a.py": "x = 1\n"})
+        self.assertEqual(self.prove_now()[0], 1)
+        self.assertIn("did not pass", " ".join(self.gate(sha)[1]["project_verification"]["hint"]))
+        (self.proj / "b.py").write_text("y = 1\n", encoding="utf-8")
+        code, res = self.prove_now()
+        self.assertEqual((code, res["proof"]["dirty"]), (0, True))
+        self.assertEqual(self.gate(sha)[0], 1)
+
+    def test_the_gate_judges_the_commit_itself(self) -> None:
+        self.commit({"tests/t.py": "def test_a():\n    assert 1\n    assert 2\n"})
+        self.start_writer()
+        sha = self.commit({"tests/t.py": "def test_a():\n    assert 1\n"})
+        flow.give_proof(self.repo, "s1", sha)  # claims low risk and no weakened test
+        code, checks = self.gate(sha)
+        self.assertEqual((code, checks["project_verification"]["tamper_flags"]), (1, 1))
+        self.assertIn("Test-Change-Reason", " ".join(checks["project_verification"]["hint"]))
+        flow.git(self.proj, "commit", "-q", "--amend", "-m", "x\n\nTest-Change-Reason: tests/t.py -- 第二個條件不再成立")
+        sha = flow.git(self.proj, "rev-parse", "HEAD")
+        flow.give_proof(self.repo, "s1", sha)
+        code, checks = self.gate(sha)
+        self.assertTrue(checks["project_verification"]["pass"])
+        # A reason lets the change through the commands, and then a second model looks at it.
+        self.assertEqual((code, checks["cross_model_check"]["pass"], checks["cross_model_check"]["needed"]), (1, False, True))
+
+
+class CrossModelCheck(FlowBase):
+    def risky(self, text: str = "x = 1\n", **more: str) -> str:
+        sha = self.commit({"auth/login.py": text, **{k.replace("__", "/") + ".py": v for k, v in more.items()}})
+        flow.give_proof(self.repo, "s1", sha)
+        return sha
+
+    def probe(self, *extra: str) -> tuple[int, dict]:
+        return self.cli("dispatch", "--stage", "s1", "--role", "review", *extra)
+
+    def test_it_is_the_last_step_and_survives_its_own_dispatch(self) -> None:
+        self.start_writer()
+        self.assertNotIn("review", self.stage()["roles"])
+        sha = self.commit({"auth/login.py": "x = 1\n"})
+        self.assertEqual(self.gate(sha)[0], 1)  # no proof yet
+        self.assertEqual(self.probe()[1]["error_code"], "PROBE_TOO_EARLY")
+        flow.give_proof(self.repo, "s1", sha)
+        code, checks = self.gate(sha)
+        self.assertEqual((code, [n for n, c in checks.items() if not c["pass"]]), (1, ["cross_model_check"]))
+        code, res = self.probe()
+        self.assertEqual(code, 0, res)
+        text = Path(res["worker"]["brief_path"]).read_text(encoding="utf-8")
+        for part in (f"diff main...{sha}", "Proof Contract", "proof-0001.json", "VERDICT: FAIL", "第 1 次，總共最多 2 次"):
+            self.assertIn(part, text)
+        self.assertNotIn("last_gate", self.stage())
+        self.assertEqual(self.probe("--name", "other")[1]["error_code"], "PROBE_RUNNING")
+        self.assertIn("is still checking", self.gate(sha)[1]["cross_model_check"]["hint"][0])
+        self.check_done("review-s1", "PASS")
+        self.assertEqual(self.gate(sha)[0], 0)
+        self.assertEqual(self.stage()["last_gate"]["risk_tier"], "high")
+
+    def test_a_blocking_problem_needs_a_test_then_one_more_check_and_no_third(self) -> None:
+        self.start_writer()
+        first = self.risky()
+        self.gate(first)
+        self.assertEqual(self.probe()[0], 0)
+        self.check_done("review-s1", "FAIL")
+        code, checks = self.gate(first)
+        self.assertEqual((code, checks["cross_model_check"]["verdict"]), (1, "FAIL"))
+        self.gate(self.risky("x = 2\n"))
+        self.assertEqual(self.probe("--name", "p2")[1]["error_code"], "PROBE_NEEDS_TEST")
+        fixed = self.risky("x = 3\n", tests__login="def test_login():\n    assert 1\n")
+        self.gate(fixed)
+        code, res = self.probe("--name", "p2")
+        self.assertEqual(code, 0, res)
+        text = Path(res["worker"]["brief_path"]).read_text(encoding="utf-8")
+        self.assertIn(f"diff {first} {fixed}", text)
+        self.assertIn("最後一次", text)
+        self.check_done("p2", "FAIL")
+        self.assertIn("ask the Owner", self.gate(fixed)[1]["cross_model_check"]["hint"][0])
+        # Redoing the stage opens the contract again but gives no further check.
+        self.assertEqual(self.run_cli("reset-stage", "--stage", "s1", "--reason", "gap"), 0)
+        rec = self.stage()
+        self.assertEqual((len(rec["probes"]), "contract_sha256" in rec), (2, False))
+        self.assertEqual(self.cli("dispatch", "--stage", "s1", "--role", "impl", "--name", "impl-2")[0], 0)
+        redone = self.risky("x = 4\n")
+        self.assertIn("both cross-model checks are used", self.gate(redone)[1]["cross_model_check"]["hint"][0])
+        self.assertEqual(self.probe("--name", "p3")[1]["error_code"], "PROBE_LIMIT")
+        code, _ = self.gate(redone, "--probe-ack", "負責人接受")
+        self.assertEqual((code, self.stage()["last_gate"]["probe_owner_ack"]), (0, "負責人接受"))
+
+    def test_a_report_whose_tests_pass_does_not_block(self) -> None:
+        self.start_writer()
+        sha = self.risky()
+        self.gate(sha)
+        self.probe()
+        self.check_done("review-s1", "FAIL")
+        log = self.sdir / "probe.log"
+        for text, want in (("FAIL\nexit=1\n", 1), ("exit=0\n", 1), ("ok 1 test\nexit=0\n", 0)):
+            log.write_text(text, encoding="utf-8")
+            self.assertEqual((text, self.gate(sha, "--probe-unreproduced", str(log))[0]), (text, want))
+
+    def test_a_pass_covers_the_change_it_saw(self) -> None:
+        self.start_writer()
+        sha = self.risky()
+        self.gate(sha)
+        self.probe()
+        self.check_done("review-s1", "PASS")
+        flow.git(self.proj, "checkout", "-q", "main")
+        self.commit({"docs.md": "x\n"})
+        flow.git(self.proj, "checkout", "-q", "feat/s1")
+        flow.git(self.proj, "merge", "-q", "--no-edit", "main")
+        merged = flow.git(self.proj, "rev-parse", "HEAD")
+        flow.give_proof(self.repo, "s1", merged)
+        code, checks = self.gate(merged)
+        self.assertTrue(checks["cross_model_check"]["pass"], checks)
+        changed = self.risky("x = 9\n")
+        self.assertIn("different from the one that passed", self.gate(changed)[1]["cross_model_check"]["hint"][0])
+        self.assertIn(self.probe("--name", "p2")[1]["error_code"], ("PROBE_LIMIT", "PROBE_TOO_EARLY"))
+
+    def test_a_checker_that_died_used_nothing_up(self) -> None:
+        self.start_writer()
+        sha = self.risky()
+        self.gate(sha)
+        self.probe()
+        self.run_cli("close-worker", "--worker", "review-s1", "--skip-backend")
+        self.assertIn("needed", self.gate(sha)[1]["cross_model_check"]["hint"][0])
+        self.assertEqual(self.probe("--name", "p2")[0], 0)
+
+    def test_the_checker_runs_another_model_than_the_writer(self) -> None:
+        self.start_writer()
+        self.gate(self.risky())
+        self.run_cli("set-role", "--stage", "s1", "--role", "review", "--kind", "review", "--cli", "claude", "--model", "claude-opus-5-6", "--confirm")
+        self.assertEqual(self.probe()[1]["error_code"], "PROBE_SAME_MODEL")
+        for a, b, same in (("opus", "claude-opus-5-6", True), ("opus", "gpt-6.1-terra", False), ("gpt-6.1-terra", "gpt-6.3-astra", False)):
+            self.assertEqual((a, b, same_model({"model": a}, {"model": b})), (a, b, same))
+
+    def test_other_read_only_work_is_not_the_check(self) -> None:
+        self.start_writer()
+        brief = self.sdir / "brief-explore.md"
+        brief.write_text("# look around\n", encoding="utf-8")
+        self.assertEqual(self.probe("--brief", str(brief))[0], 0)
+        self.assertNotIn("probes", self.stage())
+
+
+class Metrics(FlowBase):
+    PR: dict[str, Any] | None = {"number": 7, "merged_at": "2099-01-02T00:00:00Z", "merge_commit_sha": "f" * 40}
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.file = Path(self.tmp.name) / "notes" / "metrics.jsonl"
+        (self.home / ".superagent" / "machine.json").write_text(json.dumps({"metrics_file": str(self.file)}), encoding="utf-8")
+        gh = mock.patch("sa.metrics._gh", side_effect=self.gh)
+        gh.start()
+        self.addCleanup(gh.stop)
+        self.down = False
+        self.start_writer()
+        self.run_cli("post", "--as", "impl-s1", "--to", "router", "--kind", "done", "--file", str(self.report), "--no-push", "--skip-check")
+        sha = self.commit({"a.py": "x = 1\n"})
+        flow.give_proof(self.repo, "s1", sha)
+        self.assertEqual(self.gate(sha)[0], 0)
+        self.run_cli("close-worker", "--worker", "impl-s1", "--skip-backend")
+
+    def gh(self, path: str, jq: str) -> list[Any]:
+        if self.down:
+            raise RuntimeError("no network")
+        if path.endswith("/pulls"):
+            return [self.PR] if self.PR else []
+        if "check-runs" in path:
+            return [{"started_at": "2026-01-01T00:00:00Z", "completed_at": "2026-01-01T00:10:00Z"}]
+        return []
+
+    def rows(self) -> list[dict]:
+        return [json.loads(ln) for ln in self.file.read_text(encoding="utf-8").splitlines()] if self.file.exists() else []
+
+    def test_one_line_per_merged_pr_in_the_baseline_fields(self) -> None:
+        self.assertEqual(self.cli("stage-close", "--stage", "s1")[0], 0)
+        self.assertEqual(self.cli("stage-close", "--stage", "s1")[0], 0)
+        row, = self.rows()
+        self.assertEqual(list(row), ["pr_id", "mode", "risk_tier", "timing", "cross_model", "quality_and_human", "extra"])
+        self.assertEqual((row["pr_id"], row["mode"], row["risk_tier"]), ("own/demo#7", "proof_driven", "low"))
+        self.assertEqual((row["timing"]["t_loop_sec"], row["timing"]["t_ci_sec"]), (30, 600.0))
+        self.assertGreater(row["timing"]["t_merge_min"], 0)
+        self.assertEqual((row["cross_model"]["rounds"], row["quality_and_human"]["reverted_within_7d"]), (0, None))
+
+    def test_a_failure_does_not_keep_the_stage_open_and_a_rerun_writes_it(self) -> None:
+        self.down = True
+        code, res = self.cli("stage-close", "--stage", "s1")
+        self.assertEqual(code, 0)
+        self.assertIn("not written (no network)", " ".join(res["notes"]))
+        self.assertTrue(self.repo.archive_dir("s1").is_dir())
+        self.down = False
+        self.assertEqual(self.cli("stage-close", "--stage", "s1")[0], 0)
+        self.assertEqual(len(self.rows()), 1)
+
+    def test_nothing_is_written_without_a_merged_pr(self) -> None:
+        with mock.patch.object(Metrics, "PR", None):
+            self.assertEqual(self.cli("stage-close", "--stage", "s1")[0], 0)
+        self.assertEqual(self.rows(), [])
+
+    def test_older_rows_learn_whether_they_were_reverted(self) -> None:
+        kept, undone = "a" * 40, "b" * 40
+        now = utc_now()
+        self.commit({"z.md": "z\n"}, f'Revert "x"\n\nThis reverts commit {undone}.')
+        flow.git(self.proj, "branch", "-f", "main", "HEAD")
+
+        def row(n: int, merge: str, days: float, slug: str = "own/demo") -> dict:
+            return {"pr_id": f"{slug}#{n}", "mode": "proof_driven", "quality_and_human": {"reverted_within_7d": None},
+                    "extra": {"merge_commit": merge, "merged": iso_str(now - timedelta(days=days))}}
+
+        # Reverted just now: inside seven days for the one merged at 6.9 days, outside for the one at 8.
+        rows = [row(1, kept, 8), row(2, undone, 8), row(3, undone, 6.9), row(4, undone, 8, "own/other")]
+        self.assertEqual(metrics.backfill(rows, self.proj, "own/demo", now + timedelta(hours=1)), 2)
+        self.assertEqual([r["quality_and_human"]["reverted_within_7d"] for r in rows], [False, False, None, None])
+        metrics.backfill(rows, self.proj, "own/demo", now + timedelta(days=1))
+        self.assertEqual([r["quality_and_human"]["reverted_within_7d"] for r in rows], [False, False, True, None])
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -11,7 +11,6 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from .board import evaluate_objections
 from .constants import ROUTER
 from .stage import gate_closable, stopped_status
 from .store import emit, iso_str, parse_iso, read_json, run_cmd, store_key, superagent_home, utc_now
@@ -128,9 +127,8 @@ def git_summary(path: str | None) -> dict[str, Any]:
 def stage_light(rec: dict[str, Any], workers: list[dict[str, Any]], posts: list[dict[str, Any]], stage: str) -> str:
     stopped = stopped_status(rec) or ""
     attempt = int(rec.get("attempt", 1))
-    objections = evaluate_objections(posts, stage, attempt)["unresolved"]
     asks = unresolved_asks(posts, stage, attempt, workers)
-    if stopped.startswith("halted") or any(o["requires_owner_ack"] for o in objections) or asks:
+    if stopped.startswith("halted") or asks:
         return "owner"
     active = [w for w in workers if w.get("status") == "active"]
     # watch clears alert_count as soon as the worker makes progress, so a non-zero count is a current stall.
@@ -145,10 +143,7 @@ def stage_light(rec: dict[str, Any], workers: list[dict[str, Any]], posts: list[
 
 
 def stage_next_summary(rec: dict[str, Any], light: str, asks: list[dict[str, Any]],
-                       objections: list[dict[str, Any]], workers: list[dict[str, Any]]) -> str:
-    if objections:
-        o = objections[-1]
-        return f"異議#{o['seq']}: {_first_line(o.get('text'), 32)}"
+                       workers: list[dict[str, Any]]) -> str:
     if asks:
         a = asks[-1]
         return f"問#{a['seq']}: {a['text']}"
@@ -160,7 +155,7 @@ def stage_next_summary(rec: dict[str, Any], light: str, asks: list[dict[str, Any
         commit = (rec.get("last_gate") or {}).get("commit") or ""
         return f"待合併 {commit}".strip()
     if light == "review":
-        return "待跑 verify-gate / 審查"
+        return "待跑 verify-gate"
     if light == "running":
         active_ids = [w.get("id") or w.get("role") or "worker" for w in workers if w.get("status") == "active"]
         return f"{active_ids[0]} 執行中" if active_ids else "執行中"
@@ -209,7 +204,6 @@ def project_row(store: Path, index: dict[str, dict[str, str]]) -> dict[str, Any]
             attempt = int(rec.get("attempt", 1))
             light = stage_light(rec, mine, posts, name)
             asks = unresolved_asks(posts, name, attempt, mine)
-            objs = evaluate_objections(posts, name, attempt)["unresolved"]
             s_updated = stage_last_update(rec, mine, posts, name)
             stages.append({
                 "stage": name,
@@ -219,9 +213,8 @@ def project_row(store: Path, index: dict[str, dict[str, str]]) -> dict[str, Any]
                 "active_workers": sum(1 for w in mine if w.get("status") == "active"),
                 "last_gate_commit": (rec.get("last_gate") or {}).get("commit") if (rec.get("last_gate") or {}).get("pass") else None,
                 "unresolved_asks": asks,
-                "unresolved_objections": [{"seq": o["seq"], "text": _first_line(o.get("text"))} for o in objs],
                 "recent_rulings": recent_rulings(posts, name, attempt),
-                "next": stage_next_summary(rec, light, asks, objs, mine),
+                "next": stage_next_summary(rec, light, asks, mine),
                 "updated_at": s_updated,
                 "idle_age": format_age(s_updated, now),
             })
@@ -283,8 +276,6 @@ def format_detail(r: dict[str, Any]) -> list[str]:
             lines.append(f"      goal: {s['goal']}")
         for a in s.get("unresolved_asks") or []:
             lines.append(f"      ask #{a['seq']}: {a['text']}")
-        for o in s.get("unresolved_objections") or []:
-            lines.append(f"      objection #{o['seq']}: {o['text']}")
         for ru in s.get("recent_rulings") or []:
             ack = f" [owner_ack: {ru['owner_ack']}]" if ru.get("owner_ack") else ""
             lines.append(f"      ruling #{ru['seq']}: {ru['text']}{ack}")

@@ -68,29 +68,6 @@ class Gap9Base(Base):
 
 
 class S3GateAndDispatchRaceTests(Gap9Base):
-    def test_gate_pass_then_same_round_fail_review_blocks_normal_close_but_owner_ack_abandons(self) -> None:
-        code, res = self.pass_gate()
-        self.assertEqual((code, res["pass"]), (0, True))
-        # Simulate a same-round review worker whose report ended with VERDICT: FAIL
-        rev_report = self.repo.stage_dir("s1") / "report-rev.md"
-        rev_report.write_text("found P1 bug\nVERDICT: FAIL\n", encoding="utf-8")
-        with self.repo.lock():
-            m = self.repo.load_members()
-            m["workers"]["rev-s1"] = {
-                "id": "rev-s1", "stage": "s1", "role": "rev", "kind": "review",
-                "round": 1, "attempt": 1, "ade": "native", "status": "closed",
-                "report_path": str(rev_report), "expected_marker": "VERDICT: PASS|VERDICT: FAIL",
-                "done_seq": 1, "last_read_seq": 0, "alert_count": 0,
-            }
-            self.repo.save_members(m)
-        # Normal stage-close MUST reject with STAGE_NOT_CLOSABLE
-        c_code, c_res = self.close_stage()
-        self.assertEqual((c_code, c_res["error_code"]), (1, "STAGE_NOT_CLOSABLE"))
-        self.assertEqual(len(c_res["unaddressed_fail_reviews"]), 1)
-        self.assertEqual(c_res["unaddressed_fail_reviews"][0]["worker_id"], "rev-s1")
-        # Owner abandon with --owner-ack is still allowed
-        c_code2, c_res2 = self.close_stage("s1", "--owner-ack", "Owner 放棄此階段")
-        self.assertEqual((c_code2, c_res2["ok"]), (0, True))
 
     def test_mid_verify_gate_dispatch_rejects_stale_pass_writeback(self) -> None:
         from sa import stage as sa_stage

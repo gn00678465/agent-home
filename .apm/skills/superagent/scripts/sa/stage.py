@@ -14,10 +14,13 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from .board import evaluate_objections, evaluate_ruling_acks, post_message
+from .board import post_message
 from .constants import (DEFAULT_KINDS, DEFAULT_MAX_REVIEW_ROUNDS, DEFAULT_MAX_STAGE_RESETS, PLACEHOLDER_RE,
                         ROUND_LIMIT_STATUS, ROUND_LOG_RE, ROUTER)
-from .store import Repo, atomic_write_json, emit, iso_str, parse_iso, refuse_closed, run_cmd, stage_phase, utc_now
+from .metrics import record_merge
+from .proof import (FlowError, check_probe, check_verification, contract_section, proof_dir, read_flow,
+                    read_proofs)
+from .store import Repo, atomic_write_json, emit, iso_str, parse_iso, read_json, refuse_closed, run_cmd, stage_phase, utc_now
 from .watch import check_report_marker
 
 
@@ -49,7 +52,10 @@ ACCEPTANCE_STATES_FORMAT = ('{"served_commit": "<serve 跑的 commit>", '
 UI_REVIEW_BRIEF_NAME = "brief-ui-review.md"
 
 
+# The Owner approves both at once, and preflight tries both; otherwise the check would stop a run nobody is watching.
 DEFAULT_STAGE_ROLES: tuple[tuple[str, str], ...] = (("impl", "write"), ("review", "review"))
+# A stage starts with the writer alone. `review` joins when a change turns out to need the cross-model check.
+STARTING_ROLES = ("impl",)
 
 
 def _default_roles_snapshot(cfg: dict[str, Any]) -> dict[str, dict[str, Any]]:
@@ -184,6 +190,13 @@ def cmd_stage_new(args: argparse.Namespace) -> int:
     if not base_ref:
         git_res = run_cmd(["git", "-C", str(repo.project), "rev-parse", "--short", "HEAD"], timeout=5.0)
         base_ref = git_res["stdout"].strip() if git_res["ok"] else "HEAD"
+    try:
+        flow = read_flow(repo.project)
+        contract = contract_section(flow)
+    except FlowError as exc:
+        return emit(args, {"ok": False, "error_code": "PROJECT_FLOW_MISSING", "stage": stage},
+                    [f"Error [PROJECT_FLOW_MISSING]: {exc}."], exit_code=1)
+    ci_jobs = "".join(f"{job}\n" for job in flow["config"].get("ci_jobs") or [])
     sdir = repo.stage_dir(stage)
     logs = sdir / "logs"
     brief = sdir / "brief.md"
@@ -206,6 +219,10 @@ def cmd_stage_new(args: argparse.Namespace) -> int:
             return emit(args, {"ok": False, "error_code": "STAGE_EXISTS", "stage": stage, "goal": prior.get("goal")},
                         [f"Error [STAGE_EXISTS]: stage '{stage}' is open with another goal: {prior.get('goal')}",
                          "Use a new stage name; --force rewrites this stage's goal and brief."], exit_code=1)
+        if args.force and prior.get("contract_sha256"):
+            return emit(args, {"ok": False, "error_code": "CONTRACT_LOCKED", "stage": stage},
+                        [f"Error [CONTRACT_LOCKED]: work on stage '{stage}' has started, so --force may not rewrite its contract.",
+                         "Redo it with `reset-stage --reason`, or edit brief.md and `dispatch --contract-ack \"<裁定>\"`."], exit_code=1)
         stage_roles: dict[str, Any] | None = dict(prior["roles"]) if "roles" in prior else None
         if with_default_roles:
             proposed_roles, err = _check_default_roles(stage, cfg, state.get("approved_default_roles"), confirm_roles)
@@ -214,8 +231,8 @@ def cmd_stage_new(args: argparse.Namespace) -> int:
             if confirm_roles:
                 state["approved_default_roles"] = proposed_roles
             # Preserve any existing Owner-customized roles on `stage-new --force --with-default-roles`.
-            stage_roles = {**proposed_roles, **(stage_roles or {})}
-            roles_registered = sorted(proposed_roles)
+            stage_roles = {**{r: proposed_roles[r] for r in STARTING_ROLES}, **(stage_roles or {})}
+            roles_registered = sorted(STARTING_ROLES)
         for d in (sdir, logs, sdir / "watchdog"):
             d.mkdir(parents=True, exist_ok=True)
         is_user_visible = bool(args.user_visible or prior.get("user_visible"))
@@ -228,7 +245,8 @@ def cmd_stage_new(args: argparse.Namespace) -> int:
                 f"## Mandate（目標與邊界）\n- **目標**：{args.goal}\n- **起點（base）**：`{base_ref}`\n"
                 f"- **專案目錄**：`{repo.project}`\n- **日誌目錄**：`{logs}`（每份 `.log` 最後一行必須寫 `exit=<結束碼>`；第 n 輪修正的日誌檔名加 `r<n>_` 前綴）\n\n"
                 f"## 允許改動範圍\n{SCOPE_RULE}\n\n```scope\n```\n\n"
-                f"## CI 負責的檢查\n{CI_RULE}\n\n```ci\n```\n\n"
+                f"{contract}\n"
+                f"## CI 負責的檢查\n{CI_RULE}\n\n```ci\n{ci_jobs}```\n\n"
                 f"{states_section}"
                 f"## 不變量與邊界條件\n- （由 Coordinator / Brief Member 補齊 `INV-xx` 不變量與禁止碰觸範圍）\n\n"
                 # One brief serves several roles, so the report path lives in each worker's prompt, not here.
@@ -243,7 +261,8 @@ def cmd_stage_new(args: argparse.Namespace) -> int:
             "round": 1,
             "attempt": 1,
             **{k: prior[k] for k in ("reset_count", "reset_history", "round", "round_history", "attempt", "roles",
-                                     "user_visible", "states_required", "ci_required", "dispatch_seq", "dispatch_counts", "pending_dispatches")
+                                     "user_visible", "states_required", "ci_required", "dispatch_seq", "dispatch_counts", "pending_dispatches",
+                                     "contract_sha256", "contract_history", "probes", "probe_ready")
                if k in prior},
             **({"roles": stage_roles} if stage_roles is not None else {}),
             **({"user_visible": True} if args.user_visible else {}),
@@ -708,36 +727,25 @@ def local_done_check(repo: Repo, worker: dict[str, Any], text: str, report_file:
     return checks
 
 
-def evaluate_fail_reviews(members: dict[str, Any], posts: list[dict[str, Any]], stage: str, attempt: int, rnd: int) -> dict[str, Any]:
-    """Before merge (--commit), ensure no current-round review ended with VERDICT: FAIL without an addressed ruling."""
-    scoped = [p for p in posts if p.get("stage") == stage and int(p.get("attempt", 1)) == attempt]
-    unaddressed: list[dict[str, Any]] = []
+def evaluate_ui_reviews(repo: Repo, members: dict[str, Any], stage: str, attempt: int, rnd: int) -> dict[str, Any]:
+    """A black-box UI review that failed this round blocks the commit until it is fixed or the Owner rules on it.
+
+    acceptance.json is the Coordinator's own account, so `pass: true` there does not outweigh the reviewer's FAIL.
+    """
+    posts = [p for p in repo.read_board() if p.get("stage") == stage and int(p.get("attempt", 1)) == attempt]
+    failed: list[dict[str, Any]] = []
     for wid, w in sorted((members.get("workers") or {}).items()):
-        if w.get("stage") != stage or w.get("kind") != "review":
+        if not w.get("report_path") or not is_ui_review_worker(w, repo.stage_dir(stage), stage, attempt, rnd):
             continue
-        if int(w.get("attempt", 1)) != attempt or int(w.get("round", 1)) != rnd:
+        if check_report_marker(Path(w["report_path"]), "VERDICT: PASS|VERDICT: FAIL") != (True, "VERDICT: FAIL"):
             continue
-        rpath = Path(w["report_path"]) if w.get("report_path") else None
-        if not rpath or not rpath.is_file():
-            continue
-        ok, matched = check_report_marker(rpath, w.get("expected_marker") or "VERDICT: PASS|VERDICT: FAIL")
-        if not (ok and matched == "VERDICT: FAIL"):
-            continue
-        done_seq = int(w.get("done_seq") or 0)
-        addressed = any(
-            p.get("from") == ROUTER and p.get("kind") == "ruling" and p["seq"] > done_seq
-            and (
-                wid in (p.get("require_ack_from") or [])
-                or (
-                    bool(p.get("owner_ack"))
-                    and (wid in (p.get("to") or []) or (done_seq > 0 and p.get("reply_to") == done_seq))
-                )
-            )
-            for p in scoped
-        )
-        if not addressed:
-            unaddressed.append({"worker_id": wid, "report": str(rpath), "round": rnd})
-    return {"pass": not unaddressed, "unaddressed": unaddressed}
+        done = int(w.get("done_seq") or 0)
+        if not any(p.get("kind") == "ruling" and p.get("owner_ack") and p["seq"] > done
+                   and (wid in (p.get("to") or []) or (done and p.get("reply_to") == done)) for p in posts):
+            failed.append({"worker_id": wid, "report": w["report_path"]})
+    return {"name": "failed_ui_reviews", "pass": not failed, "unaddressed": failed,
+            "hint": [f"{f['worker_id']} failed this round: {f['report']}; fix it with `next-round`, or post the Owner's ruling: "
+                     f"`post --as router --to {f['worker_id']} --kind ruling --owner-ack \"<裁定>\"`" for f in failed]}
 
 
 def archive_logs(sdir: Path) -> str | None:
@@ -785,25 +793,31 @@ def cmd_verify_gate(args: argparse.Namespace) -> int:
     hits = sorted(set(PLACEHOLDER_RE.findall(unquoted(report.read_text(encoding="utf-8", errors="replace"))))) if report.exists() else []
     checks.append({"name": "no_placeholders", "pass": report.exists() and not hits, "hits": hits})
     # Only this round's logs: a failure fixed in a later round must not fail every gate after it.
-    checks.append(check_round_logs(logs_dir, rnd, require_present=not args.allow_empty_logs))
+    # The proofs hold the output of the project's own checks; logs/ is for what the brief asks beyond them.
+    proved = bool(read_proofs(proof_dir(repo, args.stage)))
+    checks.append(check_round_logs(logs_dir, rnd, require_present=not (args.allow_empty_logs or proved)))
     if args.commit:
         ok = run_cmd(["git", "-C", str(repo.project), "cat-file", "-e", f"{args.commit}^{{commit}}"], timeout=5.0)["ok"]
         checks.append({"name": "commit_exists", "pass": ok, "commit": args.commit})
-    posts = repo.read_board()
-    obj_eval = evaluate_objections(posts, args.stage, attempt)
-    checks.append({"name": "unresolved_objections", **obj_eval})
-    ack_eval = evaluate_ruling_acks(posts, args.stage, attempt)
-    checks.append({"name": "pending_ruling_acks", **ack_eval})
+    probe_ready: dict[str, Any] | None = None
     if args.commit:
         members = repo.load_members()
-        fail_rev = evaluate_fail_reviews(members, posts, args.stage, attempt, rnd)
-        checks.append({"name": "unaddressed_fail_reviews", **fail_rev})
+        sha = resolve_commit(repo, args.commit)
+        judged = check_verification(repo, stage_rec, args.stage, args.commit, sha)
+        checks.append(judged)
         scope = check_scope(repo, stage_rec, args.commit, scope_acks)
         checks.append(scope)
         checks.append(check_ci(repo, stage_rec, args.commit))
         if stage_rec.get("user_visible"):
             checks.append(check_acceptance(repo, args.stage, args.commit, stage_rec=stage_rec,
                                            members=members, attempt=attempt, rnd=rnd))
+        checks.append(evaluate_ui_reviews(repo, members, args.stage, attempt, rnd))
+        # Last, and only offered when all of the above passes: it must not find what a command finds for nothing.
+        if all(c["pass"] for c in checks):
+            probe_ready = {"commit": sha, "attempt": attempt, "round": rnd, "proof": judged["proof"]}
+        probe = check_probe(repo, stage_rec, members.get("workers") or {}, judged, sha,
+                            args.probe_unreproduced, (args.probe_ack or "").strip() or None)
+        checks.append(probe)
     all_pass = all(c["pass"] for c in checks)
     # Only a gate with --commit is recorded: stage-close accepts nothing else, so a gate without one never replaces it.
     if args.commit:
@@ -828,7 +842,13 @@ def cmd_verify_gate(args: argparse.Namespace) -> int:
             else:
                 now_rec["last_gate"] = {
                     "pass": all_pass, "round": rnd, "attempt": attempt, "report": str(report), "at": iso_str(utc_now()),
-                    "commit": args.commit, **({"scope_owner_acks": scope["owner_acks"]} if scope.get("owner_acks") else {})}
+                    "commit": args.commit, "risk_tier": judged.get("risk_tier"), "tamper_flags": judged.get("tamper_flags"),
+                    **({"scope_owner_acks": scope["owner_acks"]} if scope.get("owner_acks") else {}),
+                    **({"probe_owner_ack": probe["owner_ack"]} if probe.get("owner_ack") else {}),
+                    **({"probe_unreproduced": probe["unreproduced"]} if probe.get("unreproduced") else {})}
+                now_rec.pop("probe_ready", None)
+                if probe_ready:
+                    now_rec["probe_ready"] = probe_ready
                 repo.save_state(state)
     lines = [f"Verify-gate for stage '{args.stage}' round {rnd}: {'PASS' if all_pass else 'FAIL'}"]
     for c in checks:
@@ -841,7 +861,7 @@ def cmd_verify_gate(args: argparse.Namespace) -> int:
 
 
 def cmd_next_round(args: argparse.Namespace) -> int:
-    """Open the next fix round after a failed review; post the ruling to the board and refuse past max_review_rounds."""
+    """Open the next fix round; post the ruling to the board and refuse past max_review_rounds."""
     repo = Repo(args.project)
     cap = int(repo.load_config().get("max_review_rounds", DEFAULT_MAX_REVIEW_ROUNDS))
     ruling = Path(args.ruling).resolve()
@@ -897,8 +917,8 @@ def cmd_next_round(args: argparse.Namespace) -> int:
                     msg = (f"ROUND LIMIT: --owner-ack {owner_ack!r} was already used in attempt {attempt}; "
                            f"a fresh Owner ruling is required to open round {cur + 1}.")
                 else:
-                    msg = (f"ROUND LIMIT: round {cur}/{cap} failed review; do not open round {cur + 1}. Find the brief gap "
-                           "across the review reports, then `reset-stage --reason \"<gap>\"` and redo from base "
+                    msg = (f"ROUND LIMIT: round {cur}/{cap} did not pass; do not open round {cur + 1}. Find the brief gap "
+                           "across the reports, then `reset-stage --reason \"<gap>\"` and redo from base "
                            "(or ask the Owner for a single-round exception via `next-round --owner-ack \"<reason>\"`).")
                 return emit(args, {"ok": False, "error_code": "ROUND_LIMIT", "round": cur, "cap": cap,
                                    "attempt": attempt, "round_history": history}, [msg], exit_code=2)
@@ -953,6 +973,12 @@ def cmd_next_round(args: argparse.Namespace) -> int:
     return emit(args, payload, summary)
 
 
+def restart_contract(stage: dict[str, Any]) -> None:
+    """A redo revises the brief, so its contract is open again. `probes` stays: redoing must not buy more checks."""
+    for key in ("dispatch_counts", "contract_sha256", "probe_ready"):
+        stage.pop(key, None)
+
+
 def cmd_reset_stage(args: argparse.Namespace) -> int:
     """Count a from-base redo of a stage; halt instead of redoing once the cap is hit."""
     repo = Repo(args.project)
@@ -985,7 +1011,7 @@ def cmd_reset_stage(args: argparse.Namespace) -> int:
                 return 1
             stage.update(reset_count=0, status="briefing", round=1, attempt=next_attempt)
             stage.pop("halt", None)
-            stage.pop("dispatch_counts", None)
+            restart_contract(stage)
             archived = archive_logs(repo.stage_dir(args.stage))
             history.append({"at": now_iso, "event": "owner_ack", "attempt": next_attempt, "note": args.owner_ack, "archived_logs": archived})
             repo.save_state(state)
@@ -1007,7 +1033,7 @@ def cmd_reset_stage(args: argparse.Namespace) -> int:
                         [f"HALT: stage '{args.stage}' already reset {count}/{cap} times; escalate to Owner, "
                          "then resume via `reset-stage --owner-ack \"<ruling>\"`."], exit_code=2)
         stage.update(reset_count=count + 1, round=1, attempt=next_attempt, status="briefing")
-        stage.pop("dispatch_counts", None)
+        restart_contract(stage)
         archived = archive_logs(repo.stage_dir(args.stage))
         history.append({"at": now_iso, "event": "reset", "attempt": next_attempt, "note": args.reason, "archived_logs": archived})
         repo.save_state(state)
@@ -1093,6 +1119,14 @@ def dirty_worktrees(worktrees: list[Path]) -> list[str]:
     return dirty
 
 
+def measure(repo: Repo, rec: dict[str, Any], adir: Path) -> list[str]:
+    try:
+        line = record_merge(repo, rec, adir)
+    except Exception as exc:  # noqa: BLE001 - a measurement must never keep a finished stage open
+        line = f"metrics: not written ({exc}); rerun stage-close to try again"
+    return [line] if line else []
+
+
 def cmd_stage_close(args: argparse.Namespace) -> int:
     """Decide the close with one state write, then tidy the stage into archive/<s>/; board.jsonl stays whole."""
     repo = Repo(args.project)
@@ -1106,15 +1140,16 @@ def cmd_stage_close(args: argparse.Namespace) -> int:
     force_wt = bool(getattr(args, "force_remove_worktree", False))
     notes: list[str] = []
     removed_worktrees: list[dict[str, Any]] = []
+    if stage_phase(repo, repo.load_state(), stage) == "archived":
+        # A rerun is how a line that could not be written at the close gets its second chance.
+        return emit(args, {"ok": True, "stage": stage, "already_archived": True, "archive": str(adir)},
+                    [f"Stage '{stage}' is already archived at {adir}.", *measure(repo, read_json(adir / "stage.json", {}), adir)])
     with repo.lock():
         state = repo.load_state()
         phase = stage_phase(repo, state, stage)
-        if phase == "archived":
-            return emit(args, {"ok": True, "stage": stage, "already_archived": True, "archive": str(adir)},
-                        [f"Stage '{stage}' is already archived at {adir}."])
-        if phase == "none":
-            print(f"Error: stage '{stage}' not found", file=sys.stderr)
-            return 1
+        if phase in ("none", "archived"):  # archived: another stage-close finished since the check above
+            print(f"Error: stage '{stage}' {'is already archived' if phase == 'archived' else 'not found'}", file=sys.stderr)
+            return 0 if phase == "archived" else 1
         rec = state["stages"][stage]
         members = repo.load_members()
         workers = members.setdefault("workers", {})
@@ -1128,26 +1163,12 @@ def cmd_stage_close(args: argparse.Namespace) -> int:
             mine = {wid: w for wid, w in workers.items() if w.get("stage") == stage}
             live = sorted(wid for wid, w in mine.items() if w.get("status") in ("active", "ready"))
             pending_dispatches = sorted((rec.get("pending_dispatches") or {}).keys())
-            posts = repo.read_board()
-            attempt = int(rec.get("attempt", 1))
-            rnd = int(rec.get("round", 1))
-            objections, acks = evaluate_objections(posts, stage, attempt), evaluate_ruling_acks(posts, stage, attempt)
-            fail_rev = (
-                evaluate_fail_reviews(members, posts, stage, attempt, rnd)
-                if not owner_ack else {"pass": True, "unaddressed": []}
-            )
             stopped = stopped_status(rec)
             reasons = []
             if live:
                 reasons.append(f"workers still active/ready: {', '.join(live)} (run `close-worker` first)")
             if pending_dispatches:
                 reasons.append(f"dispatch(es) currently in-flight: {', '.join(pending_dispatches)} (wait for dispatch to finish)")
-            if not objections["pass"]:
-                reasons.append("unresolved objections: " + ", ".join(f"#{o['seq']}" for o in objections["unresolved"]))
-            if not acks["pass"]:
-                reasons.append("rulings awaiting ack: " + ", ".join(f"#{p['ruling_seq']} from {p['worker_id']}" for p in acks["pending"]))
-            if not fail_rev["pass"]:
-                reasons.append("unaddressed FAIL review(s): " + ", ".join(u["worker_id"] for u in fail_rev["unaddressed"]))
             if stopped:
                 if not owner_ack:
                     reasons.append(f"stage is {stopped}; closing a stopped stage requires --owner-ack \"<裁定>\"")
@@ -1163,9 +1184,6 @@ def cmd_stage_close(args: argparse.Namespace) -> int:
                 err_code = "WORKTREE_DIRTY" if (dirty_wts and len(reasons) == 1) else "STAGE_NOT_CLOSABLE"
                 return emit(args, {"ok": False, "error_code": err_code, "stage": stage, "reasons": reasons,
                                    "live_workers": live, "pending_dispatches": pending_dispatches,
-                                   "unresolved_objections": objections["unresolved"],
-                                   "pending_ruling_acks": acks["pending"],
-                                   "unaddressed_fail_reviews": fail_rev["unaddressed"],
                                    "dirty_worktrees": dirty_wts},
                             [f"Error: stage '{stage}' cannot be closed:", *[f"  - {r}" for r in reasons]], exit_code=1)
             # The decision is this one state write; every writer reads state under the lock, so none slips past it.
@@ -1271,6 +1289,7 @@ def cmd_stage_close(args: argparse.Namespace) -> int:
         atomic_write_json(adir / "stage.json", rec)
         del state["stages"][stage]
         repo.save_state(state)
+    notes.extend(measure(repo, rec, adir))
     closed = rec["closed"]
     all_removed = closed.get("worktrees_removed") or removed_worktrees
     summary = [f"Stage '{stage}' archived to {adir} ({len(closed['workers'])} worker record(s))."]

@@ -34,7 +34,7 @@ EFFORT_CHOICES = ["none", "minimal", "low", "medium", "high", "xhigh", "max"]
 ROLE_NAME_RE = re.compile(r"[a-z0-9][a-z0-9_-]{0,23}")
 ROLE_KINDS = ["write", "review"]
 
-POST_KINDS = ["brief", "done", "ask", "answer", "note", "alert", "ruling", "objection"]
+POST_KINDS = ["brief", "done", "ask", "answer", "note", "alert", "ruling"]
 
 ROUTER = "router"
 
@@ -55,7 +55,7 @@ DEFAULT_WATCHDOG = {
     "dormant_idle_ticks": 5,
 }
 
-# Fields a new role inherits from its kind. Writing and reviewing default to different vendors so review is cross-model.
+# Fields a new role inherits from its kind. Writing and checking default to different vendors so the check is cross-model.
 # dispatch refuses an empty model/effort: an unpinned role inherits whatever the CLI defaults to that day.
 DEFAULT_KINDS = {
     "write": {"ade": "hc", "cli": "claude", "model": "opus", "effort": "high"},
@@ -64,9 +64,12 @@ DEFAULT_KINDS = {
 
 DEFAULT_MAX_STAGE_RESETS = 2
 
-# Round n = one write pass (impl in round 1, fix after) plus its review; no round past the cap, reset instead.
+# Round n = one write pass (impl in round 1, fix after); no round past the cap, reset instead.
 DEFAULT_MAX_REVIEW_ROUNDS = 2
 ROUND_LIMIT_STATUS = "round_limit"
+
+# Cross-model checks per stage, counted apart from rounds: a fix for CI or a PR comment must not use one up.
+MAX_PROBES = 2
 
 # Max dispatches per (stage, attempt, round, role) before requiring Owner --owner-ack (prevents autonomous dispatch loops).
 DEFAULT_MAX_DISPATCHES_PER_ROUND = 3
