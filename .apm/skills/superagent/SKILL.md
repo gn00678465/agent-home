@@ -239,7 +239,7 @@ superagent.py dispatch --project $P --stage 01-x --role review --worktree <實�
 
 - `VERDICT: PASS`：gate 通過。之後只有合併 `main` 進來時，結果繼續有效；程式再改過就由 Owner 決定（`--probe-ack`）。不擋合併的觀察記進報告或 PR，不為它再開一輪。
 - `VERDICT: FAIL`：只有會弄丟資料、有安全漏洞、嚴重破壞契約的問題才會出現這個判定，報告附能重現的測試。先在這個 commit 跑那些測試：
-  - **測試失敗，問題成立**：寫 `ruling_r<n>.md`，跑 `next-round`，派寫作角色修正，並把重現的測試加進專案。修好、gate 又只剩這項時，再派最後一次檢查，它只看修正的部分。
+  - **測試失敗，問題成立**：寫 `ruling_r<n>.md`，跑 `next-round`，派寫作角色修正，把重現的測試加進專案，並登記到 `verification/replay.json`（問題屬於哪一類；同類第二次要寫規則）。修好、gate 又只剩這項時，再派最後一次檢查，它只看修正的部分。
   - **測試通過，問題不成立**：把輸出寫成日誌（最後一行 `exit=0`），用 `verify-gate --commit <SHA> --probe-unreproduced <日誌>` 放行。
 
 每個階段**最多檢查兩次**，重做也不歸零。第二次仍有成立的問題，就把兩份報告和建議交給 Owner；Owner 接受時帶 `--probe-ack "<裁定>"`。
@@ -250,6 +250,7 @@ superagent.py dispatch --project $P --stage 01-x --role review --worktree <實�
 | `PROBE_RUNNING` | 上一位還沒結束 |
 | `PROBE_SAME_MODEL` | 和實作者同一個模型。用 `set-role` 換成另一家 |
 | `PROBE_NEEDS_TEST` | 修正沒有動到任何測試。補上重現問題的測試 |
+| `PROBE_NEEDS_CASE` | 修正沒有登記問題。在 `verification/replay.json` 加一條，寫明類型和測試 |
 | `PROBE_LIMIT` | 兩次用完，或上一次已通過。問 Owner |
 
 檢查者沒寫報告就結束（逾時、額度用完）不算次數，關掉後再派一位。
@@ -351,7 +352,7 @@ superagent.py dispatch --project $P --stage 01-x --role review --worktree <實�
 4. 把階段紀錄寫成 `archive/<s>/stage.json`（含 `worktrees_removed`，帶 `--keep-worktree` 時記於 `worktrees_kept`）。
 5. 從 state 刪掉這個階段。
 
-整理完，`machine.json` 有 `metrics_file` 時，替合併的 PR 寫一行量測紀錄：耗時、風險、防偷改標記、跨模型檢查次數和找到的嚴重問題。同一個 PR 只寫一次；也會補上合併滿 7 天的 PR 有沒有被退回。寫入失敗只提示，不影響結案，重跑同一行 `stage-close` 就會補寫。token 數填 `null`，由量測腳本補。
+整理完，`machine.json` 有 `metrics_file` 時，替合併的 PR 寫一行量測紀錄：耗時、風險、防偷改標記、跨模型檢查次數和找到的嚴重問題。同一個 PR 只寫一次；也會補上合併滿 7 天的 PR 有沒有被退回，並照專案的登記簿更新每個 PR 合併後才發現幾個問題（`escaped_bugs`）。寫入失敗只提示，不影響結案，重跑同一行 `stage-close` 就會補寫。token 數填 `null`，由量測腳本補。
 
 每一步都看現有檔案決定要不要做。中途中斷時，重跑同一行 `stage-close` 就會補完。重跑不再檢查前置條件。重跑帶的 `--owner-ack` 不會改掉已記的裁定，輸出會註明忽略了它。`board.jsonl` 不動，seq 和讀取游標照舊。
 

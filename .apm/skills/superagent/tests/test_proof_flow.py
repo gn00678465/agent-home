@@ -219,7 +219,12 @@ class CrossModelCheck(FlowBase):
         self.assertEqual((code, checks["cross_model_check"]["verdict"]), (1, "FAIL"))
         self.gate(self.risky("x = 2\n"))
         self.assertEqual(self.probe("--name", "p2")[1]["error_code"], "PROBE_NEEDS_TEST")
-        fixed = self.risky("x = 3\n", tests__login="def test_login():\n    assert 1\n")
+        self.gate(self.risky("x = 3\n", tests__login="def test_login():\n    assert 1\n"))
+        self.assertEqual(self.probe("--name", "p2")[1]["error_code"], "PROBE_NEEDS_CASE")
+        case = {"id": "7-1", "pull_request": 7, "class": "open-door", "found": "review", "status": "fixed", "problem": "anyone can log in",
+                "tests": [{"path": "tests/login.py", "name": "test_login"}]}
+        fixed = self.commit({"verification/replay.json": json.dumps({"classes": {"open-door": {"mistake": "no check"}}, "cases": [case]})})
+        flow.give_proof(self.repo, "s1", fixed, risk={"tier": "high", "reasons": []}, probe={"required": True, "reasons": []})
         self.gate(fixed)
         code, res = self.probe("--name", "p2")
         self.assertEqual(code, 0, res)
@@ -360,10 +365,21 @@ class Metrics(FlowBase):
 
         # Reverted just now: inside seven days for the one merged at 6.9 days, outside for the one at 8.
         rows = [row(1, kept, 8), row(2, undone, 8), row(3, undone, 6.9), row(4, undone, 8, "own/other")]
-        self.assertEqual(metrics.backfill(rows, self.proj, "own/demo", now + timedelta(hours=1)), 2)
+        self.assertEqual(metrics.backfill(rows, self.proj, "own/demo", now + timedelta(hours=1)), 3)
+        self.assertEqual(metrics.backfill(rows, self.proj, "own/demo", now + timedelta(hours=1)), 0)
         self.assertEqual([r["quality_and_human"]["reverted_within_7d"] for r in rows], [False, False, None, None])
         metrics.backfill(rows, self.proj, "own/demo", now + timedelta(days=1))
         self.assertEqual([r["quality_and_human"]["reverted_within_7d"] for r in rows], [False, False, True, None])
+
+    def test_rows_count_the_problems_found_after_the_merge(self) -> None:
+        cases = [{"pull_request": 1, "found": "user"}, {"pull_request": 1, "found": "later_work"}, {"pull_request": 1, "found": "review"},
+                 {"pull_request": "unknown", "found": "user"}]
+        self.commit({"verification/replay.json": json.dumps({"cases": cases})})
+        flow.git(self.proj, "branch", "-f", "main", "HEAD")
+        merged = iso_str(utc_now())
+        rows = [{"pr_id": f"own/demo#{n}", "mode": "proof_driven", "quality_and_human": {"reverted_within_7d": None}, "extra": {"merged": merged}} for n in (1, 2)]
+        metrics.backfill(rows, self.proj, "own/demo", utc_now())
+        self.assertEqual([r["quality_and_human"]["escaped_bugs"] for r in rows], [2, 0])
 
 
 if __name__ == "__main__":

@@ -11,12 +11,13 @@ import json
 import os
 import re
 import time
+from collections import Counter
 from datetime import datetime, timedelta
 from pathlib import Path
 from statistics import median
 from typing import Any, Iterator
 
-from .proof import finished_probes, read_proofs, rules_ref
+from .proof import REGISTER, finished_probes, read_proofs, rules_ref
 from .store import Repo, iso_str, parse_iso, read_json, run_cmd, utc_now
 
 SLUG_RE = re.compile(r"(?:^|[@/])github\.com(?::\d+/|[:/])([\w.-]+/[\w.-]+?)(?:\.git)?/?$")
@@ -92,15 +93,26 @@ def reverted(project: Path, ref: str, merge_commit: str, merged: datetime) -> bo
     return bool(res["stdout"].strip())
 
 
+def escaped(project: Path, ref: str) -> Counter[str]:
+    """Problems found after the merge, per PR that caused them, from the project's register."""
+    res = run_cmd(["git", "-C", str(project), "show", f"{ref}:{REGISTER}"], timeout=10.0)
+    cases = json.loads(res["stdout"]).get("cases", []) if res["ok"] else []
+    return Counter(str(c.get("pull_request")) for c in cases if c.get("found") != "review")
+
+
 def backfill(rows: list[dict[str, Any]], project: Path, slug: str, now: datetime) -> int:
-    """Rows of this project that are seven days old now: was the PR reverted in that time?"""
-    n = 0
+    """What only time tells: was the PR reverted within seven days, and how many of its problems were found later?"""
+    n, ref = 0, rules_ref(project)
+    found = escaped(project, ref)
     for row in rows:
         merged, quality = parse_iso((row.get("extra") or {}).get("merged")), row.get("quality_and_human") or {}
-        if (row.get("mode") == "proof_driven" and row["pr_id"].startswith(f"{slug}#") and merged
-                and quality.get("reverted_within_7d") is None and now - merged >= REVERT_WINDOW):
-            quality["reverted_within_7d"] = reverted(project, rules_ref(project), row["extra"]["merge_commit"], merged)
-            n += 1
+        if row.get("mode") != "proof_driven" or not row["pr_id"].startswith(f"{slug}#") or not merged:
+            continue
+        before = dict(quality)
+        quality["escaped_bugs"] = found[row["pr_id"].rpartition("#")[2]]
+        if quality.get("reverted_within_7d") is None and now - merged >= REVERT_WINDOW:
+            quality["reverted_within_7d"] = reverted(project, ref, row["extra"]["merge_commit"], merged)
+        n += quality != before
     return n
 
 

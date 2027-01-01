@@ -24,6 +24,7 @@ VERIFY = "verification/verify.py"
 CONFIG = "verification/config.json"
 CONTRACT = "verification/proof-contract.md"
 PROBE = "verification/blind-spot-probe.md"
+REGISTER = "verification/replay.json"
 PROTECTED_BLOCK_RE = re.compile(r"^```protected-tests[ \t]*\n.*?^```", re.M | re.S)
 CONTRACT_SECTION_RE = re.compile(r"^## Proof Contract[ \t]*$.*", re.M | re.S)
 VERDICTS = "VERDICT: PASS|VERDICT: FAIL"
@@ -80,7 +81,7 @@ def run_verify(project: Path, ref: str, *argv: str) -> dict[str, Any]:
         if res["returncode"] not in (0, 1) or not out.is_file():
             raise FlowError(f"verify.py {argv[0]} could not run: {(res['stderr'] or res['stdout']).strip()[-600:]}")
         return {"pass": res["ok"], "data": json.loads(out.read_text(encoding="utf-8")),
-                "lines": [ln for ln in res["stdout"].splitlines() if ln.startswith(("contract:", "tamper:", "fix:"))]}
+                "lines": [ln for ln in res["stdout"].splitlines() if ln.startswith(("contract:", "tamper:", "recurring:", "fix:"))]}
 
 
 def brief_path(repo: Repo, rec: dict[str, Any]) -> Path:
@@ -286,6 +287,8 @@ def probe_blocker(repo: Repo, rec: dict[str, Any], workers: dict[str, Any], role
     since = run_verify(repo.project, rules_ref(repo.project), "classify", "--commit", ready["commit"], "--since", done[-1]["commit"])
     if not since["data"]["since"]["test_files"]:
         return "PROBE_NEEDS_TEST", f"no test changed since {done[-1]['commit'][:9]}; add the one that reproduces the problem"
+    if not since["data"]["since"]["cases"]:
+        return "PROBE_NEEDS_CASE", f"{REGISTER} has no new case since {done[-1]['commit'][:9]}; register the problem with its class"
     return None
 
 
