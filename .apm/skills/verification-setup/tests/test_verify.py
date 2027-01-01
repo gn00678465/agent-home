@@ -403,6 +403,13 @@ class Replay(Case):
                 self.assertIn(text, out)
                 self.git("reset", "-q", "--hard", "HEAD^")
 
+    def test_another_test_that_needs_the_fix_does_not_hide_this_one(self) -> None:
+        self.write("run.sh", (self.root / "run.sh").read_text(encoding="utf-8").replace("needs_new b_test.go", "needs_new ./*_test.go"))
+        self.write("c_test.go", "func TestOther(t) {\n\tt.Error(needs_new)\n}\n")
+        self.fix(code="fixed + new_name")
+        rc, _, out = self.run_verify("replay", "--case", "2-1")
+        self.assertEqual(rc, 0, out)
+
     def test_an_older_problem_names_its_commits(self) -> None:
         self.fix()
         fixed = self.git("rev-parse", "HEAD")

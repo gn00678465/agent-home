@@ -709,20 +709,31 @@ def replay_case(case: dict[str, Any], cfg: dict[str, Any], fixed: str, broken: s
 
         after = run("fixed")
         changed = git("-C", str(tree), "diff", "--no-renames", "--name-only", "-z", broken, fixed).decode("utf-8", "surrogateescape").split("\0")
-        for path in [p for p in changed if p and not matches(p, cfg["tamper"]["test_files"])]:
-            target = tree / path
-            done = subprocess.run(["git", "-C", str(tree), "checkout", "--quiet", broken, "--", path], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-            if done.returncode:
-                target.unlink(missing_ok=True)
+
+        def put_back(paths: list[str]) -> None:
+            for path in paths:
+                done = subprocess.run(["git", "-C", str(tree), "checkout", "--quiet", broken, "--", path], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                if done.returncode:
+                    (tree / path).unlink(missing_ok=True)
+
+        def no_test_ran(result: dict[str, Any]) -> bool:
+            text = decode((logs / result["log"]).read_bytes())
+            return result["error"] == "the command ran no test" or bool(cfg.get("did_not_build") and re.search(cfg["did_not_build"], text, re.M))
+
+        put_back([p for p in changed if p and not matches(p, cfg["tamper"]["test_files"])])
         before = run("broken")
+        others = [p for p in changed if matches(p, cfg["tamper"]["source_files"]) and matches(p, cfg["tamper"]["test_files"])
+                  and p not in {t["path"] for t in case["tests"]}]
+        if others and any(no_test_ran(b) for b in before):
+            put_back(others)
+            before = run("broken-alone")
         for test, good, bad in zip(case["tests"], after, before):
-            text = decode((logs / bad["log"]).read_bytes())
             problem = None
             if not good["pass"]:
                 problem = f"fails with the fix too: {good['error']}"
             elif bad["pass"]:
                 problem = "passes without the fix, so it does not catch the problem"
-            elif bad["error"] == "the command ran no test" or (cfg.get("did_not_build") and re.search(cfg["did_not_build"], text, re.M)):
+            elif no_test_ran(bad):
                 problem = "cannot run without the fix; write it against what existed before"
             out["tests"].append({**test, "fixed": good["pass"], "broken": bad["pass"], "problem": problem})
             out["pass"] = out["pass"] and problem is None
