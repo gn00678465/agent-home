@@ -27,13 +27,13 @@ def check_tamper(change: Change, cfg: dict[str, Any], register: dict[str, Any], 
     tests = [p for p in sorted(change.status) if matches(p, rules["test_files"]) or was[p] or now_is[p]]
     before = {p: split_tests(was[p], functions) for p in tests}
     after = {p: split_tests(now_is[p], functions) for p in tests}
-    arrived: dict[str, int] = {}
+    arrived: dict[str, list[tuple[str, str]]] = {}
     for p in tests:
         for name, body in after[p].items():
             if name and name not in before[p]:
-                arrived[name] = max(arrived.get(name, 0), count(asserts, body))
-                if count(skips, body):
-                    notes.append(f"new test with a skip: {p} {name}")
+                arrived.setdefault(name, []).append((p, body))
+    gone = {name for p in tests for name in before[p] if name not in after[p]}
+    notes += [f"new test with a skip: {p} {name}" for name, places in arrived.items() if name not in gone for p, body in places if count(skips, body)]
 
     for p in tests:
         for name, body in before[p].items():
@@ -41,8 +41,14 @@ def check_tamper(change: Change, cfg: dict[str, Any], register: dict[str, Any], 
             now = after[p].get(name)
             label = name or "top of the file"
             if now is None:
-                if had and arrived.get(name, -1) < had:
+                # A test with this name in another file is the same test that moved, when it checks as much.
+                moved = [(q, count(skips, text) - count(skips, body), count(mutes, text) - count(mutes, body))
+                         for q, text in arrived.get(name, []) if count(asserts, text) >= had]
+                if had and not moved:
                     flag("removed_test", p, f"{label} is gone with {had} assertion(s)")
+                elif moved and not any(skip <= 0 and mute <= 0 for _, skip, mute in moved):
+                    q, skip, _ = moved[0]
+                    flag("added_skip" if skip > 0 else "added_suppression", q, f"{label} came from {p} and is switched off here")
                 continue
             has = count(asserts, now)
             if has < had:

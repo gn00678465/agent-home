@@ -184,6 +184,28 @@ class Tamper(Case):
         self.assertEqual((rc, self.kinds(result), result["risk"]["tier"]), (0, [], "low"))
         self.assertIn("new test with a skip: a_test.go TestC", out)
 
+    def test_a_test_that_is_switched_off_while_it_moves_is_flagged(self) -> None:
+        moved = "func TestB(t) {\n\tt.Error(3)\n}\n"
+        for kind, text in {"added_skip": moved.replace("\tt.Error", "\tt.Skip()\n\tt.Error"), "added_skip ": "var _ = t.Skip()\n" + moved,
+                           "added_suppression": moved.replace("(3)", "(3) //nolint")}.items():
+            with self.subTest(text):
+                self.git("checkout", "-q", "--", ".")
+                self.write("a_test.go", TEST.replace(moved, ""))
+                self.write("b_test.go", text)
+                rc, result, _ = self.classify()
+                self.assertEqual((rc, self.kinds(result), result["risk"]["tier"], result["probe"]["required"]), (1, [kind.strip()], "high", True))
+                self.assertEqual(result["tamper_check"]["missing_reasons"], ["b_test.go"])
+
+    def test_a_test_that_was_off_already_may_move(self) -> None:
+        moved = "func TestB(t) {\n\tt.Skip() //nolint\n\tt.Error(3)\n}\n"
+        self.write("a_test.go", TEST.replace("func TestB(t) {\n\tt.Error(3)\n}\n", moved))
+        self.commit()
+        self.git("branch", "-f", "main")
+        self.write("a_test.go", TEST.replace("func TestB(t) {\n\tt.Error(3)\n}\n", ""))
+        self.write("b_test.go", moved)
+        rc, result, _ = self.classify()
+        self.assertEqual((rc, self.kinds(result)), (0, []))
+
     def test_line_endings_alone_are_not_a_change_of_a_test(self) -> None:
         self.write("a_test.go", TEST.replace("\n", "\r\n"))
         rc, result, _ = self.classify()

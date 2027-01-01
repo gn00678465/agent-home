@@ -59,6 +59,10 @@ def watch(repo: str, run_id: str, limit: float) -> int:
     if second["conclusion"] == "success":
         say(f"Flaky: {failed} failed on {first['head_sha'][:9]} and passed on the second attempt. Nothing is reverted. {first['html_url']}")
         return 0
+    if second["conclusion"] != "failure":
+        say(f"Unknown: {failed} failed on {first['head_sha'][:9]}, and the second attempt ended as {second['conclusion']}, which is no second failure. "
+            f"Nothing is recorded or reverted. Run it again: {first['html_url']}")
+        return 1
     return anomaly(repo, first["head_sha"], f"{failed} failed twice", first["html_url"], first["path"])
 
 

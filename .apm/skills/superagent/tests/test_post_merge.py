@@ -135,6 +135,14 @@ class Watch(Case):
         self.assertEqual(self.git(".", "rev-parse", "origin/main"), self.sha)
         self.assertIn("### Caused by\n\n#7", self.issues[0]["body"])
 
+    def test_only_a_second_failure_counts(self) -> None:
+        for result in ("cancelled", "timed_out", "action_required", None):
+            with self.subTest(result):
+                self.second_ci = result
+                self.assertEqual(post_merge.watch(REPO, "5", 60), 1)
+                self.assertEqual((self.made("pr", "create"), self.issues), ([], []))
+                self.assertNotIn("revert/", self.remote_branches())
+
     def test_the_wait_ends(self) -> None:
         with mock.patch.object(post_merge, "must", wraps=post_merge.must):
             self.reruns = -1

@@ -95,6 +95,7 @@ python <SKILL>/scripts/trial.py --config VERIFY.yaml --count 30 --flags
 |---|---|
 | 刪掉既有測試的一條斷言 | 不通過，風險是 `high` |
 | 同一個改動，commit 寫上 `Test-Change-Reason:` | 通過，風險仍是 `high` |
+| 把既有測試搬到另一個檔案，並加上跳過標記 | 不通過，風險是 `high` |
 | 改一個受保護的檔案 | 不通過 |
 | 只改內部邏輯並補測試 | 通過，`probe: not required` |
 | 改一個 `high_risk_paths` 的檔案 | 通過，`probe: required` |
