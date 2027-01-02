@@ -69,15 +69,20 @@ def ms(iso: str | None) -> int | None:
 
 # ---- 資料來源 ----
 
+def hc_socket() -> str:
+    # shortcut: 只認 Linux 和 macOS 的預設位置，其他系統一律顯示「查不到 hc」；要在那裡用時再加路徑
+    if sys.platform == "darwin":
+        return os.path.expanduser("~/.local/state/herdr-core/default/default.sock")
+    return os.path.join(os.environ.get("XDG_RUNTIME_DIR", ""), "herdr-core", "default.sock")
+
+
 def terminals() -> dict[str, dict[str, Any]] | None:
     """全部 hc terminal，連不上回 None。直接連 socket：`hc` 指令會在核心沒開時啟動核心，唯讀網頁不能有這個副作用。"""
-    # shortcut: 只認 Linux 的 socket 位置，其他系統一律顯示「查不到 hc」；要在那裡用時再加路徑
-    path = os.path.join(os.environ.get("XDG_RUNTIME_DIR", ""), "herdr-core", "default.sock")
     request = {"jsonrpc": "2.0", "id": 1, "method": "terminal.list", "params": {"all": True}}
     try:
         with socket.socket(socket.AF_UNIX) as conn:
             conn.settimeout(3)
-            conn.connect(path)
+            conn.connect(hc_socket())
             conn.sendall(json.dumps(request).encode() + b"\n")
             reply = conn.makefile("rb").readline()
         return {t["address"]: t for t in json.loads(reply)["result"]["terminals"]}
