@@ -1,0 +1,18 @@
+{
+  "id": "loop-table-with-another-field-name",
+  "pull_request": 48,
+  "class": "misses-a-weakened-test",
+  "found": "later_work",
+  "status": "fixed",
+  "problem": "a table in the head of a for loop got another expected value and the change stayed low, because its column was called reason and not want",
+  "tests": [
+    {
+      "path": ".apm/skills/superagent/tests/test_engine.py",
+      "name": "test_a_table_in_the_head_of_a_loop_that_expects_another_value_is_flagged"
+    },
+    {
+      "path": ".apm/skills/superagent/tests/test_engine.py",
+      "name": "test_only_what_the_loop_compares_is_an_expected_value"
+    }
+  ]
+}

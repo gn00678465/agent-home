@@ -106,6 +106,46 @@ MANAGED = r'''func TestSkillDirectoryIsManaged(t *testing.T) {
 MANAGED_AFTER = MANAGED.replace(r'''		{".claude/skills/SK/SKILL.md", false, false},
 ''', r'''		{".claude/skills/SK/SKILL.md", false, folds},
 ''')
+# Pull request 268 of apm-go: the last row stopped expecting a high risk, and rows of another package came before it.
+LOOP_TABLE = r'''func TestCheckSH_OnlyARemovedNameIsHighRisk(t *testing.T) {
+	parallelOnWindows(t)
+	shPath := requireSH(t)
+	repo, _, _, env := setupFakeCheckRepo(t, "main", "")
+	command := "package main\n\nfunc f() {\n\tcmd.Flags().BoolVar(&all, \"all\", false, \"every one\")\n\tcheck(1)\n}\n"
+	links := "package deploy\n\nfunc Link(a string) error {\n\treturn try(a, 1)\n}\n"
+	files := map[string]string{"cmd/apm-go/list.go": command, "internal/deploy/link.go": links}
+	for rel, text := range files {
+		writeTextFile(t, filepath.Join(repo, filepath.FromSlash(rel)), text, 0o644)
+	}
+	useRealEngine(t, repo, env)
+	for _, c := range []struct{ rel, old, new, reason string }{
+		{"cmd/apm-go/list.go", "check(1)", "check(2)", ""},
+		{"cmd/apm-go/list.go", "\"every one\"", "\"each one\"", ""},
+		{"cmd/apm-go/list.go", "\"all\", false", "\"every\", false", "removed_lines: cmd/apm-go/list.go no longer has all"},
+		{"internal/deploy/link.go", "(a, 1)", "(a, 2)", ""},
+		{"internal/deploy/link.go", "Link(a string)", "Link(a, b string)", ""},
+		{"internal/deploy/link.go", "Link(a string)", "Join(a string)", "removed_lines: internal/deploy/link.go no longer has Link"},
+	} {
+		full := filepath.Join(repo, filepath.FromSlash(c.rel))
+		writeTextFile(t, full, strings.Replace(files[c.rel], c.old, c.new, 1), 0o644)
+		_, _, outDir := runCheckSH(t, shPath, repo, env)
+		triage := readFileOrEmpty(filepath.Join(outDir, "triage.log"))
+		writeTextFile(t, full, files[c.rel], 0o644)
+		tier := "risk_tier: low"
+		if c.reason != "" {
+			tier = "risk_tier: high"
+		}
+		if triageLine(triage, "risk_tier") != tier || c.reason != "" && !strings.Contains(triage, "risk_reason: "+c.reason) {
+			t.Errorf("%s with %q got triage:\n%s", c.rel, c.new, triage)
+		}
+	}
+}
+'''
+LOOP_TABLE_AFTER = LOOP_TABLE.replace('command, "internal', 'command, "deploy/link.go": links, "internal').replace(
+    '''\t\t{"internal/deploy/link.go", "(a, 1)"''', '''\t\t{"deploy/link.go", "(a, 1)", "(a, 2)", ""},
+\t\t{"deploy/link.go", "Link(a string)", "Link(a, b string)", ""},
+\t\t{"deploy/link.go", "Link(a string)", "Join(a string)", "removed_lines: deploy/link.go no longer has Link"},
+\t\t{"internal/deploy/link.go", "(a, 1)"''').replace('"removed_lines: internal/deploy/link.go no longer has Link"', '""')
 CONTRACT = """# Brief
 
 ## Proof Contract
@@ -265,6 +305,123 @@ class Tamper(Case):
         self.assertEqual(found, {"cmd/adopted_test.go": ["changed_expectation"], "deploy/managed_test.go": ["changed_expectation"]})
         self.assertEqual((self.result["risk"]["tier"], self.result["probe"]["required"]), ("high", True))
         self.assertEqual(self.result["tamper_check"]["missing_reasons"], ["cmd/adopted_test.go", "deploy/managed_test.go"])
+
+    def test_a_table_in_the_head_of_a_loop_that_expects_another_value_is_flagged(self) -> None:
+        self.assertEqual(self.flagged({"tools/gate_test.go": (LOOP_TABLE, LOOP_TABLE_AFTER)}), {"tools/gate_test.go": ["changed_expectation"]})
+        self.assertEqual((self.result["risk"]["tier"], self.result["probe"]["required"]), ("high", True))
+
+    def test_only_what_the_loop_compares_is_an_expected_value(self) -> None:
+        base = """func TestA(t *testing.T) {
+	for _, c := range []struct{ in, out string; code int; run func() error }{
+		{"a", "one", 1, func() error { return make("a") }},
+		{"b", "two", 2, nil},
+	} {
+		if err := c.run(); err != nil {
+			t.Fatal(err)
+		}
+		result := c.out
+		if got, rc := f(c.in); got != result || rc != c.code {
+			t.Errorf("%s: %s", c.in, got)
+		}
+	}
+	for key, value := range map[string]string{"k1": "v1", "k2": "v2"} {
+		if find(key) != value {
+			t.Error(key)
+		}
+	}
+	for _, line := range []string{"first", "second"} {
+		if !strings.Contains(text, line) {
+			t.Error(line)
+		}
+	}
+	for _, k := range []Key{key("s", 1), key("s", 2)} {
+		if got := read(k.Path); got != k.Skill {
+			t.Error(got)
+		}
+	}
+	for _, arg := range []string{"list", "tree"} {
+		if got := run(arg); got != 0 {
+			t.Error(got)
+		}
+	}
+}
+"""
+        self.check_edits("go", "p/{}_test.go", base, [
+            ('"one", 1', '"uno", 1'), ('"two", 2', '"two", 3'), ('{"b", "two", 2, nil},\n', ""), ('"one", 1', '"two", 1'), ('"k1": "v1"', '"k1": "v2"'), ('"k1": "v1", ', ""),
+            ('"first", "second"', '"first", "other"'), (', "second"', ""), ('key("s", 2)', 'key("s", 3)')], [
+            ('{"a", "one"', '{"z", "one"'), ('make("a")', 'make("z")'), ('{"b", "two", 2, nil},\n', '{"b", "two", 2, nil},\n\t\t{"c", "three", 3, nil},\n'),
+            ('"k1": "v1"', '"k9": "v1"'), ('"k1": "v1"', '"k0": "v0", "k1": "v1"'), ('"first", ', '"first", "more", '), ('"list", "tree"', '"list", "other"'), ('"list", ', ""),
+            ('{"a", "one", 1, func() error { return make("a") }},\n\t\t{"b", "two", 2, nil}', '{in: "b", out: "two", code: 2},\n\t\t{in: "a", code: 1, out: "one"}')])
+
+    def test_a_value_that_is_only_handed_on_is_no_expected_value(self) -> None:
+        self.check_edits("go", "p/{}_test.go", """func TestA(t *testing.T) {
+	for _, c := range []struct{ ref, kind, out string }{
+		{"HEAD", "git", "one"},
+		{"main", "", "two"},
+	} {
+		cfg := &Config{Packages: []Entry{
+			{Name: "tool", Ref: c.ref},
+		}}
+		want := Result{
+			Text: c.out,
+		}
+		if got := build(cfg); fmt.Sprint(got) != fmt.Sprint(want) || !(&Dep{Kind: c.kind}).Holds() {
+			t.Error(got)
+		}
+	}
+	for _, rel := range []string{"apm.yml", "apm.lock"} {
+		assertAbsent(t, filepath.Join(dir, filepath.FromSlash(rel)))
+	}
+}
+""", [('"one"', '"uno"'), ('"two"', '"three"'), ('"apm.yml"', '"apm.json"')], [('"HEAD"', '"head"'), ('"git"', '"hg"')])
+
+    def test_a_loop_table_that_is_written_differently_still_expects_the_same(self) -> None:
+        old = """func TestA(t *testing.T) {
+	for _, c := range []struct{ in, reason string }{
+		{"a", "one"},
+		{"b", ""},
+	} {
+		if got := f(c.in); got != c.reason {
+			t.Error(got)
+		}
+	}
+}
+"""
+        head, body = "for _, c := range []struct{ in, reason string }{", "\t} {\n\t\tif"
+        named = old.replace(head, "cases := []struct{ in, reason string }{").replace(body, "\t}\n\tfor _, c := range cases {\n\t\tif")
+        column = old.replace("in, reason string", "in, reason string; n int").replace('"one"}', '"one", 1}').replace('""}', '"", 2}').replace("f(c.in)", "f(c.in, c.n)")
+        renamed = old.replace("_, c", "_, tt").replace("c.", "tt.")
+        edits = {"named": named, "column": column, "renamed": renamed, "weaker": column.replace('"one", 1', '"two", 1')}
+        self.assertEqual(self.flagged({f"p/{k}_test.go": (old, v) for k, v in edits.items()}), {"p/weaker_test.go": ["changed_expectation"]})
+
+    def test_tables_in_the_loops_of_the_other_languages(self) -> None:
+        self.check_edits("python", "tests/test_{}.py", """def test_a():
+    for text, size in [
+        ("a", 1),
+        ("b", 2),
+    ]:
+        assert measure(text) == size
+    for case in [{"in": "x", "out": "y"}, {"in": "p", "out": "q"}]:
+        assert turn(case["in"]) == case["out"]
+    for key, value in {"k1": 10, "k2": 20}.items():
+        assert find(key) == value
+""", [('("a", 1)', '("a", 2)'), ('"out": "y"', '"out": "z"'), ('"k1": 10', '"k1": 11')], [('"in": "x"', '"in": "z"'), ('"k1": 10', '"k9": 10'), ('("b", 2),', '("b", 2),\n        ("c", 3),')])
+        self.check_edits("ts-bun", "tests/{}.test.ts", """it("a", () => {
+  for (const [text, size] of [["a", 1], ["b", 2]]) {
+    expect(measure(text)).toBe(size);
+  }
+  for (const { input, out } of [{ input: "x", out: "y" }, { input: "p", out: "q" }]) {
+    expect(turn(input)).toBe(out);
+  }
+});
+""", [('["a", 1]', '["a", 3]'), ('out: "y"', 'out: "z"')], [('["a", 1]', '["z", 1]'), ('input: "x"', 'input: "z"'), ('["b", 2]', '["b", 2], ["c", 3]')])
+        self.check_edits("rust", "tests/{}.rs", """#[test]
+fn a() {
+    for (text, size) in [("a", 1), ("b", 2)] {
+        assert_eq!(measure(text), size);
+    }
+}
+""", [('("a", 1)', '("a", 3)')], [('("a", 1)', '("z", 1)'), ('("b", 2)', '("b", 2), ("c", 3)')])
 
     def check_edits(self, preset: str, ending: str, base: str, changes: list[tuple[str, str]], kept: list[tuple[str, str]], more: dict | None = None) -> None:
         edits = {}

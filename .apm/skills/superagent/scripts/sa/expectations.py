@@ -35,9 +35,18 @@ MESSAGE = {"msg", "message"}
 STRICTER = {True: {"||", "or"}, False: {"&&", "and"}}  # what may follow a condition to fail, and an assertion to hold
 
 
+# A call that compares what it is given, or only builds a text or a path of it, so its arguments are as good as the sides of `==`.
+COMPARES = re.compile(r"(?:\bfmt\.Sprint\w*|\b(?:file)?path\.(?:Join|FromSlash|ToSlash)|\b(?:strings|bytes|slices|maps|reflect|errors|cmp)\.(?:Contains\w*|HasPrefix|HasSuffix|Count|Equal\w*|DeepEqual|Is|As)|\blen|\bstring|\.(?:startswith|endswith|includes|startsWith|endsWith|starts_with|ends_with|contains))$")
+
+
+ASKED = re.compile(r"\.\w+\(")  # `(&T{in}).Method()` asks what stands in the brackets
+
+
 class Token(NamedTuple):
     text: str
     argument: bool  # inside the arguments of a call that does not check
+    given: bool = False  # an index, what is called, or an argument of it unless the call compares it
+    member: bool = False  # the `b` of `a.b`, and the 0 of `a[0]`
 
 
 class Line(NamedTuple):
@@ -50,6 +59,27 @@ class Line(NamedTuple):
         return (*(t.text for t in self.tokens), self.conditions)
 
 
+class Test(NamedTuple):
+    """A test as it was read. The strings in `lines` are numbers; `show` puts them back."""
+    lines: list[str]
+    strings: list[str]
+    expected: dict[int, Line]
+
+    def show(self, part: str) -> str:
+        return re.sub(r"\x01(\d+)\x02", lambda m: self.strings[int(m.group(1))], part)
+
+
+def closings(code: str) -> dict[int, int]:
+    """Where each bracket closes; one that does not is not in it."""
+    found, opened = {}, []
+    for m in re.finditer(r"([(\[{])|[)\]}]", code):
+        if m.group(1):
+            opened.append(m.start())
+        elif opened:
+            found[opened.pop()] = m.start()
+    return found
+
+
 def scan(code: str) -> list[list[Token]]:
     """The tokens of each line, without the failure messages of the assertions."""
     out: list[list[Token]] = [[]]
@@ -57,6 +87,7 @@ def scan(code: str) -> list[list[Token]]:
     statement = -1  # how many brackets were open where a Python `assert` began
     dropping = -1  # how many brackets are open around the message that is left out
     last = ""
+    ends = closings(code)
     for m in TOKEN.finditer(code):
         text = m.group(0)
         if text in "([{":
@@ -69,7 +100,13 @@ def scan(code: str) -> list[list[Token]]:
                 values += bool(hit.group(2) and re.match(r"\s*(?:t|b|tb|f)\s*,", code[m.end():m.end() + 20]))
             body = text == "{" and BLOCK.search(code[code.rfind("\n", 0, m.start()) + 1:m.end()])  # a test written as an argument, as in it("a", () => {
             inside = bool(calls and calls[-1]["argument"] and not body)
-            calls.append({"argument": inside or call and not CHECKS.search(callee), "values": values, "seen": 1})
+            given = bool(calls and calls[-1]["given"] and not body)
+            other = call and not CHECKS.search(callee)
+            index = text == "[" and bool(re.search(r"[\w)\]]$", code[max(0, m.start() - 1):m.start()]))
+            # `check(got, want)` compares as a statement; in a condition `check` can be what is tested
+            asks = call and not (COMPARES.search(callee) or LIBRARY.search(callee) or not other and re.fullmatch(r"\s*[\w.!]+|.*\.to[A-Z]\w*", callee.rpartition("\n")[2]))
+            asked = not call and bool(ASKED.match(code, ends.get(m.start(), len(code)) + 1))
+            calls.append({"argument": inside or other, "given": given or bool(asks) or index or asked, "values": values, "seen": 1})
         elif text in ")]}":
             if calls:
                 calls.pop()
@@ -91,13 +128,15 @@ def scan(code: str) -> list[list[Token]]:
         elif text == "assert" and not out[-1] and code[m.end():m.end() + 1].isspace():
             statement = len(calls)
         if text not in SKIPPED and dropping < 0:
-            out[-1].append(Token(text, bool(calls and calls[-1]["argument"])))
+            before, called = code[max(0, m.start() - 2):m.start()], code[m.end():m.end() + 1] == "("
+            member = before.endswith(".") or bool(re.search(r"[\w)\]]\[$", before)) and not text.isidentifier()
+            out[-1].append(Token(text, bool(calls and calls[-1]["argument"]), called or bool(calls and calls[-1]["given"]), member))
         last = text
     return out
 
 
-def expected_lines(path: str, text: str, functions: re.Pattern[str] | None, expectations: re.Pattern[str] | None,
-                   asserts: re.Pattern[str] | None) -> list[Line]:
+def read_test(path: str, text: str, functions: re.Pattern[str] | None, expectations: re.Pattern[str] | None,
+              asserts: re.Pattern[str] | None) -> Test:
     comments, strings = next(v for ending, v in LEXERS.items() if path.endswith(ending))
     kept: list[str] = []
 
@@ -111,8 +150,9 @@ def expected_lines(path: str, text: str, functions: re.Pattern[str] | None, expe
     code = re.sub(r"(\+)[ \t]*\n\s*|(?<=\x02)[ \t]*\n\s*(?=\x01)", r"\1 ", code)  # one string that is written on several lines
     lines, tokens = [x.rstrip() for x in code.split("\n")], scan(code)
 
-    def show(part: str) -> str:
-        return re.sub(r"\x01(\d+)\x02", lambda m: kept[int(m.group(1))], part)
+    out: dict[int, Line] = {}
+    test = Test(lines, kept, out)
+    show = test.show
 
     def read(n: int, guard: bool, above: list[int]) -> Line:
         found = tokens[n]
@@ -121,9 +161,8 @@ def expected_lines(path: str, text: str, functions: re.Pattern[str] | None, expe
         if guard and ends and not (expectations and expectations.search(lines[n].rpartition(";")[0])):
             found = found[ends[-1] + 1:]
         around = sum(bool(GUARD.search(lines[a])) for a in above) + (guard and bool(re.match(r"\s*(?:\}\s*else|elif)\b", lines[n])))
-        return Line(tuple(Token(show(t.text), t.argument) for t in found if t.text != ";"), guard, around, show(lines[n].strip()))
+        return Line(tuple(t._replace(text=show(t.text)) for t in found if t.text != ";"), guard, around, show(lines[n].strip()))
 
-    out: dict[int, Line] = {}
     open_lines: list[tuple[int, int]] = []  # (indent, number) of the lines this one stands under
     for i, line in enumerate(lines):
         if not line:
@@ -147,7 +186,7 @@ def expected_lines(path: str, text: str, functions: re.Pattern[str] | None, expe
                 if GUARD.search(lines[n]):
                     out[n] = read(n, True, above[:at])
         open_lines.append((indent, i))
-    return [out[i] for i in sorted(out) if out[i].tokens]
+    return test._replace(expected={i: out[i] for i in sorted(out) if out[i].tokens})
 
 
 def declares(text: str, name: str) -> bool:
