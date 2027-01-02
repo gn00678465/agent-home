@@ -9,6 +9,8 @@ from pathlib import Path
 from typing import Any
 
 REPLAY = "verification/replay.json"
+# Each problem registered since then is a file of its own: two branches that add to the end of one list always conflict.
+CASES = "verification/cases"
 
 
 class UsageError(Exception):
@@ -66,18 +68,24 @@ def glob_regex(pattern: str) -> re.Pattern[str]:
 
 
 def matches(path: str, patterns: list[str]) -> bool:
-    return any(glob_regex(p).match(path) for p in patterns)
+    """Whether one of the patterns fits and none that starts with `!` does."""
+    return any(glob_regex(p).match(path) for p in patterns if p[:1] != "!") and not any(glob_regex(p[1:]).match(path) for p in patterns if p[:1] == "!")
 
 
 def decode(raw: bytes) -> str:
     return raw.decode("utf-8", "replace").replace("\r\n", "\n")
 
 
-def read_blobs(rev: str, paths: list[str]) -> dict[str, str]:
+def case_files(rev: str, cwd: Path | None = None) -> list[str]:
+    done = subprocess.run(["git", "ls-tree", "-z", "--name-only", rev, "--", f"{CASES}/"], stdout=subprocess.PIPE, check=True, cwd=cwd)
+    return [p for p in done.stdout.decode("utf-8", "surrogateescape").split("\0") if p.endswith(".json")]
+
+
+def read_blobs(rev: str, paths: list[str], cwd: Path | None = None) -> dict[str, str]:
     if not paths:
         return {}
     request = "".join(f"{rev}:{p}\n" for p in paths).encode("utf-8")
-    raw = subprocess.run(["git", "cat-file", "--batch"], input=request, stdout=subprocess.PIPE, check=True).stdout
+    raw = subprocess.run(["git", "cat-file", "--batch"], input=request, stdout=subprocess.PIPE, check=True, cwd=cwd).stdout
     out: dict[str, str] = {}
     at = 0
     for path in paths:

@@ -62,8 +62,11 @@ def cmd_hook_stop(args: argparse.Namespace) -> int:
     return 0
 
 
-def write_claude_settings(repo: Repo, wid: str, path: Path) -> Path:
+def write_claude_settings(repo: Repo, wid: str, path: Path, without_memory_of: Path | None = None) -> Path:
+    """`without_memory_of`: leave out the CLAUDE.md files of this folder and all they import, which can fill the context by themselves."""
     settings: dict[str, Any] = {"hooks": {"Stop": [{"hooks": [
         {"type": "command", "command": cli_cmd("hook-stop", repo, "--as", wid), "timeout": 30}]}]}}
+    if without_memory_of:
+        settings["claudeMdExcludes"] = [f"{without_memory_of.as_posix()}/**"]
     atomic_write_json(path, settings)
     return path

@@ -30,11 +30,12 @@ def detect_interactive_block(lines: list[str]) -> dict[str, str] | None:
 
 def probe_result(screen_text: str, *, backend_state: str, agent_status: str, status_msg: str = "",
                  exit_code: Any = None, pid: Any = None, process_tree: list[dict[str, Any]] | None = None,
-                 interactive: dict[str, str] | None = None) -> dict[str, Any]:
+                 interactive: dict[str, str] | None = None, status_ms: Any = None) -> dict[str, Any]:
     """The probe shape watch consumes, whatever ADE produced it."""
     lines, digest = normalize_screen_lines(screen_text)
     tree = process_tree or []
     return {"backend_ok": True, "backend_state": backend_state, "agent_status": agent_status, "status_msg": status_msg,
+            "status_ms": int(status_ms or 0),  # since when it has this status, in epoch milliseconds; 0 when the ADE does not say
             "exit_code": exit_code, "pid": pid, "screen_lines": lines, "screen_hash": digest, "process_tree": tree,
             "subtree_cpu_sec": round(sum(float(p.get("cpu_sec", 0)) for p in tree), 3),
             "interactive_match": interactive or detect_interactive_block(lines)}

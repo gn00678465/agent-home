@@ -156,20 +156,18 @@ class S5WorktreeRemovalRetryTests(Gap9Base):
         self.assertEqual(self.pass_gate()[0], 0)
 
         from sa import stage as sa_stage
-        real_run_cmd = sa_stage.run_cmd
+        real = sa_stage.set_aside
         fail_wt2_once = {"fail": True}
         removed_calls: list[str] = []
 
-        def flaky_run_cmd(argv: list[str], **kwargs):
-            if "worktree" in argv and "remove" in argv:
-                target = Path(argv[-1]).resolve()
-                removed_calls.append(str(target))
-                if target == wt2 and fail_wt2_once["fail"]:
-                    fail_wt2_once["fail"] = False
-                    return _fail("Permission denied (file locked)")
-            return real_run_cmd(argv, **kwargs)
+        def flaky(wd: Path, force: bool) -> Path:
+            removed_calls.append(str(wd))
+            if wd == wt2 and fail_wt2_once["fail"]:
+                fail_wt2_once["fail"] = False
+                raise OSError("Permission denied (file locked)")
+            return real(wd, force)
 
-        with mock.patch("sa.stage.run_cmd", side_effect=flaky_run_cmd):
+        with mock.patch("sa.stage.set_aside", side_effect=flaky):
             c1, r1 = self.close_stage()
             self.assertEqual(c1, 1)
             self.assertEqual(r1["error_code"], "WORKTREE_REMOVE_FAILED")
@@ -476,15 +474,7 @@ class Spec01And05bTests(Gap9Base):
         self.assertEqual(self.pass_gate()[0], 0)
 
         # First close fails worktree remove -> stays closed with worktrees_pending recording branch feat/s1-orig.
-        from sa import stage as sa_stage
-        orig_run = sa_stage.run_cmd
-
-        def fail_remove(cmd, **kwargs):
-            if cmd[:4] == ["git", "-C", str(self.repo.project), "worktree"] and "remove" in cmd:
-                return {"ok": False, "stdout": "", "stderr": "locked", "code": 1}
-            return orig_run(cmd, **kwargs)
-
-        with mock.patch("sa.stage.run_cmd", side_effect=fail_remove):
+        with mock.patch("sa.stage.set_aside", side_effect=OSError("locked")):
             rc1, res1 = self.close_stage()
         self.assertEqual((rc1, res1["error_code"]), (1, "WORKTREE_REMOVE_FAILED"))
 

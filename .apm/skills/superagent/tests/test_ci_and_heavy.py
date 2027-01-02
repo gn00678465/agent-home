@@ -180,6 +180,28 @@ class Heavy(unittest.TestCase):
             holder.wait()
             self.assertEqual(nxt.wait(30), 0, "the killed holder's test process was still running next to the new one")
 
+    @unittest.skipUnless(sys.platform == "win32", "only Windows gives each sandbox its own account")
+    def test_every_sandbox_may_use_the_lock_another_one_made(self) -> None:
+        root = self.root / ".superagent" / "heavy"
+        root.mkdir(parents=True)
+        for name in ("lock", "owner", "runs.jsonl"):
+            (root / name).touch()
+            # As the file of an earlier sandbox looks to a new one: no entry that lets it in.
+            subprocess.run(["icacls", str(root / name), "/inheritance:r", "/grant", "*S-1-5-18:F"], check=True, capture_output=True)
+        with self.assertRaises(PermissionError):
+            open(root / "lock", "a+b").close()
+        self.assertEqual(self.start("pass").wait(30), 0)
+        for name in ("lock", "owner", "runs.jsonl"):
+            subprocess.run(["icacls", str(root / name), "/save", str(self.root / "acl")], check=True, capture_output=True)
+            self.assertIn(";;;WD)", (self.root / "acl").read_text(encoding="utf-16-le"))  # WD: everyone
+
+    def test_a_lock_that_cannot_be_opened_says_what_to_do(self) -> None:
+        ran = self.root / "ran"
+        p = self.start(f"import pathlib; pathlib.Path({str(ran)!r}).touch()",
+                       prelude="h.open = lambda *a, **k: (_ for _ in ()).throw(PermissionError(13, 'Permission denied'))")
+        self.assertEqual((p.wait(30), ran.exists()), (77, False))
+        self.assertIn("HEAVY_LOCK_DENIED", p.stderr.read())
+
     def test_wait_is_bounded_and_runs_nothing(self) -> None:
         ready, ran = self.root / "ready", self.root / "ran"
         holder = self.start(f"import time, pathlib; pathlib.Path({str(ready)!r}).touch(); time.sleep(30)")

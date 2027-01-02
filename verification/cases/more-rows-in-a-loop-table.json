@@ -1,0 +1,14 @@
+{
+  "id": "more-rows-in-a-loop-table",
+  "pull_request": 48,
+  "class": "flags-a-harmless-change",
+  "found": "later_work",
+  "status": "fixed",
+  "problem": "more rows in a table that stands in the head of a for loop are taken for a changed expectation",
+  "tests": [
+    {
+      "path": ".apm/skills/superagent/tests/test_engine.py",
+      "name": "test_a_table_in_the_head_of_a_loop_may_get_more_rows"
+    }
+  ]
+}

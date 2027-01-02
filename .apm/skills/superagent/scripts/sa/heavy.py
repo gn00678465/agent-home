@@ -19,13 +19,14 @@ from pathlib import Path
 from typing import Any, BinaryIO
 
 from .constants import HEAVY_MIN_FREE_MB, HEAVY_POLL_SEC
-from .store import fcntl, heavy_dir, iso_str, utc_now
+from .store import fcntl, heavy_dir, iso_str, run_cmd, utc_now
 
 if fcntl is None:  # pragma: no cover - POSIX never gets here
     import msvcrt
 
 HELD_ENV = "SUPERAGENT_HEAVY_HELD"
 EXIT_WAIT_TIMEOUT = 75
+EXIT_LOCK_DENIED = 77
 
 
 def _try_lock(fh: BinaryIO) -> bool:
@@ -46,6 +47,28 @@ def _unlock(fh: BinaryIO) -> None:
     else:
         fh.seek(0)
         msvcrt.locking(fh.fileno(), msvcrt.LK_UNLCK, 1)
+
+
+def share_lock(repair: bool = False) -> Path:
+    """Make the lock's files and let every account use them: each Codex sandbox on Windows is an account of its own, and what a
+    folder allows does not reach files that were there before. `repair` also does this for files that exist already."""
+    root = heavy_dir()
+    for path in (root / "lock", root / "owner", root / "runs.jsonl"):
+        new = not path.exists()
+        with contextlib.suppress(OSError):
+            path.touch()
+        if sys.platform == "win32" and (new or repair):
+            run_cmd(["icacls", str(path), "/grant", "*S-1-1-0:(M)"], timeout=10.0)  # the SID of Everyone, which has another name per language
+    return root
+
+
+def open_lock() -> BinaryIO:
+    root = share_lock()
+    try:
+        return open(root / "lock", "a+b")
+    except PermissionError:
+        share_lock(repair=True)
+        return open(root / "lock", "a+b")
 
 
 def free_mb() -> int | None:
@@ -104,10 +127,16 @@ def cmd_heavy(args: argparse.Namespace) -> int:
     if os.environ.get(HELD_ENV):
         # A script already running under the lock calls heavy again: taking the lock twice would wait on itself.
         return subprocess.run(argv).returncode
+    try:
+        lock = open_lock()
+    except PermissionError as exc:
+        print(f"Error [HEAVY_LOCK_DENIED]: this account may not use {heavy_dir() / 'lock'} ({exc.strerror}). Nothing ran. "
+              "Tell the Coordinator: dispatching any member from its terminal repairs the file.", file=sys.stderr)
+        return EXIT_LOCK_DENIED
     root = heavy_dir()
     owner_file = root / "owner"
     start = time.monotonic()
-    with open(root / "lock", "a+b") as fh:
+    with lock as fh:
         said = None
         while True:
             if _try_lock(fh):

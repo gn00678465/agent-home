@@ -19,9 +19,10 @@ from .board import orca_sessions, post_message, stage_rulings, worker_instructio
 from .constants import (DEFAULT_KINDS, DEFAULT_MAX_DISPATCHES_PER_ROUND, DEFAULT_MAX_REVIEW_ROUNDS,
                         DEFAULT_MAX_STAGE_RESETS, DEFAULT_WATCHDOG, ROLE_NAME_RE, ROUND_LIMIT_STATUS,
                         ROUTER)
+from .heavy import share_lock
 from .hooks import write_claude_settings
 from .preflight import dispatch_blocker
-from .proof import BRIEF_ROLE, FlowError, check_contract, finished_probes, probe_blocker, probe_brief_text, probe_limit
+from .proof import BRIEF_ROLE, FlowError, check_contract, finished_probes, lock_contract, probe_blocker, write_probe_brief, probe_limit
 from .stage import (_default_roles_snapshot, display_status, is_ui_review_worker, local_done_check, reap_stale_reservations,
                     workdirs_in_use_elsewhere)
 from .store import (Repo, atomic_write_json, default_worktree_path, emit, ensure_home_ignored,
@@ -226,7 +227,7 @@ def cmd_dispatch(args: argparse.Namespace) -> int:
                             [f"Error [{blocked[0]}]: {blocked[1]}."], exit_code=1)
             probe_commit = stage_rec["probe_ready"]["commit"]
             if not args.dry_run:
-                brief.write_text(probe_brief_text(repo, stage_rec), encoding="utf-8")
+                write_probe_brief(repo, stage_rec, brief)
         elif role_kind == "write" and args.role != BRIEF_ROLE:
             contract_sha, problems = check_contract(repo, stage_rec, accept_change=bool(contract_ack))
             if problems:
@@ -308,6 +309,7 @@ def cmd_dispatch(args: argparse.Namespace) -> int:
                            "native_spawn": plan.native_spawn, "prior_rulings": prior_rulings, "instructions": instructions},
                     [f"[dry-run] Would dispatch {wid} via {ade} ({cli}).", f"Brief: {brief}", f"Report: {report}"])
 
+    share_lock(repair=True)  # the member may run in a sandbox that is new to the files of this lock
     # Pre-launch atomic reservation: enforce per-round dispatch cap, invalidate last_gate, bump monotonic dispatch_seq,
     # and mark an in-flight reservation before launching any external process so proof-gate / stage-close cannot race.
     with repo.lock():
@@ -449,7 +451,7 @@ def cmd_dispatch(args: argparse.Namespace) -> int:
         prompt_file.parent.mkdir(parents=True, exist_ok=True)
         prompt_file.write_text(instructions, encoding="utf-8")
         if settings_file:
-            write_claude_settings(repo, wid, settings_file)
+            write_claude_settings(repo, wid, settings_file, without_memory_of=workdir if is_probe else None)
         space = cfg.get("herdr_space")
         if space == "router":
             space = router_herdr_space
@@ -506,9 +508,7 @@ def cmd_dispatch(args: argparse.Namespace) -> int:
             srec["status"] = f"running:{args.role}"
             srec.setdefault("roles", {}).setdefault(args.role, role_cfg)
             if contract_sha and srec.get("contract_sha256") != contract_sha:
-                srec.setdefault("contract_history", []).append({"at": now_iso, "sha256": contract_sha, "worker_id": wid,
-                                                                **({"owner_ack": contract_ack} if contract_ack else {})})
-                srec["contract_sha256"] = contract_sha
+                lock_contract(repo, srec, contract_sha, worker_id=wid, **({"owner_ack": contract_ack} if contract_ack else {}))
             if is_probe:
                 srec.setdefault("probes", []).append({"worker_id": wid, "commit": probe_commit, "at": now_iso,
                                                       "attempt": attempt, "round": rnd, "report": str(report)})

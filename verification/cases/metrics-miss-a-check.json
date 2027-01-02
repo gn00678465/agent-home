@@ -1,0 +1,14 @@
+{
+  "id": "metrics-miss-a-check",
+  "pull_request": 45,
+  "class": "record-tells-another-story",
+  "found": "later_work",
+  "status": "fixed",
+  "problem": "a stage whose change was checked by a second model is recorded as low risk with no check, because the check had its own brief",
+  "tests": [
+    {
+      "path": ".apm/skills/superagent/tests/test_proof_flow.py",
+      "name": "test_a_check_that_was_given_its_own_brief_is_counted"
+    }
+  ]
+}

@@ -1,0 +1,14 @@
+{
+  "id": "full-context-unreported",
+  "pull_request": 1,
+  "class": "stops-without-a-word",
+  "found": "later_work",
+  "status": "fixed",
+  "problem": "a member stopped at the start with a full context, and watch reported nothing for 11 minutes",
+  "tests": [
+    {
+      "path": ".apm/skills/superagent/tests/test_superagent.py",
+      "name": "test_a_member_whose_context_is_full_at_the_start_is_reported"
+    }
+  ]
+}

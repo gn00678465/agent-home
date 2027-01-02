@@ -1,0 +1,14 @@
+{
+  "id": "new-test-in-a-protected-file",
+  "pull_request": 45,
+  "class": "flags-a-harmless-change",
+  "found": "later_work",
+  "status": "fixed",
+  "problem": "adding a test to a protected test file counts as changing the tests it had",
+  "tests": [
+    {
+      "path": ".apm/skills/superagent/tests/test_engine.py",
+      "name": "test_a_protected_file_that_only_grew"
+    }
+  ]
+}

@@ -4,7 +4,7 @@
 
 1. 預設分支的 CI 失敗時，重跑失敗的 job 一次。第二次通過就只留下紀錄，因為單次失敗常常和這次合併無關。
 2. 第二次的結果也是失敗、而且前一個 commit 的 CI 是好的，就推一個退回分支，開退回 PR，並開一個 `[Incident]` issue。
-3. `[Incident]` issue 關閉時，登記簿 `verification/replay.json` 要有寫著這個 issue 編號、而且已修好的條目。沒有就重新打開它，並寫出缺什麼。
+3. `[Incident]` issue 關閉時，登記簿（`verification/replay.json` 和 `verification/cases/`）要有寫著這個 issue 編號、而且已修好的條目。沒有就重新打開它，並寫出缺什麼。
 
 重跑被取消、逾時或沒有結果時，不算第二次失敗。程式只留下說明，由人決定要不要再跑。
 

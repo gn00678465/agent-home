@@ -64,14 +64,28 @@ native member 只檢查第 1 項。
 |---|---|---|---|---|
 | `MARKER_WITHOUT_POST` | 報告有標記，member 已停下但沒發 post | 0 | 代發 `done` post | 照一般 `done` 處理 |
 | `WORKER_EXITED_NO_POST` | 後端 `finished`，沒有 post | 2 | 寫鑑識包、發 alert | 看畫面尾端和 exit code，補收尾或重派 |
-| `INTERACTIVE_BLOCK` | 畫面命中權限、信任、登入或額度提示，持續 ≥ `prompt_stall_sec`（120 秒） | 2 | 寫鑑識包、發 alert。**不代按** | 權限問題就改 brief 重派或問使用者；額度問題就換模型或換 CLI |
+| `INTERACTIVE_BLOCK` | 後端回報 `blocked` 或 `error`，或畫面出現權限、信任、登入、額度、內容已滿的提示，持續 ≥ `prompt_stall_sec`（120 秒） | 2 | 寫鑑識包、發 alert。**不代按** | 權限問題就改 brief 重派或問使用者；額度問題就換模型或換 CLI；內容已滿（`context_full`）就關掉，縮短 brief 或換內容上限較大的模型再派 |
 | `AUTO_NUDGED` | agent 狀態為 `done`／`idle`／`waiting`，沒有 post，無進展 ≥ `state_stall_sec`（180 秒），且還沒催過 | 1 | 推送一次催促，內含 `post` 和 `read` 指令 | 不用處理 |
-| `STOPPED_NO_POST` | 同上，但已經催過 | 1 | 寫鑑識包、發 alert | 讀畫面，看 member 漏了哪一步 |
+| `STOPPED_NO_POST` | 同上，但催過之後又過 `state_stall_sec`，仍沒有開始工作 | 1 | 寫鑑識包、發 alert | 讀畫面，看 member 漏了哪一步 |
 | `SILENT_HANG` | agent 顯示在工作，但畫面、日誌、子行程 CPU（差值 < 0.5 秒）都沒變，持續 ≥ `silent_hang_sec`（600 秒） | 3 | 寫鑑識包，含完整子行程樹，發 alert | 從鑑識包找出卡住的葉節點行程。可安全重跑的測試，問使用者或在已授權時終止該 PID；涉及外部寫入就交給使用者 |
 | `ROUTER_UNREAD` | 給 Coordinator 的 post 超過 `state_stall_sec` 還沒讀 | 1 | 對最新那則再推送一次，同一則只推一次 | 跑 `read --as router` |
 | `PROBE_ERROR` | `hc get`／`worker-show` 失敗 | 2 | 發 alert | 用 `diagnose` 確認 member 還在不在 |
 
-只要畫面、日誌或 CPU 有任一項變化，就算有進展：清掉催促紀錄和告警計數。
+只要畫面、日誌或 CPU 有任一項變化，就算有進展：清掉催促紀錄和告警計數。兩種情況例外，因為畫面變了也沒有在工作：
+
+- 後端回報 `blocked` 或 `error`。提示框會自己重畫。
+- 催過之後還是停著。畫面變化是催促訊息造成的。
+
+### 多久會收到警報
+
+巡檢每 180 秒一次，所以從停住到 Coordinator 收到警報，最長要：
+
+| 情況 | 最長時間 |
+|---|---|
+| 等人允許或回答、內容已滿，hc 說得出從何時開始 | 5 分鐘 |
+| 同上，後端說不出從何時開始（Orca） | 6 分鐘 |
+| 停下沒回報 | 6 分鐘內催促，9 分鐘內警報 |
+| 顯示在工作，實際沒有動靜 | 13 分鐘 |
 
 > [!CAUTION]
 > `watch` 和 Coordinator 一律不代 member 按權限、信任或登入確認，也不用 `hc send --force`。

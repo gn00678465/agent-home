@@ -1,0 +1,14 @@
+{
+  "id": "reused-path-deleted-again",
+  "pull_request": 49,
+  "class": "deletes-what-it-did-not-write",
+  "found": "review",
+  "status": "fixed",
+  "problem": "running stage-close again for an archived stage deletes a folder that someone made later where the old worktree was put aside",
+  "tests": [
+    {
+      "path": ".apm/skills/superagent/tests/test_worktree_lifecycle.py",
+      "name": "test_a_later_folder_at_the_place_of_the_deleted_one_stays"
+    }
+  ]
+}

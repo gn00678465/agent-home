@@ -1,0 +1,14 @@
+{
+  "id": "test-of-a-removed-function",
+  "pull_request": 45,
+  "class": "flags-a-harmless-change",
+  "found": "later_work",
+  "status": "fixed",
+  "problem": "a test that goes together with the function it tested is high risk even when the contract said so before work",
+  "tests": [
+    {
+      "path": ".apm/skills/superagent/tests/test_engine.py",
+      "name": "test_a_test_may_go_with_the_function_it_tested"
+    }
+  ]
+}

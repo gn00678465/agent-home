@@ -1,0 +1,18 @@
+{
+  "id": "checks-wait-for-each-other",
+  "pull_request": 45,
+  "class": "costs-more-than-the-change",
+  "found": "later_work",
+  "status": "fixed",
+  "problem": "the commands of a proof run one after another, so the proof of apm-go pull request 264 took 14 minutes",
+  "tests": [
+    {
+      "path": ".apm/skills/superagent/tests/test_engine.py",
+      "name": "test_the_checks_run_at_the_same_time"
+    },
+    {
+      "path": ".apm/skills/superagent/tests/test_engine.py",
+      "name": "test_a_slow_command_is_named_but_does_not_fail"
+    }
+  ]
+}

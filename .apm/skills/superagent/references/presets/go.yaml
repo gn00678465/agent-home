@@ -17,7 +17,11 @@ high_risk_paths:
   - '**/migrations/**'
 # 移除公開函式或旗標也是高風險。括號裡抓到的是名稱，所以改說明文字或新增都不算。
 removed_lines:
-  - '^func (?:\((?:\w+ )?\*?([A-Z]\w*)(?:\[[^\]]*\])?\) )?([A-Z]\w*)[\[(]'
+  # internal/ 裡的套件，模組外面用不到
+  - pattern: '^func (?:\((?:\w+ )?\*?([A-Z]\w*)(?:\[[^\]]*\])?\) )?([A-Z]\w*)[\[(]'
+    paths:
+      - '**/*.go'
+      - '!**/internal/**'
   - '\b(?:Persistent)?Flags\(\)\.\w+\((?:&?[\w.\[\]]+, *)?"([\w-]+)"'
   - '\bflag\.\w+\((?:&?[\w.]+, *)?"([\w-]+)"'
   - '^\s*Use:\s+"([\w-]+)'
@@ -46,6 +50,7 @@ tamper_suppressions:
   - '//\s*#nosec'
   - '^\s*_ = \w*[eE]rr\w*\s*(?://.*)?$'
 run_test: "go test -count=1 -run '^{name}$' ./{dir}"
+run_tests: "go test -count=1 -run '^({names})$' ./{dir}"
 did_not_build: '\[(?:build|setup) failed\]'
 ran_nothing: 'no tests to run|no test files'
 ran_something: '^ok\s+\S+\s+(?:[\d.]+s|\(cached\))\s*(?:coverage:.*)?$'

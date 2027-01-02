@@ -1,0 +1,14 @@
+{
+  "id": "checker-reads-whole-documents",
+  "pull_request": 45,
+  "class": "costs-more-than-the-change",
+  "found": "later_work",
+  "status": "fixed",
+  "problem": "the cross-model checker loads and reads the long documents of a project whole, and the default model stops with a full context",
+  "tests": [
+    {
+      "path": ".apm/skills/superagent/tests/test_proof_flow.py",
+      "name": "test_the_checker_gets_what_it_needs_and_not_the_whole_documents"
+    }
+  ]
+}

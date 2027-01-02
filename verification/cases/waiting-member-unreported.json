@@ -1,0 +1,18 @@
+{
+  "id": "waiting-member-unreported",
+  "pull_request": 1,
+  "class": "stops-without-a-word",
+  "found": "later_work",
+  "status": "fixed",
+  "problem": "a member waited 40 minutes for a permission, and watch reported nothing because its screen kept changing",
+  "tests": [
+    {
+      "path": ".apm/skills/superagent/tests/test_superagent.py",
+      "name": "test_a_member_that_waits_for_permission_is_reported_even_when_its_screen_moves"
+    },
+    {
+      "path": ".apm/skills/superagent/tests/test_superagent.py",
+      "name": "test_a_wait_is_reported_when_the_backend_does_not_say_since_when"
+    }
+  ]
+}

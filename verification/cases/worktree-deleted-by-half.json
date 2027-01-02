@@ -1,0 +1,18 @@
+{
+  "id": "worktree-deleted-by-half",
+  "pull_request": 13,
+  "class": "stops-halfway",
+  "found": "later_work",
+  "status": "fixed",
+  "problem": "stage-close stops after 30 seconds while it deletes a large worktree, and leaves half of it",
+  "tests": [
+    {
+      "path": ".apm/skills/superagent/tests/test_worktree_lifecycle.py",
+      "name": "test_a_slow_delete_does_not_stop_the_close_or_hold_the_store"
+    },
+    {
+      "path": ".apm/skills/superagent/tests/test_worktree_lifecycle.py",
+      "name": "test_a_delete_that_stopped_halfway_is_finished_by_the_next_close"
+    }
+  ]
+}

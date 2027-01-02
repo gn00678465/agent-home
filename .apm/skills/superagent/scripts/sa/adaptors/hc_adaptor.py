@@ -113,7 +113,7 @@ class HcAdaptor(Adaptor):
         return probe_result(read["stdout"] if read["ok"] else "", backend_state=info.get("state", "live"),
                             agent_status=st.get("state") or ("finished" if info.get("state") == "finished" else "working"),
                             status_msg=st.get("msg", ""), exit_code=info.get("exit_code"), pid=root_pid,
-                            process_tree=inspect_process_tree(root_pid))
+                            process_tree=inspect_process_tree(root_pid), status_ms=info.get("status_ms"))
 
     def mid_turn(self, ref: str) -> bool:
         # Not probe()'s agent_status: that one reads `working` for a program that reports no status at all.

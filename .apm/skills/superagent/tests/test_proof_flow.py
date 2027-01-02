@@ -179,6 +179,32 @@ class Contract(FlowBase):
         # A proof of the old contract is not a proof of the new one.
         self.assertIn("no proof of", " ".join(self.gate(sha)[1]["project_verification"]["hint"]))
 
+    def test_a_decision_made_during_the_work_goes_into_the_contract(self) -> None:
+        amend = ("amend-contract", "--stage", "s1", "--owner-ack", "負責人同意多寫一個檔案")
+        self.assertEqual(self.cli(*amend)[1]["error_code"], "CONTRACT_NOT_LOCKED")
+        self.start_writer()
+        first = self.stage()["contract_sha256"]
+        sha = self.commit({"a.py": "x = 1\n"})
+        flow.give_proof(self.repo, "s1", sha)
+        self.assertEqual(self.gate(sha)[0], 0)
+        self.assertEqual(self.cli(*amend)[1]["error_code"], "CONTRACT_UNCHANGED")
+        self.edit_brief("例如 2 得到 4。", "例如 2 得到 4。另外寫出 b.txt。")
+        code, res = self.cli(*amend)
+        self.assertEqual(code, 0, res)
+        rec = self.stage()
+        self.assertNotEqual(rec["contract_sha256"], first)
+        self.assertEqual(rec["contract_history"][-1]["owner_ack"], "負責人同意多寫一個檔案")
+        self.assertNotIn("last_gate", rec)
+        # The member keeps its work and is told; what was proved before is proved again.
+        post = self.repo.read_board()[-1]
+        self.assertEqual((post["to"], post["kind"], post["owner_ack"]), (["impl-s1"], "ruling", "負責人同意多寫一個檔案"))
+        self.assertEqual(self.repo.load_members()["workers"]["impl-s1"]["status"], "active")
+        self.assertIn("no proof of", " ".join(self.gate(sha)[1]["project_verification"]["hint"]))
+        flow.give_proof(self.repo, "s1", sha)
+        self.assertEqual(self.gate(sha)[0], 0)
+        self.edit_brief("```proof-commands\ntrue", "```proof-commands\n")
+        self.assertEqual(self.cli(*amend)[1]["error_code"], "CONTRACT_INCOMPLETE")
+
 
 class Proof(FlowBase):
     def prove_now(self) -> tuple[int, dict]:
@@ -223,6 +249,31 @@ class Proof(FlowBase):
         self.assertTrue(checks["project_verification"]["pass"])
         # A reason lets the change through the commands, and then a second model looks at it.
         self.assertEqual((code, checks["cross_model_check"]["pass"], checks["cross_model_check"]["needed"]), (1, False, True))
+
+    def risk_of_a_changed_expectation(self, announced: str) -> tuple[int, str]:
+        self.commit({"tests/t.py": "def test_a():\n    assert double(1) == 1\n"})
+        self.edit_brief("```expected-test-changes\n```", f"```expected-test-changes\n{announced}```")
+        self.start_writer()
+        sha = self.commit({"tests/t.py": "def test_a():\n    assert double(1) == 2\n"}, "x\n\nTest-Change-Reason: tests/t.py -- 現在回傳兩倍")
+        flow.give_proof(self.repo, "s1", sha)
+        code, checks = self.gate(sha)
+        self.assertEqual(checks["project_verification"]["tamper_flags"], 1)
+        return code, checks["project_verification"]["risk_tier"]
+
+    def test_the_gate_sees_that_the_contract_announced_a_changed_expectation(self) -> None:
+        self.assertEqual(self.risk_of_a_changed_expectation("tests/t.py: test_a -- 現在回傳兩倍\n"), (0, "low"))
+
+    def test_a_changed_expectation_nobody_announced_is_high_and_stays_so(self) -> None:
+        self.assertEqual(self.risk_of_a_changed_expectation(""), (1, "high"))
+        # Announcing it now would only describe what the work already did.
+        self.edit_brief("```expected-test-changes\n```", "```expected-test-changes\ntests/t.py: test_a -- 現在回傳兩倍\n```")
+        for command in (("amend-contract", "--stage", "s1", "--owner-ack", "同意"),
+                        ("dispatch", "--stage", "s1", "--role", "impl", "--name", "impl-2", "--contract-ack", "同意")):
+            code, res = self.cli(*command)
+            self.assertEqual((code, res["error_code"]), (1, "CONTRACT_INCOMPLETE"))
+            self.assertIn("tests/t.py: test_a was not announced before work started", " ".join(res["problems"]))
+        self.assertEqual(self.run_cli("reset-stage", "--stage", "s1", "--reason", "gap"), 0)
+        self.assertEqual(self.cli("dispatch", "--stage", "s1", "--role", "impl", "--name", "impl-2")[1]["error_code"], "CONTRACT_INCOMPLETE")
 
     def test_the_gate_says_when_ci_used_another_engine(self) -> None:
         self.start_writer()
@@ -292,7 +343,7 @@ class CrossModelCheck(FlowBase):
         code, res = self.probe("--name", "p2")
         self.assertEqual(code, 0, res)
         text = Path(res["worker"]["brief_path"]).read_text(encoding="utf-8")
-        self.assertIn(f"diff {first} {fixed}", text)
+        self.assertIn(f"diff {first}..{fixed}", text)
         self.assertIn("這是再次檢查", text)
         self.check_done("p2", "FAIL")
         self.assertIn("ask the Owner", self.gate(fixed)[1]["cross_model_check"]["hint"][0])
@@ -319,6 +370,37 @@ class CrossModelCheck(FlowBase):
         at = [text.index(w) for w in ("## 什麼要擋", "## 這個專案另外要看的\n\n- Oracle 不同不算問題\n", "## 報告", "VERDICT: PASS")]
         self.assertEqual(at, sorted(at))
         self.assertIn("錯誤被吞掉", text)
+
+    def test_the_checker_gets_what_it_needs_and_not_the_whole_documents(self) -> None:
+        flow.git(self.proj, "checkout", "-q", "main")
+        filler = "Nothing about this change is said here. " * 4000
+        rule = "- Logging in: " + filler + "A wrong password ends the command with exit 1. " + filler
+        doc = f"# Product\n\n- Interrupts: one line about Ctrl+C.\n{rule}\n- Packing: {filler}\n"
+        self.commit({"PRODUCT.md": doc, "auth/login.py": "x = 0\n", "copy/a.txt": "1\n", "copy/b.txt": "1\n"})
+        flow.git(self.proj, "checkout", "-q", "-B", "work")
+        self.edit_brief("例如 2 得到 4。", "例如 2 得到 4。依據 `PRODUCT.md`「Interrupts」，和「A wrong password ends the command」。")
+        self.start_writer()
+        sha = self.commit({"auth/login.py": "x = 1\n", "PRODUCT.md": doc.replace("with exit 1", "with exit 2"), "copy/a.txt": "2\n", "copy/b.txt": "2\n",
+                           "big.txt": "a line of data\n" * 30000})
+        flow.give_proof(self.repo, "s1", sha, recurring=[{"class": "open-door", "evidence": "auth/login.py: x = 1", "answer": "test_login", "test": None}],
+                        contract_e2e={"pass": True, "seconds": 3, "steps": [{"name": "run the login tests", "seconds": 3, "pass": True}]})
+        self.gate(sha)
+        self.run_cli("set-role", "--stage", "s1", "--role", "review", "--kind", "review", "--cli", "claude", "--model", "haiku", "--confirm")
+        code, res = self.probe()
+        self.assertEqual(code, 0, res)
+        worker = res["worker"]
+        text = Path(worker["brief_path"]).read_text(encoding="utf-8")
+        for part in ("例如 2 得到 4", "Interrupts: one line about Ctrl+C.", "run the login tests", "open-door", "test_login"):
+            self.assertIn(part, text)
+        diff = Path(worker["brief_path"]).with_suffix(".diff").read_text(encoding="utf-8")
+        for part in ("+x = 1", "exit [-1.-]{+2.+}", "copy/b.txt", "big.txt"):
+            self.assertIn(part, diff)
+        self.assertEqual(diff.count("+2\n"), 1)  # the second copy of one change is only named
+        self.assertIn(f"git -C {self.proj.as_posix()} diff main...{sha} -- big.txt", diff)
+        self.assertLess(len(text) + len(diff), 30000)
+        settings = json.loads(Path(worker["prompt_path"]).with_name("review-s1.settings.json").read_text(encoding="utf-8"))
+        self.assertEqual(settings["claudeMdExcludes"], [f"{Path(worker['workdir']).as_posix()}/**"])
+        self.assertIn("Stop", settings["hooks"])
 
     def test_one_check_unless_the_project_asks_for_more(self) -> None:
         flow.git(self.proj, "checkout", "-q", "main")
@@ -425,6 +507,23 @@ class Metrics(FlowBase):
         self.assertEqual((row["timing"]["t_loop_sec"], row["timing"]["t_ci_sec"]), (30, 600.0))
         self.assertGreater(row["timing"]["t_merge_min"], 0)
         self.assertEqual((row["cross_model"]["rounds"], row["quality_and_human"]["reverted_within_7d"]), (0, None))
+
+    def test_a_check_that_was_given_its_own_brief_is_counted(self) -> None:
+        """The gate called the change low, and the Coordinator had it checked all the same."""
+        brief = self.sdir / "brief-check.md"
+        brief.write_text("# 用另一個模型檢查\n", encoding="utf-8")
+        look = self.sdir / "brief-look.md"
+        look.write_text("# 找出相關檔案\n", encoding="utf-8")
+        for name, text in (("check", brief), ("look", look)):
+            code, res = self.cli("dispatch", "--stage", "s1", "--role", "review", "--name", name, "--brief", str(text))
+            self.assertEqual(code, 0, res)
+            marker = "VERDICT: FAIL" if name == "check" else "LOOK DONE"
+            Path(res["worker"]["report_path"]).write_text(f"## 擋合併的問題\n\n### 一\n\n### 二\n\n{marker}\n", encoding="utf-8")
+            self.run_cli("close-worker", "--worker", name, "--skip-backend")
+        self.assertEqual(self.gate(flow.git(self.proj, "rev-parse", "HEAD"))[0], 0)
+        self.assertEqual(self.cli("stage-close", "--stage", "s1")[0], 0)
+        row, = self.rows()
+        self.assertEqual((row["risk_tier"], row["cross_model"]["rounds"], row["cross_model"]["p0_found"]), ("high", 1, 2))
 
     def test_a_failure_does_not_keep_the_stage_open_and_a_rerun_writes_it(self) -> None:
         self.down = True

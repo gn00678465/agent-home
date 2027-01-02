@@ -50,9 +50,9 @@ test/**
 ```
 
 ## 自己證明
-1. 驗收指令都寫在上面的 `proof-commands`：這次改到的測試，和 CI 沒有的檢查，2 分鐘內跑完。`ci` 區塊的 job 會跑的整套檢查不列。有不可違反的性質時，列出它的隨機測試（確定性 seed，不用 `assume` 或 `try-catch` 吞掉失敗）。
+1. 驗收指令都寫在上面的 `proof-commands`：這次改到的測試（寫出名稱），和 CI 沒有的檢查，2 分鐘內跑完。指令同時執行，不能共用暫存檔或連接埠。`ci` 區塊的 job 會跑的整套檢查不列。有不可違反的性質時，列出它的隨機測試（確定性 seed，不用 `assume` 或 `try-catch` 吞掉失敗）。
 2. 提交後執行你的 prompt 裡的 `verify-proof` 指令。沒通過就修正、再提交、再跑，直到通過。
-3. 不刪既有測試的斷言，不加跳過或停用檢查的標記，不動 `protected-tests`。真的要改，在 commit 訊息寫 `Test-Change-Reason: <路徑> -- <理由>`；這會升為高風險。
+3. 不刪既有測試的斷言，不加跳過或停用檢查的標記，不動 `protected-tests`。真的要改，在 commit 訊息寫 `Test-Change-Reason: <路徑> -- <理由>`；這會升為高風險。只有驗收條件的 `expected-test-changes` 列出的期望值不會升，但 commit 一樣要寫理由。
 4. 另外跑的檢查，輸出寫到 `<logs 絕對路徑>/<名稱>.log`，最後一行寫 `exit=<結束碼>`。重的指令用 `superagent.py heavy --project <專案> -- <指令>` 執行。
 5. 實機證據（`--user-visible` 階段必填）：部署真實環境並產出截圖更新 `acceptance.json`（`.impeccable/review/` 不算驗收證據）。
 
@@ -85,7 +85,7 @@ IMPL DONE
 1. **<問題標題>**（來自跨模型檢查、看畫面的審查或 PR review）
    - 位置：`<絕對路徑:行號>`
    - 根因與要求：<具體要求與預期不變量>
-   - 必補測試：<能重現問題的測試；先確認修正前會失敗，再加進專案>。同時登記到 `verification/replay.json`：類型 `<classes 的名稱>`、測試名稱。同一類第二次出現時，也要寫這一類的規則。缺測試或登記，就派不出下一次跨模型檢查。
+   - 必補測試：<能重現問題的測試；先確認修正前會失敗，再加進專案>。同時新增 `verification/cases/<id>.json`：類型 `<classes 的名稱>`、測試名稱。同一類第二次出現時，也要在 `verification/replay.json` 寫這一類的規則。缺測試或登記，就派不出下一次跨模型檢查。
 
 ## 驗證與回報
 - 驗收條件仍以 `brief.md` 為準。提交後再跑一次 `verify-proof` 到通過；另外留的日誌寫成 `<logs 絕對路徑>/r<n>_*.log`（結尾 `exit=<code>`）；`--user-visible` 階段有新 commit 必重部署並全量重拍截圖。

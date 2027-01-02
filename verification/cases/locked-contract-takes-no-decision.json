@@ -1,0 +1,14 @@
+{
+  "id": "locked-contract-takes-no-decision",
+  "pull_request": 45,
+  "class": "no-place-for-a-decision",
+  "found": "later_work",
+  "status": "fixed",
+  "problem": "a decision made during the work cannot go into the locked contract unless the member is closed and dispatched again",
+  "tests": [
+    {
+      "path": ".apm/skills/superagent/tests/test_proof_flow.py",
+      "name": "test_a_decision_made_during_the_work_goes_into_the_contract"
+    }
+  ]
+}

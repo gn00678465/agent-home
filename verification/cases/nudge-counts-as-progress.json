@@ -1,0 +1,14 @@
+{
+  "id": "nudge-counts-as-progress",
+  "pull_request": 1,
+  "class": "stops-without-a-word",
+  "found": "later_work",
+  "status": "fixed",
+  "problem": "the nudge changes the screen, so a member that stays stopped is nudged again and again and never reported",
+  "tests": [
+    {
+      "path": ".apm/skills/superagent/tests/test_superagent.py",
+      "name": "test_a_nudge_that_starts_nothing_is_followed_by_an_alert"
+    }
+  ]
+}

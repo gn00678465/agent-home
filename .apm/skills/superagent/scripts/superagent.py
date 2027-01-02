@@ -24,7 +24,7 @@ from sa.heavy import cmd_heavy
 from sa.hooks import cmd_hook_stop
 from sa.overview import cmd_overview
 from sa.preflight import cmd_preflight
-from sa.proof import cmd_verify_proof
+from sa.proof import cmd_amend_contract, cmd_verify_proof
 from sa.stage import (cmd_mark_user_visible, cmd_next_round, cmd_reset_stage, cmd_stage_close, cmd_stage_new,
                       cmd_verify_gate)
 from sa.store import Refused, Repo, emit, superagent_home
@@ -90,6 +90,10 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--owner-ack", help="Owner ruling to override max_dispatches_per_round for this (stage, attempt, round, role)")
     sp.add_argument("--contract-ack", help="Owner ruling to accept a Proof Contract that changed after work started")
     sp.add_argument("--dry-run", action="store_true")
+
+    sp = add("amend-contract", cmd_amend_contract, "Lock the edited Proof Contract again after a decision of the Owner; members keep their work")
+    sp.add_argument("--stage", required=True)
+    sp.add_argument("--owner-ack", required=True, help="The Owner's own words")
 
     sp = add("post", cmd_post, "Append a board post and push a notice to each recipient")
     sp.add_argument("--as", dest="as_", required=True, help="Sender: router or a worker id")

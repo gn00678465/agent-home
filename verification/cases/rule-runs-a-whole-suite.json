@@ -1,0 +1,14 @@
+{
+  "id": "rule-runs-a-whole-suite",
+  "pull_request": 45,
+  "class": "costs-more-than-the-change",
+  "found": "later_work",
+  "status": "fixed",
+  "problem": "a change that touches the rule of a class runs the whole test command of that rule; for apm-go pull request 264 this took 402 seconds",
+  "tests": [
+    {
+      "path": ".apm/skills/superagent/tests/test_engine.py",
+      "name": "test_a_similar_change_runs_only_the_tests_that_guard_its_class"
+    }
+  ]
+}

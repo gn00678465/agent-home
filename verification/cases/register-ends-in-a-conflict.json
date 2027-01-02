@@ -1,0 +1,18 @@
+{
+  "id": "register-ends-in-a-conflict",
+  "pull_request": 45,
+  "class": "shared-end-of-file",
+  "found": "later_work",
+  "status": "fixed",
+  "problem": "every fix adds its case to the end of one file, so two open pull requests always conflict there",
+  "tests": [
+    {
+      "path": ".apm/skills/superagent/tests/test_engine.py",
+      "name": "test_two_branches_that_each_register_a_case_merge_without_a_conflict"
+    },
+    {
+      "path": ".apm/skills/superagent/tests/test_engine.py",
+      "name": "test_a_case_in_its_own_file_counts_like_one_in_the_register"
+    }
+  ]
+}

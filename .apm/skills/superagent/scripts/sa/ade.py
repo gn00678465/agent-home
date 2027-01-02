@@ -80,7 +80,7 @@ def probe_worker(worker: dict[str, Any], mock_probes: dict[str, Any] | None = No
         mp = mock_probes[worker["id"]]
         return probe_result(mp.get("screen_text", ""), backend_state=mp.get("backend_state", "live"),
                             agent_status=mp.get("agent_status", "working"), status_msg=mp.get("status_msg", ""),
-                            exit_code=mp.get("exit_code"), pid=mp.get("pid"), process_tree=mp.get("process_tree"))
+                            exit_code=mp.get("exit_code"), pid=mp.get("pid"), process_tree=mp.get("process_tree"), status_ms=mp.get("status_ms"))
     try:
         return get_adaptor(worker.get("ade")).probe(worker)
     except ValueError as exc:
