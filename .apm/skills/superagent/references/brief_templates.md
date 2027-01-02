@@ -27,7 +27,7 @@
 <`stage-new` 已從專案帶入這一節，保留原樣逐格填完：輸入、輸出、邊界、具體例子、`proof-commands`、`risk`、`protected-tests`。沒填完就派不出實作者；開工後要改須 Owner 同意>
 
 ## 允許改動範圍
-`proof-gate --commit` 拿 base 到 commit 的 diff 比對下面的 `scope` 區塊：一行一個 glob，相對 worktree 根目錄，`**` 跨目錄，`*` 不跨 `/`，結尾 `/` 代表整個目錄。區塊外的檔案逐一列名後擋下。
+`proof-gate --commit` 拿這個分支自己的改動比對下面的 `scope` 區塊，併入預設分支帶進來的檔案不算：一行一個 glob，相對 worktree 根目錄，`**` 跨目錄，`*` 不跨 `/`，結尾 `/` 代表整個目錄。區塊外的檔案逐一列名後擋下。
 
 ```scope
 <負責的目錄>/**

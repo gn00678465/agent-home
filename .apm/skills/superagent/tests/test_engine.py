@@ -612,6 +612,22 @@ class Register(Case):
         self.put(CASE, rule={**RULE, "added_lines": "never"})
         self.assertEqual((self.classify()[0], self.kinds(self.classify()[1])), (1, ["changed_rule"]))
 
+    def test_a_case_that_main_got_later_is_not_one_this_branch_removed(self) -> None:
+        self.git("switch", "-q", "main")
+        later = {**CASE, "id": "2-1", "class": "crash"}
+        self.write("verification/replay.json", json.dumps({**REPLAY, "cases": [CASE, later], "classes": {**REPLAY["classes"], "crash": {"mistake": "x"}}}))
+        self.commit()
+        self.git("switch", "-q", "work")
+        self.write("lib/more.go", "package lib\n")
+        self.commit()
+        rc, result, _ = self.classify("--commit", "HEAD")
+        self.assertEqual((rc, self.kinds(result), result["risk"]["tier"]), (0, [], "low"))
+        self.git("merge", "-q", "--no-edit", "main")
+        self.write("verification/replay.json", json.dumps(REPLAY))
+        self.commit()
+        rc, result, _ = self.classify("--commit", "HEAD")
+        self.assertEqual((rc, self.kinds(result), result["risk"]["tier"]), (1, ["forgotten_case"], "high"))
+
     def test_a_similar_change_is_stopped_until_it_shows_a_test(self) -> None:
         self.on_main(CASE, rule=RULE)
         self.write("cmd/clean.go", "package cmd\nremove(x)\n")

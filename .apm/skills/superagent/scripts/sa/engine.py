@@ -71,7 +71,8 @@ def own_register(change: Change) -> dict[str, Any]:
 
 
 def base_register(change: Change) -> dict[str, Any]:
-    return read_register(read_blobs(resolve(change.base), [REPLAY]).get(REPLAY), f"{change.base}:{REPLAY}")
+    """What the change started from. The newest register also has cases the change never saw, and those are not removed by it."""
+    return read_register(read_blobs(change.merge_base, [REPLAY]).get(REPLAY), f"{change.merge_base[:9]}:{REPLAY}")
 
 
 def check_register(change: Change, cfg: dict[str, Any], register: dict[str, Any]) -> list[str]:
@@ -185,7 +186,7 @@ def changed_cases(before: dict[str, Any], after: dict[str, Any]) -> list[dict[st
 
 
 def new_cases(change: Change) -> list[dict[str, Any]]:
-    if REPLAY not in read_blobs(resolve(change.base), [REPLAY]):
+    if REPLAY not in read_blobs(change.merge_base, [REPLAY]):
         print(f"{change.base} has no {REPLAY} yet; run `verify_engine.py replay` once for the whole register")
         return []
     return changed_cases(base_register(change), own_register(change))

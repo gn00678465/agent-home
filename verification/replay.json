@@ -15,6 +15,20 @@
     },
     "blames-a-merge-that-is-fine": {
       "mistake": "a run that ended without a real second failure is treated as proof that the merge broke main"
+    },
+    "compares-with-the-wrong-start": {
+      "mistake": "a branch is compared with another commit than the one it shares with the default branch, so the work of others counts as its own",
+      "rule": {
+        "paths": [
+          ".apm/skills/superagent/scripts/sa/stage.py",
+          ".apm/skills/superagent/scripts/sa/engine.py",
+          ".apm/skills/superagent/scripts/sa/change.py",
+          ".apm/skills/superagent/scripts/sa/proof.py"
+        ],
+        "added_lines": "merge.base|\\brec(?:\\.get\\(|\\[)\"base\"|resolve\\(change\\.base\\)|\\.\\.\\.\\{",
+        "ask": "Is this right for a branch that is behind the default branch, and for one that merged it in?",
+        "run": "cd .apm/skills/superagent/tests && python -X utf8 -m unittest -k main_brought_in -k after_main_was_merged_in -k main_got_later test_superagent.GateChecks test_engine.Register"
+      }
     }
   },
   "cases": [
@@ -87,6 +101,38 @@
         {
           "path": ".apm/skills/superagent/tests/test_engine.py",
           "name": "test_a_changed_model_is_flagged"
+        }
+      ]
+    },
+    {
+      "id": "scope-counts-merged-main",
+      "pull_request": 14,
+      "class": "compares-with-the-wrong-start",
+      "found": "later_work",
+      "status": "fixed",
+      "problem": "after a branch merges main in, proof-gate lists the files of other pull requests as outside its scope, and misses a file it put back to the old content; apm-go pull request 264 hit the first",
+      "tests": [
+        {
+          "path": ".apm/skills/superagent/tests/test_superagent.py",
+          "name": "test_what_main_brought_in_is_not_a_change_of_this_branch"
+        },
+        {
+          "path": ".apm/skills/superagent/tests/test_superagent.py",
+          "name": "test_a_change_outside_scope_still_fails_after_main_was_merged_in"
+        }
+      ]
+    },
+    {
+      "id": "behind-main-forgets-a-case",
+      "pull_request": 45,
+      "class": "compares-with-the-wrong-start",
+      "found": "later_work",
+      "status": "fixed",
+      "problem": "a branch that is behind main is told it removed the cases main registered since, and becomes high risk",
+      "tests": [
+        {
+          "path": ".apm/skills/superagent/tests/test_engine.py",
+          "name": "test_a_case_that_main_got_later_is_not_one_this_branch_removed"
         }
       ]
     }

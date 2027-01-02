@@ -313,7 +313,7 @@ superagent.py dispatch --project $P --stage 01-x --role review --worktree <實�
 - `cross_model_check`：見「4. 跨模型檢查」。
 - `failed_ui_reviews`：本輪看畫面的審查有 `VERDICT: FAIL` 就擋。修正後重派，或由 Owner 裁定：`post --as router --to <審查者> --kind ruling --owner-ack "<裁定>"`。
 
-- `scope`：比對 `git diff --no-renames <stage base>...<commit>` 的每個檔案和 brief 的 `scope` 區塊。範圍外的檔案逐一列名後失敗；brief 沒有 `scope` 區塊也失敗，訊息附區塊寫法。改名的檔案新舊路徑都要在範圍內。例外只能由 Owner 逐檔核准，每個檔案帶一次 `--owner-ack '<路徑>=<理由>'`；核准內容記進 gate 輸出的 `owner_acks` 和 `state.json` 的 `last_gate.scope_owner_acks`。stage 目錄下的 `brief_r<n>.md` 若帶 `scope` 區塊，gate 不採用，只在 `scope` 項底下提示「不生效」，判定不變。
+- `scope`：比對這個分支自己改的每個檔案和 brief 的 `scope` 區塊。起點是 stage 的 base；之後併入過預設分支時，改用最後一次併入的位置，別人的改動不算。範圍外的檔案逐一列名後失敗；brief 沒有 `scope` 區塊也失敗，訊息附區塊寫法。改名的檔案新舊路徑都要在範圍內。例外只能由 Owner 逐檔核准，每個檔案帶一次 `--owner-ack '<路徑>=<理由>'`；核准內容記進 gate 輸出的 `owner_acks` 和 `state.json` 的 `last_gate.scope_owner_acks`。stage 目錄下的 `brief_r<n>.md` 若帶 `scope` 區塊，gate 不採用，只在 `scope` 項底下提示「不生效」，判定不變。
 - `ci`：用 `gh` 查這個 commit 的 CI。`ci` 區塊列的 job 都要成功；沒跑、還在跑、失敗、取消、略過、查不到，都算沒過。沒列的 job 失敗也算沒過，但可以略過。區塊留空就失敗。沒有這個區塊的舊階段照舊放行，輸出會註明 CI 結果未確認。
 - `user_visible_acceptance`：只對標了使用者看得到的階段。`stages/<s>/acceptance.json` 必須存在，格式如下：
 
