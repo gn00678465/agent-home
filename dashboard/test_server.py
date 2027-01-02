@@ -5,6 +5,7 @@ from __future__ import annotations
 import http.client
 import itertools
 import json
+import os
 import sys
 import tempfile
 import threading
@@ -43,6 +44,15 @@ class Overlap(unittest.TestCase):
         hits = {g: {p for p in paths if glob_regex(g).fullmatch(p)} for g in globs}
         for a, b in itertools.product(globs, repeat=2):
             self.assertEqual(server.overlap(a, b), bool(hits[a] & hits[b]), (a, b))
+
+
+class HcSocket(unittest.TestCase):
+    def test_path_follows_the_platform(self) -> None:
+        env = {"HOME": "/home/u", "XDG_RUNTIME_DIR": "/run/user/1"}
+        for platform, want in (("linux", "/run/user/1/herdr-core/default.sock"),
+                               ("darwin", "/home/u/.local/state/herdr-core/default/default.sock")):
+            with self.subTest(platform), mock.patch.dict(os.environ, env), mock.patch.object(sys, "platform", platform):
+                self.assertEqual(server.hc_socket(), want)
 
 
 class MemberState(unittest.TestCase):
