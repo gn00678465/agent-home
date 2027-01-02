@@ -29,6 +29,9 @@
         "ask": "Is this right for a branch that is behind the default branch, and for one that merged it in?",
         "run": "cd .apm/skills/superagent/tests && python -X utf8 -m unittest -k main_brought_in -k after_main_was_merged_in -k main_got_later test_superagent.GateChecks test_engine.Register"
       }
+    },
+    "flags-a-harmless-change": {
+      "mistake": "a change that checks as much as before is called a weakened test, so a normal fix needs a reason and a cross-model check"
     }
   },
   "cases": [
@@ -133,6 +136,42 @@
         {
           "path": ".apm/skills/superagent/tests/test_engine.py",
           "name": "test_a_case_that_main_got_later_is_not_one_this_branch_removed"
+        }
+      ]
+    },
+    {
+      "id": "same-words-another-result",
+      "class": "misses-a-weakened-test",
+      "problem": "an assertion that gets another sign, another order or a `not` passes as low risk, because only the words it lost are looked at",
+      "pull_request": 48,
+      "found": "review",
+      "status": "fixed",
+      "broken_commit": "1ac8d3c8be4aaf2f5a63f2601312b0385a0b561d",
+      "fixed_commit": "421114a4adbc9ef5bdb565df24c234c64cac6d38",
+      "tests": [
+        {
+          "path": ".apm/skills/superagent/tests/test_engine.py",
+          "name": "test_an_edit_that_keeps_every_word_can_still_change_the_result"
+        },
+        {
+          "path": ".apm/skills/superagent/tests/test_engine.py",
+          "name": "test_signs_order_and_messages_in_the_other_languages"
+        }
+      ]
+    },
+    {
+      "id": "message-taken-for-a-value",
+      "class": "flags-a-harmless-change",
+      "problem": "another failure message, or a new text argument of an ordinary call, is taken for another expected value",
+      "pull_request": 48,
+      "found": "review",
+      "status": "fixed",
+      "broken_commit": "1ac8d3c8be4aaf2f5a63f2601312b0385a0b561d",
+      "fixed_commit": "421114a4adbc9ef5bdb565df24c234c64cac6d38",
+      "tests": [
+        {
+          "path": ".apm/skills/superagent/tests/test_engine.py",
+          "name": "test_a_message_or_an_argument_is_not_an_expected_value"
         }
       ]
     }
