@@ -17,13 +17,15 @@ from pathlib import Path
 from statistics import median
 from typing import Any, Iterator
 
-from .proof import REGISTER, finished_probes, read_proofs, rules_ref
+from .engine import register_at
+from .proof import finished_probes, read_proofs, rules_ref
 from .store import Repo, iso_str, parse_iso, read_json, run_cmd, utc_now
 
 SLUG_RE = re.compile(r"(?:^|[@/])github\.com(?::\d+/|[:/])([\w.-]+/[\w.-]+?)(?:\.git)?/?$")
 FINDING_RE = re.compile(r"^(?:#{3,}\s|\d+[.、)]\s)", re.M)
 REVERT_WINDOW = timedelta(days=7)
 LOCK_WAIT_SEC = 10.0
+UI_BRIEF = "brief-ui-review.md"  # looks at the screens, not at the change
 
 
 def metrics_file(home: Path) -> Path | None:
@@ -56,7 +58,8 @@ def blocking_findings(report: str) -> int:
 
 def build_row(rec: dict[str, Any], files: Path, posts: list[dict[str, Any]], slug: str, pr: dict[str, Any]) -> dict[str, Any]:
     gate = rec["last_gate"]
-    loops = [p["static_check"]["seconds"] + p["contract_e2e"]["seconds"] for p in read_proofs(files / "proof")
+    # Older proofs ran one command after another and have no total.
+    loops = [p.get("seconds") or p["static_check"]["seconds"] + p["contract_e2e"]["seconds"] for p in read_proofs(files / "proof")
              if p.get("static_check") and p.get("contract_e2e")]
     runs = _gh(f"repos/{slug}/commits/{gate['commit']}/check-runs?per_page=100&filter=latest",
                ".check_runs[] | select(.conclusion == \"success\") | {started_at, completed_at} | @json")
@@ -65,11 +68,16 @@ def build_row(rec: dict[str, Any], files: Path, posts: list[dict[str, Any]], slu
     done = next((p["time"] for p in posts if p.get("stage") == rec["stage"] and p.get("kind") == "done" and p.get("from") in writers), None)
     to_ready = _seconds(done, ready[-1] if ready else pr["merged_at"])
     # Reports moved into the archive together with the stage folder.
-    probes = finished_probes({**rec, "probes": [{**p, "report": str(files / Path(p["report"]).name)} for p in rec.get("probes") or []]})
+    # A check counts by its verdict, also when it was dispatched with a brief of its own and the gate knows nothing of it.
+    asked = {p["worker_id"]: p for p in rec.get("probes") or []}
+    others = [{"worker_id": wid, "report": w["report_path"]} for wid, w in rec["closed"]["workers"].items()
+              if wid not in asked and w.get("kind") == "review" and w.get("report_path") and Path(str(w.get("brief_path"))).name != UI_BRIEF]
+    moved = {(name := Path(p["report"]).name): {**p, "report": str(files / name)} for p in [*others, *asked.values()]}
+    probes = finished_probes({**rec, "probes": list(moved.values())})
     dismissed = bool(gate.get("probe_unreproduced"))
     failed = [p for p in probes if p["verdict"] == "FAIL"]
     return {
-        "pr_id": f"{slug}#{pr['number']}", "mode": "proof_driven", "risk_tier": gate.get("risk_tier"),
+        "pr_id": f"{slug}#{pr['number']}", "mode": "proof_driven", "risk_tier": "high" if probes else gate.get("risk_tier"),
         "timing": {"t_loop_sec": round(median(loops), 1) if loops else None,
                    "t_ci_sec": _seconds(min(r["started_at"] for r in runs), max(r["completed_at"] for r in runs)) if runs else None,
                    "t_merge_min": round(to_ready / 60, 1) if to_ready is not None else None},
@@ -95,9 +103,7 @@ def reverted(project: Path, ref: str, merge_commit: str, merged: datetime) -> bo
 
 def escaped(project: Path, ref: str) -> Counter[str]:
     """Problems found after the merge, per PR that caused them, from the project's register."""
-    res = run_cmd(["git", "-C", str(project), "show", f"{ref}:{REGISTER}"], timeout=10.0)
-    cases = json.loads(res["stdout"]).get("cases", []) if res["ok"] else []
-    return Counter(str(c.get("pull_request")) for c in cases if c.get("found") != "review")
+    return Counter(str(c.get("pull_request")) for c in register_at(ref, ref, project)["cases"] if c.get("found") != "review")
 
 
 def backfill(rows: list[dict[str, Any]], project: Path, slug: str, now: datetime) -> int:

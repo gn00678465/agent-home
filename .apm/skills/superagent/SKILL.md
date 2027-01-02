@@ -83,6 +83,7 @@ Coordinator 守則：
 | `reset-stage --stage <s> --reason <r>` / `--owner-ack <裁定>` | 記一次從 base 重做（遞增 `attempt`，隔離舊裁定，驗收條件可以重寫；跨模型檢查次數不歸零）；達上限就停下交給 Owner |
 | `close-worker --worker <id> [--remove-worktree]` | 結束 member 並清理。其他執行中的 member 或未結案的階段還在用同一個 worktree 時，`--remove-worktree` 回 `WORKTREE_IN_USE`（exit 1），member 也不關閉 |
 | `overview [--detail] [--watch [秒]] [--json]` | 跨專案 **Portfolio Overview**，不帶 `--project`。加 `--detail` 展開所有未結 stage 的 `goal`、未解 `ask` 與近期 `ruling`；預設單行亦顯示 `unread`、閒置時間與推導的下一步。每個 store 一行：專案、分支與 worktree 數、最需要注意的 stage／round、active member 數、燈號（待 Owner 拍板／卡住或 `ROUND_LIMIT`／已過 `proof-gate` 待合併／待驗收／執行中／閒置）、最後一次工作事件時間。專案路徑取自 `repos.local.md`，沒列的用 `config.json` 的 `project_root`；格式不符的行會略過並列出警告；標籤不認得、`docs` 或 `[reference]` 條目的路徑不存在，或 `reference` 找不到同名條目也不是存在的路徑時也列出警告，但該行照常使用。`--watch` 預設每 3 秒刷新 |
+| `amend-contract --stage <s> --owner-ack <裁定>` | 驗收條件鎖定後有新的決定時，重新鎖定改過的 `brief.md`，並通知進行中的 member。之前的證明作廢 |
 | `stage-close --stage <s> [--owner-ack <裁定>] [--keep-worktree] [--force-remove-worktree]` | **Stage Closure**：把結束的階段移到 `archive/<s>/`，並預設自動移除該階段的乾淨 linked worktree（不刪分支；有未提交改動時會擋下）；`<home>/.superagent/machine.json` 有 `metrics_file` 時順便寫一行量測紀錄；觸發條件見「5. 收尾」 |
 
 ### 進度查詢路由
@@ -167,12 +168,19 @@ test/**
 **Proof Contract（驗收條件）**開工前就要寫完，member 才能自己證明做對了。`stage-new` 帶入共用範本、專案的指令和專案條款，逐格填：
 
 - 輸入、輸出、邊界：寫從外部看得到的結果，附至少一個具體例子。
-- `proof-commands`：一行一個指令，全部通過才算做完。2 分鐘內跑完；CI 負責的整套檢查不列。
+- `proof-commands`：一行一個指令，全部通過才算做完。只列這次改到的測試，寫出名稱，合起來 2 分鐘內跑完；CI 負責的整套檢查不列。所有指令同時執行，不能共用暫存檔或連接埠。
 - `conditional-commands`：改到某些路徑才跑的指令，由程式帶入，不用填。
 - `risk`：`low` 或 `high`。改到登入、秘密或資料遷移，以及移除公開函式或旗標，程式會自動升為高風險，只升不降。程式看不出來的寫 `high`：改了公開函式的參數、檔案或資料格式，或會刪除、覆寫使用者的內容。
 - `protected-tests`：已從專案設定帶入，不能刪；可以加這次特別要保護的測試。
+- `expected-test-changes`：新行為會讓哪些既有測試的期望值跟著改，一行一條 `<路徑>: <測試名稱> -- <改成什麼，為什麼>`。先搜尋斷言舊行為的測試再填。列出的改動不升高風險；沒列出的會升，而且開工後不能補列。規則見 [`verify-yaml.md`](references/verify-yaml.md)「事先說明的測試改動」。
 
-沒填完，`dispatch` 不派實作者。派出後內容就鎖定：要改先問 Owner，再帶 `--contract-ack "<裁定>"` 派一次。已跑過的證明檔隨之作廢。
+沒填完，`dispatch` 不派實作者。派出後內容就鎖定。實作期間有新的決定時，先問 Owner，改好 `brief.md`，再執行：
+
+```bash
+superagent.py amend-contract --project $P --stage 01-x --owner-ack "<裁定>"
+```
+
+它重新鎖定內容、記下裁定，並通知進行中的 member 重讀。member 不用關掉重派。之前的證明作廢，要再跑一次 `verify-proof`。檢查者正在檢查時會拒絕（`PROBE_RUNNING`），等報告出來再改。要換 member 時，才用 `dispatch --contract-ack "<裁定>"`。
 
 CI 負責的檢查寫在 brief 的 `ci` 區塊：一行一個 GitHub CI 的 job 名稱。原則是**同一個 commit 的同一項檢查只跑一次**：
 
@@ -229,8 +237,8 @@ Coordinator 停在對話框時，hc 會拒收推送。提問框（hc 回報 `blo
 
 CI 全部成功後跑 `proof-gate --commit <SHA>`。它用專案預設分支的規則重算這個 commit 的風險和防偷改標記，`cross_model_check` 一行說明要不要檢查：
 
-- **不需要**：低風險、沒有標記。gate 直接通過，進入步驟 5。
-- **需要**：高風險、測試被改弱（寫了理由也算）、或驗收條件的 `risk` 寫 `high`（手動指定就用這個）。只剩這一項沒過時，派一位和實作者不同模型的檢查者：
+- **不需要**：低風險，而且沒有意外的測試改動。gate 直接通過，進入步驟 5。
+- **需要**：高風險、測試被改弱（commit 寫了理由也算）、改了期望值但驗收條件沒有事先說明、或驗收條件的 `risk` 寫 `high`（手動指定就用這個）。只剩這一項沒過時，派一位和實作者不同模型的檢查者：
 
 ```bash
 superagent.py dispatch --project $P --stage 01-x --role review --worktree <實作的工作目錄>
@@ -245,11 +253,11 @@ superagent.py dispatch --project $P --stage 01-x --role review --worktree <實�
 
 設定指到不存在的路徑則會直接擋下。
 
-檢查者只看驗收條件、這次的 diff 和證明檔。說明用共用範本，專案有 `probe_extra` 時加在後面。報告收到後 `close-worker`，再跑一次 `proof-gate --commit`：
+檢查者拿到兩個檔案：`brief-probe-<n>.md` 有驗收條件、證明摘要和引用的文件段落，`brief-probe-<n>.diff` 有這次的改動。專案的長文件不整份給，也不讓 Claude Code 在啟動時載入，所以預設模型就裝得下。Orca 帶不進這個啟動設定，做法見 [`backends.md`](references/backends.md)。說明用共用範本，專案有 `probe_extra` 時加在後面。報告收到後 `close-worker`，再跑一次 `proof-gate --commit`：
 
 - `VERDICT: PASS`：gate 通過。之後只有合併 `main` 進來時，結果繼續有效；程式再改過就由 Owner 決定（`--probe-ack`）。不擋合併的觀察記進報告或 PR，不為它再開一輪。
 - `VERDICT: FAIL`：只有會弄丟資料、有安全漏洞、嚴重破壞契約的問題才會出現這個判定，報告附能重現的測試。先在這個 commit 跑那些測試：
-  - **測試失敗，問題成立**：寫 `ruling_r<n>.md`，跑 `next-round`，派寫作角色修正，把重現的測試加進專案，並登記到 `verification/replay.json`（問題屬於哪一類；同類第二次要寫規則；專案還沒有這個檔案時建立它）。修好之後，次數還沒用完就再派一次，它只看修正的部分；用完了就問 Owner。
+  - **測試失敗，問題成立**：寫 `ruling_r<n>.md`，跑 `next-round`，派寫作角色修正，把重現的測試加進專案，並登記成 `verification/cases/<id>.json`（問題屬於哪一類；類型和規則寫在 `verification/replay.json`，同類第二次要寫規則；還沒有這個檔案時建立它）。修好之後，次數還沒用完就再派一次，它只看修正的部分；用完了就問 Owner。
   - **測試通過，問題不成立**：把輸出寫成日誌（最後一行 `exit=0`），用 `proof-gate --commit <SHA> --probe-unreproduced <日誌>` 放行。
 
 每個階段**預設只檢查一次**，重做也不歸零。專案可以用 `VERIFY.yaml` 的 `max_probe_rounds` 調高。次數用完後，把報告、修正和建議交給 Owner；Owner 接受時帶 `--probe-ack "<裁定>"`。
@@ -260,7 +268,7 @@ superagent.py dispatch --project $P --stage 01-x --role review --worktree <實�
 | `PROBE_RUNNING` | 上一位還沒結束 |
 | `PROBE_SAME_MODEL` | 和實作者同一個模型。用 `set-role` 換成另一家 |
 | `PROBE_NEEDS_TEST` | 修正沒有動到任何測試。補上重現問題的測試 |
-| `PROBE_NEEDS_CASE` | 修正沒有登記問題。在 `verification/replay.json` 加一條，寫明類型和測試 |
+| `PROBE_NEEDS_CASE` | 修正沒有登記問題。新增 `verification/cases/<id>.json`，寫明類型和測試 |
 | `PROBE_LIMIT` | 次數用完，或上一次已通過。問 Owner |
 
 檢查者沒寫報告就結束（逾時、額度用完）不算次數，關掉後再派一位。
@@ -356,13 +364,13 @@ superagent.py dispatch --project $P --stage 01-x --role review --worktree <實�
 
 接著整理，依序做五步：
 
-1. 移除該階段獨占的乾淨 linked git worktree（除非指定 `--keep-worktree`），並執行 `git worktree prune`；若 `<專案>/.worktree/` 已空則順手移除空目錄。其他未結案的階段也用過同一個 worktree 時保留它，由最後結案的階段移除。若任一 worktree 移除失敗，階段維持 `closed`（`tidied: false`，回 `WORKTREE_REMOVE_FAILED`、exit 1）不歸檔，重跑 `stage-close` 時會核對歸屬並僅重試尚未移除的 worktree。
+1. 移除該階段獨占的乾淨 linked git worktree（除非指定 `--keep-worktree`），並執行 `git worktree prune`。先把整個目錄改名，有程式正在用就整個保留、不會只剩一半；檔案等歸檔後才刪，不佔用 store 的鎖，沒刪完就重跑同一行；若 `<專案>/.worktree/` 已空則順手移除空目錄。其他未結案的階段也用過同一個 worktree 時保留它，由最後結案的階段移除。若任一 worktree 移除失敗，階段維持 `closed`（`tidied: false`，回 `WORKTREE_REMOVE_FAILED`、exit 1）不歸檔，重跑 `stage-close` 時會核對歸屬並僅重試尚未移除的 worktree。
 2. 從 members 移出這個階段的 member。
 3. 把 `stages/<s>/` 搬到 `archive/<s>/files/`。
 4. 把階段紀錄寫成 `archive/<s>/stage.json`（含 `worktrees_removed`，帶 `--keep-worktree` 時記於 `worktrees_kept`）。
 5. 從 state 刪掉這個階段。
 
-整理完，`machine.json` 有 `metrics_file` 時，替合併的 PR 寫一行量測紀錄：耗時、風險、防偷改標記、跨模型檢查次數和找到的嚴重問題。同一個 PR 只寫一次；也會補上合併滿 7 天的 PR 有沒有被退回，並照專案的登記簿更新每個 PR 合併後才發現幾個問題（`escaped_bugs`）。寫入失敗只提示，不影響結案，重跑同一行 `stage-close` 就會補寫。token 數填 `null`，由量測腳本補。
+整理完，`machine.json` 有 `metrics_file` 時，替合併的 PR 寫一行量測紀錄：耗時、風險、防偷改標記、跨模型檢查次數和找到的嚴重問題。用自己的 `--brief` 派出、報告有 `VERDICT` 的檢查也算次數，有檢查過的一律記成高風險。同一個 PR 只寫一次；也會補上合併滿 7 天的 PR 有沒有被退回，並照專案的登記簿更新每個 PR 合併後才發現幾個問題（`escaped_bugs`）。寫入失敗只提示，不影響結案，重跑同一行 `stage-close` 就會補寫。token 數填 `null`，由量測腳本補。
 
 每一步都看現有檔案決定要不要做。中途中斷時，重跑同一行 `stage-close` 就會補完。重跑不再檢查前置條件。重跑帶的 `--owner-ack` 不會改掉已記的裁定，輸出會註明忽略了它。`board.jsonl` 不動，seq 和讀取游標照舊。
 

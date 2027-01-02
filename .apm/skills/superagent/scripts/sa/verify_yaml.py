@@ -25,9 +25,9 @@ EXTRAS = ("contract_extra", "probe_extra")
 TAMPER = ("test_files", "source_files", "functions", "assertions", "expectations", "skips", "suppressions")
 LISTS = {*COMMANDS, "protected_tests", "high_risk_paths", "removed_lines", "ci_jobs", *(f"tamper_{k}" for k in TAMPER)}
 PATTERNS = ("ran_nothing", "ran_something", "did_not_build", "fix_commits", "tamper_inline_tests")
-VALUES = {"preset", "max_probe_rounds", "timeout_sec", "run_test", *PATTERNS, *EXTRAS}
+VALUES = {"preset", "max_probe_rounds", "timeout_sec", "target_sec", "run_test", "run_tests", *PATTERNS, *EXTRAS}
 # Blocks of a brief that commands read; a project's own clauses may not bring a second one.
-BLOCKS = ("proof-commands", "conditional-commands", "risk", "protected-tests", "high-risk-paths", "recurring-mistakes", "scope", "states", "ci")
+BLOCKS = ("proof-commands", "conditional-commands", "risk", "protected-tests", "high-risk-paths", "expected-test-changes", "recurring-mistakes", "scope", "states", "ci")
 
 
 def scalar(text: str, where: str) -> str:
@@ -162,10 +162,13 @@ def settings(text: str | None, root_files: list[str], source: str) -> tuple[dict
         raise UsageError(f"{source}: there is no preset {preset}; use one of {', '.join(sorted(p.stem for p in PRESETS.glob('*.yaml')))}")
     base = parse(path.read_text(encoding="utf-8"), path.name)
     merged: dict[str, Any] = {**base, **own}
+    if "run_test" in own and "run_tests" not in own:  # the preset's command for several tests is not how this project runs one
+        merged["run_tests"] = ""
     for key in LISTS - set(COMMANDS) - {"high_risk_paths", "removed_lines", "ci_jobs"}:
         merged[key] = list(dict.fromkeys([*base.get(key, []), *own.get(key, [])]))
     cfg = {
-        "preset": preset, "timeout_sec": number(merged, "timeout_sec", 1800, source), "ci_jobs": merged.get("ci_jobs", []),
+        "preset": preset, "timeout_sec": number(merged, "timeout_sec", 1800, source),
+        "target_sec": number(merged, "target_sec", 120, source), "ci_jobs": merged.get("ci_jobs", []),
         "max_probe_rounds": number(merged, "max_probe_rounds", 1, source),
         "static_checks": [{"name": c, "run": c} for c in merged.get("fast_loop", [])],
         "contract_e2e": [e if isinstance(e, dict) else {"run": e, "paths": []} for e in merged.get("contract_e2e", [])],
@@ -176,7 +179,7 @@ def settings(text: str | None, root_files: list[str], source: str) -> tuple[dict
         "own_paths": [*own.get("protected_tests", []), *own.get("high_risk_paths", []), *(own[k] for k in EXTRAS if own.get(k)),
                       *(p for k in CONDITIONAL for e in own.get(k, []) if isinstance(e, dict) for p in e["paths"])],
         "tamper": {**{k: merged[f"tamper_{k}"] for k in TAMPER}, "inline_tests": merged.get("tamper_inline_tests", "")},
-        **{k: merged.get(k, "") for k in ("run_test", *PATTERNS[:4], *EXTRAS)},
+        **{k: merged.get(k, "") for k in ("run_test", "run_tests", *PATTERNS[:4], *EXTRAS)},
     }
     for pattern in [p for k in TAMPER[2:] for p in cfg["tamper"][k]] + [merged.get(k, "") for k in PATTERNS] + [e["pattern"] for e in cfg["removed_lines"]]:
         try:

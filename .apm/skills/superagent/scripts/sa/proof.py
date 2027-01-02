@@ -15,9 +15,13 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
-from .store import Repo, emit, foreign_repo, refuse_closed, run_cmd, stage_phase
-from .change import UsageError
+from .board import post_message
+from .constants import ROUTER
+from .store import Repo, emit, foreign_repo, iso_str, refuse_closed, run_cmd, stage_phase, utc_now
+from .change import CASES, UsageError
 from .engine_version import compare, local_version
+from .engine import contract_section as engine_contract
+from .packet import diff_text, proof_text, quoted_docs
 from .verify_yaml import CONFIG, EXTRAS, settings, split_clauses
 from .watch import check_report_marker
 
@@ -126,7 +130,65 @@ def check_contract(repo: Repo, rec: dict[str, Any], *, accept_change: bool = Fal
     locked = None if accept_change else rec.get("contract_sha256")
     res = run_verify(repo.project, rules_ref(repo.project), "contract", "--contract", str(brief),
                      *(["--contract-sha256", locked] if locked else []))
-    return res["data"]["sha256"], list(res["data"]["problems"])
+    # An announcement tells what was known before the work. Once a contract was locked, neither an amendment nor a redo adds one.
+    known = rec.get("announced_tests", [] if rec.get("contract_history") else None)
+    late = [] if known is None else [f"{key} was not announced before work started; leave it out, and the change gets the cross-model check"
+                                     for key in announced(res["data"]) if key not in known]
+    return res["data"]["sha256"], [*res["data"]["problems"], *late]
+
+
+def announced(contract: dict[str, Any]) -> list[str]:
+    return [f"{e['path']}: {e['test']}" if e["test"] else e["path"] for e in contract.get("expected") or []]
+
+
+def lock_contract(repo: Repo, rec: dict[str, Any], sha: str, **entry: Any) -> None:
+    """Call with the store's lock held, right after `check_contract` gave this hash."""
+    rec.setdefault("contract_history", []).append({"at": iso_str(utc_now()), "sha256": sha, **entry})
+    rec["contract_sha256"] = sha
+    if "announced_tests" not in rec:
+        rec["announced_tests"] = announced(run_verify(repo.project, rules_ref(repo.project), "contract", "--contract", str(brief_path(repo, rec)))["data"])
+
+
+def cmd_amend_contract(args: argparse.Namespace) -> int:
+    """Take a decision of the Owner into a locked contract while the members keep their work."""
+    repo, ack = Repo(args.project), args.owner_ack.strip()
+
+    def refuse(error: str, text: str, **more: Any) -> int:
+        return emit(args, {"ok": False, "error_code": error, "stage": args.stage, **more}, [f"Error [{error}]: {text}"], exit_code=1)
+
+    if not ack:
+        return refuse("OWNER_ACK_REQUIRED", "--owner-ack must hold the Owner's words.")
+    with repo.lock():
+        state = repo.load_state()
+        phase = stage_phase(repo, state, args.stage)
+        if phase == "closed":
+            return refuse_closed(args, args.stage)
+        if phase != "open":
+            return refuse("STAGE_NOT_FOUND", f"stage '{args.stage}' not found.")
+        rec = state["stages"][args.stage]
+        workers = repo.load_members().get("workers") or {}
+        if not rec.get("contract_sha256"):
+            return refuse("CONTRACT_NOT_LOCKED", "no writing member was dispatched yet, so edit brief.md as you like.")
+        if wid := running_probe(rec, workers):
+            return refuse("PROBE_RUNNING", f"{wid} is checking against the contract as it is; wait for its report.")
+        try:
+            sha, problems = check_contract(repo, rec, accept_change=True)
+        except FlowError as exc:
+            return refuse("PROJECT_FLOW_MISSING", f"{exc}.")
+        if problems:
+            return refuse("CONTRACT_INCOMPLETE", f"`## Proof Contract` in {brief_path(repo, rec)}:\n" + "\n".join(f"  - {p}" for p in problems), problems=problems)
+        if sha == rec["contract_sha256"]:
+            return refuse("CONTRACT_UNCHANGED", f"`## Proof Contract` in {brief_path(repo, rec)} is what was locked; write the decision there first.")
+        lock_contract(repo, rec, sha, owner_ack=ack)
+        for key in ("last_gate", "probe_ready"):
+            rec.pop(key, None)
+        repo.save_state(state)
+    writers = [wid for wid, w in workers.items() if w.get("stage") == args.stage and w.get("kind") == "write" and w.get("status") in ("active", "ready")]
+    if writers:
+        post_message(repo, ROUTER, writers, "ruling", f"驗收條件改了，重讀 {brief_path(repo, rec)} 的 `## Proof Contract`。之前的證明作廢，改完再跑一次 `verify-proof`。",
+                     stage=args.stage, owner_ack=ack)
+    return emit(args, {"ok": True, "stage": args.stage, "contract_sha256": sha, "told": writers},
+                [f"Contract of '{args.stage}' is locked again; earlier proofs no longer count.", f"Told: {', '.join(writers) or 'nobody is at work'}."])
 
 
 def proof_dir(repo: Repo, stage: str) -> Path:
@@ -194,7 +256,8 @@ def check_verification(repo: Repo, rec: dict[str, Any], stage: str, commit: str,
         ref = rules_ref(repo.project)
         _, problems = check_contract(repo, rec)
         # Judged again here: the member's own proof is not the source for risk and weakened tests.
-        judged = run_verify(repo.project, ref, "classify", "--commit", sha)
+        # With the contract, because a test change it announced before work is no surprise.
+        judged = run_verify(repo.project, ref, "classify", "--commit", sha, "--contract", str(brief_path(repo, rec)), "--contract-sha256", locked)
     except FlowError as exc:
         return {**out, "hint": [str(exc)]}
     mine = [p for p in read_proofs(proof_dir(repo, stage))
@@ -324,20 +387,33 @@ def probe_blocker(repo: Repo, rec: dict[str, Any], workers: dict[str, Any], role
     if not since["data"]["since"]["test_files"]:
         return "PROBE_NEEDS_TEST", f"no test changed since {done[-1]['commit'][:9]}; add the one that reproduces the problem"
     if not since["data"]["since"]["cases"]:
-        return "PROBE_NEEDS_CASE", f"{REGISTER} has no new case since {done[-1]['commit'][:9]}; register the problem with its class"
+        return "PROBE_NEEDS_CASE", f"{CASES} has no new case since {done[-1]['commit'][:9]}; register the problem with its class"
     return None
 
 
-def probe_brief_text(repo: Repo, rec: dict[str, Any]) -> str:
-    """The project's instructions plus where this change is. No ruling and no report of the writer: a fresh look."""
+def write_probe_brief(repo: Repo, rec: dict[str, Any], brief: Path) -> None:
+    """The project's instructions and the change itself, in two files. No ruling and no report of the writer: a fresh look."""
     flow = read_flow(repo.project)
     commit, ref, done = rec["probe_ready"]["commit"], flow["ref"], finished_probes(rec)
     git = f"git -C {repo.project.as_posix()}"
     again = (f"- **這是再次檢查**。上一次的報告：`{done[-1]['report']}`\n"
-             f"- **只看這些修正**：`{git} diff {done[-1]['commit']} {commit}`\n" if done else "")
-    return (f"# 階段 {rec['stage']}：跨模型檢查（第 {len(done) + 1} 次，總共最多 {flow['config']['max_probe_rounds']} 次）\n\n"
-            f"- **驗收條件**：`{brief_path(repo, rec)}` 的 `## Proof Contract`。其他段落不用讀\n"
-            f"- **改動**：`{git} diff {ref}...{commit}`\n"
-            f"- **證明檔**：`{rec['probe_ready']['proof']}`\n{again}\n"
+             f"- **只看這些修正**。整個改動是 `{git} diff {ref}...{commit}`\n" if done else "")
+    section = CONTRACT_SECTION_RE.search(brief_path(repo, rec).read_text(encoding="utf-8").replace("\r\n", "\n"))
+    contract = engine_contract(section.group(0)) if section else ""
+    diff = brief.with_suffix(".diff")
+    span = f"{done[-1]['commit']}..{commit}" if done else f"{ref}...{commit}"  # a second check looks at the fix alone
+    try:
+        quoted = quoted_docs(repo.project, commit, contract)
+        diff.write_text(diff_text(repo.project, span, flow["config"]["tamper"]["test_files"]), encoding="utf-8", newline="\n")
+    except UsageError as exc:
+        raise FlowError(f"{repo.project}: {exc}") from None
+    text = (f"# 階段 {rec['stage']}：跨模型檢查（第 {len(done) + 1} 次，總共最多 {flow['config']['max_probe_rounds']} 次）\n\n"
+            f"- **改動**：`{diff}`。很長的行只留下改到的地方，寫成 `[-拿掉-]{{+加上+}}`；只有行號變的地方不列。完整的是 `{git} diff {span}`\n"
+            f"- **驗收條件、證明摘要、引用的文件**：附在本檔最後。完整的證明檔是 `{rec['probe_ready']['proof']}`\n"
+            "- **不要整份讀專案根目錄的文件**，它們可能比你能讀的還長。要查時搜尋關鍵字，只讀找到的那一段\n"
+            f"{again}\n"
             "這是唯讀的工作：不改檔案，不 commit，不 push。報告路徑和回報指令在你的 prompt 檔。\n\n"
-            + flow["probe"].strip().replace("\n## 報告\n", f"\n## 這個專案另外要看的\n\n{flow['probe_extra']}\n\n## 報告\n" if flow["probe_extra"] else "\n## 報告\n", 1) + "\n")
+            + flow["probe"].strip().replace("\n## 報告\n", f"\n## 這個專案另外要看的\n\n{flow['probe_extra']}\n\n## 報告\n" if flow["probe_extra"] else "\n## 報告\n", 1)
+            + f"\n\n# 附件\n\n## 驗收條件（Proof Contract）\n\n{contract}\n\n## 證明摘要\n\n{proof_text(rec['probe_ready']['proof'])}\n"
+            + (f"\n## 驗收條件引用的文件\n\n{quoted}" if quoted else ""))
+    brief.write_text(text, encoding="utf-8")

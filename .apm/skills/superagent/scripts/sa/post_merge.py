@@ -133,7 +133,7 @@ def anomaly(repo: str, sha: str, reason: str, url: str, workflow: str) -> int:
         else:
             body = f"{source} made main fail: {reason}. Run: {url}\n\nThis puts back the state before {source}. A person decides whether to merge it. " \
                    f"A version that is already released keeps the change until a new version is released.\n\nRecord: {issue}. It stays open after this merge, " \
-                   "until the mistake has a test and a class in `verification/replay.json`."
+                   "until the mistake has a test and a class in the register, `verification/replay.json`."
             made = run("gh", "pr", "create", "--repo", repo, "--head", branch, "--base", os.environ.get("BASE_BRANCH", "main"), "--title", revert_title, "--body", body)
             link = f"https://github.com/{repo}/compare/{os.environ.get('BASE_BRANCH', 'main')}...{branch}?expand=1"
             step = f"Revert pull request: {made.stdout.strip()}" if made.returncode == 0 else \
@@ -152,7 +152,7 @@ def incident_closed(repo: str, event: dict[str, Any]) -> int:
         return 0
     missing = [line.removeprefix("fix: ") for line in done.stdout.splitlines() if line.startswith("fix: ")] or [done.stderr.strip()]
     must("gh", "issue", "reopen", str(issue["number"]), "--repo", repo, "--comment",
-         "This problem can come back: " + "; ".join(missing) + ".\n\nMerge a change that adds a case to `verification/replay.json` with "
+         "This problem can come back: " + "; ".join(missing) + ".\n\nMerge a change that adds a case, `verification/cases/<id>.json`, with "
          f"`\"incident\": {issue['number']}`, a class, and a test that fails without the fix. Then close this issue. Close it as not planned when it is no incident.")
     say(f"Issue #{issue['number']} is open again: {'; '.join(missing)}")
     return 0

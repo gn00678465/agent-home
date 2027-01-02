@@ -63,6 +63,7 @@
 ## Orca
 
 - 執行檔順序：`ORCA_CLI_COMMAND` → `orca-dev`（有 `ORCA_DEV_REPO_ROOT` 時）→ Linux 上不在 Orca terminal 裡時用 `orca-ide` → `orca`。Linux 上單打 `orca` 通常是 GNOME 螢幕閱讀器。
+- 跨模型檢查的 Claude 成員在 Orca 上，啟動時仍會載入專案的 `CLAUDE.md` 和它引入的檔案，因為 CLI 參數由 Orca 組。這些檔案超過模型上限時，檢查者的角色改用 hc，或換內容上限較大的模型。hc 派的檢查者用 `claudeMdExcludes` 略過它們。
 - 派工指令：`worker-start --environment local --spec-file <prompt> --worktree path:<dir> --agent claude|codex|antigravity [--model <id> [--effort <level>]]`。Orca 規定要有 `--model` 才能給 `--effort`。
 - 目標專案必須先登錄成 Orca 的 repo（`orca repo add --path <專案>`）。沒登錄時 `worker-start` 回 `selector_not_found`，`dispatch` 回 `BACKEND_ERROR`。
 - `--create-worktree-branch <名稱>` 在 Orca 上改用 `--worktree new-top-level --repo path:<專案> --name <名稱>`，由 Orca 決定 worktree 位置，`--worktree` 參數不使用。`dispatch` 從回應的 `workspace` 記下實際路徑，`close-worker --remove-worktree` 移除的就是它。Orca 會依設定替分支加前綴，實測 `--name sa-wt-probe` 得到分支 `<git 使用者名稱>/sa-wt-probe`。不用 `new-child`，因為它會把 worktree 開在 Coordinator 自己的工作區（另一個 repo）底下。

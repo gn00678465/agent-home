@@ -168,7 +168,8 @@ def keeps(old: list[str], new: Line) -> bool:
     n = len(old)
     if words[:n] == old and words[n:n + 1] and words[n] in STRICTER[new.guard]:
         return True
-    return not any(words[i] in OPERATORS or re.match(r"[=!<>\d]", words[i]) or re.search(r"[\"'`]#*$", words[i]) for i in added if not new.tokens[i].argument)
+    more_rows = old[:1] == ["for"]  # a table in the head of a loop: another string there is another case
+    return not any(words[i] in OPERATORS or re.match(r"[=!<>\d]", words[i]) or not more_rows and re.search(r"[\"'`]#*$", words[i]) for i in added if not new.tokens[i].argument)
 
 
 def changed_expectations(old: list[Line], new: list[Line], old_text: str, new_text: str, retired: set[str]) -> list[str]:

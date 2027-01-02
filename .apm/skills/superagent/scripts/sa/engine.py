@@ -12,13 +12,14 @@ import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
-from .change import (REPLAY, Change, UsageError, any_regex, decode, default_base, git, git_text, has_test, matches, read_blobs, resolve, rules_of,
+from .change import (CASES, REPLAY, Change, UsageError, any_regex, case_files, decode, default_base, git, git_text, has_test, matches, read_blobs, resolve, rules_of,
                      split_inline)
 from . import post_merge
 from .engine_version import CHECKOUT, describe, local_version
@@ -27,10 +28,13 @@ from .verify_yaml import CONFIG, EXTRAS, settings, split_clauses
 
 PLACEHOLDER = re.compile(r"<填寫[^>]*>")
 ANSWER = re.compile(r"^Recurrence-Check:\s*(\S+)\s+(?:—|--)\s+(\S.*?)\s*$", re.M)
+ANNOUNCED = re.compile(r"^(\S+?)(?::\s*(\S.*?))?\s+(?:—|--)\s+(\S.*)$")
 ESCAPED = re.compile(r"^Escaped:\s*(\S+)(?:\s+(?:—|--)\s+(\S.*?))?\s*$", re.M)
 STATUS = ("fixed", "open", "accepted")
 FOUND = ("review", "main_ci", "smoke", "later_work", "user")
 TAIL_LINES = 30
+# Checks that run at the same time. Most of them start a compiler or a test runner that uses several cores itself.
+JOBS = max(1, min(6, (os.cpu_count() or 1) // 3))
 
 
 def root_files(ref: str) -> list[str]:
@@ -39,7 +43,7 @@ def root_files(ref: str) -> list[str]:
 
 def load_rules(change: Change, override: str | None, register: str | None = None) -> tuple[dict[str, Any], dict[str, Any], str]:
     base = resolve(change.base)
-    found = read_blobs(base, [CONFIG, REPLAY])
+    found = read_blobs(base, [CONFIG])
     source = f"{change.base}:{CONFIG}"
     if override:
         found[CONFIG], source = Path(override).read_text(encoding="utf-8"), override
@@ -52,10 +56,16 @@ def load_rules(change: Change, override: str | None, register: str | None = None
         cfg, source = settings(change.read([CONFIG])[CONFIG], root_files(base), f"{CONFIG} of this change ({change.base} has none yet)")
     if register:
         return cfg, read_register(Path(register).read_text(encoding="utf-8"), register), source
-    return cfg, read_register(found.get(REPLAY), f"{change.base}:{REPLAY}"), source
+    return cfg, register_at(base, change.base), source
 
 
-def read_register(text: str | None, source: str) -> dict[str, Any]:
+def register_at(rev: str, name: str, cwd: Path | None = None) -> dict[str, Any]:
+    """The register of a commit, in the repository of `cwd`. `name` is what messages call the commit."""
+    found = read_blobs(rev, [REPLAY, *case_files(rev, cwd)], cwd)
+    return read_register(found.pop(REPLAY, None), f"{name}:{REPLAY}", found)
+
+
+def read_register(text: str | None, source: str, files: dict[str, str] | None = None) -> dict[str, Any]:
     try:
         register = json.loads(text) if text else {}
     except ValueError as exc:
@@ -63,16 +73,29 @@ def read_register(text: str | None, source: str) -> dict[str, Any]:
     classes, cases = register.get("classes", {}), register.get("cases", [])
     if not isinstance(classes, dict) or not isinstance(cases, list):
         raise UsageError(f"{source} needs an object of classes and a list of cases")
+    for path, content in sorted((files or {}).items()):
+        try:
+            case = json.loads(content)
+        except ValueError as exc:
+            raise UsageError(f"{path} is not valid JSON: {exc}") from None
+        if not isinstance(case, dict) or not case.get("id"):
+            raise UsageError(f"{path} holds no case; it needs one object with an id")
+        if case["id"] != Path(path).stem:
+            raise UsageError(f"{path} holds case {case['id']}; name the file after it")
+        cases = [*cases, case]
     return {"classes": classes, "cases": cases}
 
 
 def own_register(change: Change) -> dict[str, Any]:
-    return read_register(change.read([REPLAY]).get(REPLAY), REPLAY)
+    if change.commit:
+        return register_at(change.commit, change.commit[:9])
+    found = change.read([REPLAY, *(p.as_posix() for p in Path(CASES).glob("*.json"))])
+    return read_register(found.pop(REPLAY, None), REPLAY, found)
 
 
 def base_register(change: Change) -> dict[str, Any]:
     """What the change started from. The newest register also has cases the change never saw, and those are not removed by it."""
-    return read_register(read_blobs(change.merge_base, [REPLAY]).get(REPLAY), f"{change.merge_base[:9]}:{REPLAY}")
+    return register_at(change.merge_base, change.merge_base[:9])
 
 
 def check_register(change: Change, cfg: dict[str, Any], register: dict[str, Any]) -> list[str]:
@@ -107,7 +130,7 @@ def check_register(change: Change, cfg: dict[str, Any], register: dict[str, Any]
         if seen[name] > 1 and not rule:
             problems.append(f"class {name} has {seen[name]} cases; give it a rule, so that the next one is stopped before the merge")
         if rule:
-            problems += [f"the rule of class {name} needs {key}" for key in ("paths", "ask", "run") if not rule.get(key)]
+            problems += [f"the rule of class {name} needs {key}" for key in ("paths", "ask") if not rule.get(key)]
             try:
                 re.compile(rule.get("added_lines", ""))
             except re.error as exc:
@@ -134,10 +157,13 @@ def check_drift(change: Change, register: dict[str, Any], cfg: dict[str, Any]) -
                 for where, p in dict.fromkeys(named) if not any(matches(f, [p]) for f in files)]
     warnings = [] if any(matches(f, cfg["tamper"]["test_files"]) for f in files) or has_inline_tests(change, files, cfg["tamper"]) else \
         [f"no file looks like a test to preset {cfg['preset']}; weakened tests cannot be found"]
+    warnings += [f"{REPLAY}: the rule of class {name} has `run`, which nothing reads; the tests of its cases run instead"
+                 for name, rule in rules_of(register).items() if rule.get("run")]
     return {"problems": problems, "warnings": warnings}
 
 
-def find_recurring(change: Change, cfg: dict[str, Any], register: dict[str, Any]) -> list[dict[str, Any]]:
+def find_recurring(change: Change, cfg: dict[str, Any], register: dict[str, Any], own: dict[str, Any]) -> list[dict[str, Any]]:
+    """Classes of earlier mistakes this change comes near. `guards` are the tests that hold the class, and only those run again."""
     log = git("log", "--format=%B%x00", f"{change.merge_base}..{change.head}").decode("utf-8", "replace")
     answers = dict(ANSWER.findall(log))
     product = [p for p in sorted(change.status) if not matches(p, cfg["tamper"]["test_files"])]
@@ -164,8 +190,9 @@ def find_recurring(change: Change, cfg: dict[str, Any], register: dict[str, Any]
             lines, evidence = deciding, deciding[0]
         if evidence:
             answer = answers.get(name)
+            guards = [t for c in own["cases"] if c.get("class") == name and c.get("status") == "fixed" for t in c.get("tests", [])]
             hits.append({"class": name, "mistake": register["classes"][name]["mistake"], "evidence": evidence, "count": len(lines),
-                         "ask": rule["ask"], "run": rule["run"], "answer": answer, "test": find_test(change, cfg, answer) if answer else None})
+                         "ask": rule["ask"], "guards": guards, "answer": answer, "test": find_test(change, cfg, answer) if answer else None})
     return hits
 
 
@@ -271,7 +298,7 @@ def read_contract(path: str, cfg: dict[str, Any], register: dict[str, Any], sha2
     except OSError as exc:
         raise UsageError(f"cannot read the contract: {exc}") from None
     if section is None:
-        return {"sha256": None, "problems": ["there is no Proof Contract section"], "commands": [], "risk": None}
+        return {"sha256": None, "problems": ["there is no Proof Contract section"], "commands": [], "risk": None, "extra_protected": [], "expected": []}
     digest = hashlib.sha256(section.encode("utf-8")).hexdigest()
     blocks = {k: [x.strip() for x in v.split("\n") if x.strip() and not x.strip().startswith("#")]
               for k, v in re.findall(r"^```([\w-]+)[ \t]*\n(.*?)^```", section, re.M | re.S)}
@@ -292,13 +319,42 @@ def read_contract(path: str, cfg: dict[str, Any], register: dict[str, Any], sha2
     if dropped:
         problems.append(f"protected-tests lacks {', '.join(dropped)}")
     problems += [f"a clause of this project is gone: {w}" for w in own if w not in section]
+    expected, unread = read_announced(blocks.get("expected-test-changes", []))
+    problems += unread
     answered = dict(re.findall(r"^([^\s:：]+)\s*[:：]\s*(\S.*)$", "\n".join(blocks.get("recurring-mistakes", [])), re.M))
     problems += [f"recurring-mistakes lacks a line \"{name}: <answer>\" ({rule['ask']})" for name, rule in rules_of(register).items() if name not in answered]
     if sha256 and sha256 != digest:
         problems.append("the contract changed after work started")
     extra = [p for p in sorted(listed) if p not in {e["path"] for e in cfg.get("protected_tests", [])}]
     return {"sha256": digest, "problems": problems, "commands": blocks.get("proof-commands", []), "risk": risk,
-            "extra_protected": extra}
+            "extra_protected": extra, "expected": expected}
+
+
+def read_announced(lines: list[str]) -> tuple[list[dict[str, str]], list[str]]:
+    """Which existing tests the contract says will expect something else, written before the work made them fail."""
+    found = [(line, ANNOUNCED.match(line)) for line in lines]
+    return ([{"path": m.group(1).strip("`"), "test": (m.group(2) or "").strip("`"), "why": m.group(3)} for _, m in found if m],
+            [f"expected-test-changes: {line!r} has no reason; write `<path>: <test> -- <what it will expect, and why>`" for line, m in found if not m])
+
+
+def check_announced(base: str, expected: list[dict[str, str]], cfg: dict[str, Any]) -> list[str]:
+    texts = read_blobs(resolve(base), sorted({e["path"] for e in expected}))
+    problems = [f"expected-test-changes: {base} has no {p}" for p in dict.fromkeys(e["path"] for e in expected) if p not in texts]
+    return problems + [f"expected-test-changes: {base} has no {e['test']} in {e['path']}" for e in expected if e["test"] and e["path"] in texts
+                       and not has_test(split_inline(e["path"], texts[e["path"]], cfg["tamper"])[1], e["test"], cfg)]
+
+
+def apply_announced(flags: list[dict[str, Any]], expected: list[dict[str, str]]) -> None:
+    """An announced change is still shown and still needs its reason in a commit, but it is no surprise and raises no risk.
+    Only flags that name what can be announced take part: a removed, weakened or switched-off test never does."""
+    for f in flags:
+        found = next((e for e in expected if "announce" in f and (e["path"], e["test"]) == (f["path"], f["announce"])), None)
+        if found:
+            f["expected"] = found["why"]
+
+
+def surprises(flags: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    return [f for f in flags if not f.get("expected")]
 
 
 def shell() -> str:
@@ -322,6 +378,16 @@ def stop(proc: subprocess.Popen[bytes]) -> None:
     proc.wait()
 
 
+RUNNING: set[subprocess.Popen[bytes]] = set()
+RUNNING_LOCK = threading.Lock()
+
+
+def stop_all() -> None:
+    with RUNNING_LOCK:
+        for proc in RUNNING:
+            stop(proc)
+
+
 def run_command(name: str, command: str, log: Path, cfg: dict[str, Any], folder: Path | None = None) -> dict[str, Any]:
     limit = cfg.get("timeout_sec", 1800)
     started = time.monotonic()
@@ -329,6 +395,8 @@ def run_command(name: str, command: str, log: Path, cfg: dict[str, Any], folder:
     with log.open("wb") as out:
         proc = subprocess.Popen([shell(), "-c", command], stdout=out, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, cwd=folder,
                                 start_new_session=os.name != "nt")
+        with RUNNING_LOCK:
+            RUNNING.add(proc)
         try:
             code = proc.wait(timeout=limit)
             if code:
@@ -339,6 +407,9 @@ def run_command(name: str, command: str, log: Path, cfg: dict[str, Any], folder:
         except BaseException:
             stop(proc)
             raise
+        finally:
+            with RUNNING_LOCK:
+                RUNNING.discard(proc)
     text = decode(log.read_bytes())
     nothing, something = cfg.get("ran_nothing"), cfg.get("ran_something")
     if not error and nothing and re.search(nothing, text, re.M) and not (something and re.search(something, text, re.M)):
@@ -350,15 +421,25 @@ def run_command(name: str, command: str, log: Path, cfg: dict[str, Any], folder:
     return result
 
 
-def run_all(items: list[dict[str, str]], logs: Path, prefix: str, cfg: dict[str, Any]) -> dict[str, Any]:
-    steps = []
-    for i, item in enumerate(items, 1):
-        step = run_command(item["name"], item["run"], logs / f"{prefix}-{i}.log", cfg)
-        steps.append(step)
-        print(f"{'ok   ' if step['pass'] else 'FAIL '} {step['name']} ({step['seconds']}s)" + (f": {step['error']}" if "error" in step else ""), flush=True)
-        for line in step.get("output", []):
-            print(f"      {line}")
-    return {"pass": all(s["pass"] for s in steps), "seconds": round(sum(s["seconds"] for s in steps), 1), "steps": steps}
+def run_all(items: list[dict[str, str]], logs: Path, prefix: str, cfg: dict[str, Any], pool: ThreadPoolExecutor) -> Any:
+    """Start every item; calling what comes back waits for them. `seconds` is how long the group took, not the sum of its steps."""
+    started = time.monotonic()
+
+    def one(number: int, item: dict[str, str]) -> tuple[dict[str, Any], float]:
+        step = run_command(item["name"], item["run"], logs / f"{prefix}-{number}.log", cfg)
+        lines = [f"{'ok   ' if step['pass'] else 'FAIL '} {step['name']} ({step['seconds']}s)" + (f": {step['error']}" if "error" in step else ""),
+                 *(f"      {line}" for line in step.get("output", []))]
+        print("\n".join(lines), flush=True)
+        return step, time.monotonic()
+
+    made = [pool.submit(one, i, item) for i, item in enumerate(items, 1)]
+
+    def result() -> dict[str, Any]:
+        done = [job.result() for job in made]
+        steps = [step for step, _ in done]
+        return {"pass": all(s["pass"] for s in steps), "seconds": round(max([at for _, at in done], default=started) - started, 1), "steps": steps}
+
+    return result
 
 
 def new_proof_file(folder: Path) -> Path:
@@ -378,7 +459,7 @@ def earlier_flag(folder: Path) -> str | None:
             proof = json.loads(path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             return f"{path.name} cannot be read"
-        if proof["tamper_check"]["flags"] or proof["contract"]["problems"]:
+        if surprises(proof["tamper_check"]["flags"]) or proof["contract"]["problems"]:
             return f"{path.name} was flagged"
     return None
 
@@ -394,6 +475,10 @@ def classify(change: Change, args: argparse.Namespace, contract: dict[str, Any] 
     reasons = read_reasons(change)
     for f in tamper["flags"]:
         f["reason"] = reasons.get(f["path"])
+    if contract:
+        apply_announced(tamper["flags"], contract["expected"])
+    elif any("announce" in f for f in tamper["flags"]):
+        tamper["notes"].append("pass --contract to apply what it announced before work")
     tamper["missing_reasons"] = sorted({f["path"] for f in tamper["flags"] if not f["reason"]})
     hits = assess_risk(change, cfg)
     why = [f"{h['category']}: {h['evidence']}" for h in hits]
@@ -401,11 +486,11 @@ def classify(change: Change, args: argparse.Namespace, contract: dict[str, Any] 
         why.append("the contract says high")
     if contract and contract["problems"]:
         why.append("the contract is not complete")
-    if tamper["flags"]:
+    if surprises(tamper["flags"]):
         why.append("an existing test was changed or weakened, or a protected file or a model changed")
     if raised:
         why.append(f"flagged earlier: {raised}")
-    recurring = find_recurring(change, cfg, register)
+    recurring = find_recurring(change, cfg, register, own)
     faults = check_register(change, cfg, own)
     escape = check_escape(change, cfg, before, own)
     drift = check_drift(change, own, cfg)
@@ -435,7 +520,8 @@ def report(result: dict[str, Any]) -> None:
     for reason in result["risk"]["reasons"]:
         print(f"risk_reason: {reason}")
     for f in result["tamper_check"]["flags"]:
-        print(f"tamper: {f['kind']} {f['path']} ({f['detail']}); reason: {f['reason'] or 'MISSING'}")
+        print(f"tamper: {f['kind']} {f['path']} ({f['detail']}); reason: {f['reason'] or 'MISSING'}"
+              + (f"; announced before work: {f['expected']}" if f.get("expected") else ""))
     for path in result["tamper_check"]["missing_reasons"]:
         print(f"fix: put the test back in {path}, or commit with the line: Test-Change-Reason: {path} -- <why>")
     for note in result["tamper_check"]["notes"]:
@@ -448,7 +534,7 @@ def report(result: dict[str, Any]) -> None:
     for problem in result["register"]["problems"]:
         print(f"fix: {REPLAY}: {problem}")
     if result["register"]["unregistered_fix"]:
-        print(f"fix: {result['register']['unregistered_fix']}. Add the problem to {REPLAY}, or commit with the line: "
+        print(f"fix: {result['register']['unregistered_fix']}. Add the problem as {CASES}/<id>.json, or commit with the line: "
               "Escaped: <id of its case>, or Escaped: none -- <why it never reached the base branch>")
     for problem in result["drift"]["problems"]:
         print(f"fix: {problem}")
@@ -475,6 +561,8 @@ def cmd_contract(args: argparse.Namespace) -> int:
     change = Change(args.base, None)
     cfg, register, _ = load_rules(change, args.config, args.register)
     contract = read_contract(args.contract, cfg, register, args.contract_sha256, clauses(change, cfg))
+    if not args.contract_sha256:  # later the base can have moved on, and what was locked stays as it is
+        contract["problems"] += check_announced(args.base, contract["expected"], cfg)
     for problem in contract["problems"]:
         print(f"contract: {problem}")
     write_json(args.json, contract)
@@ -483,14 +571,20 @@ def cmd_contract(args: argparse.Namespace) -> int:
 
 def cmd_classify(args: argparse.Namespace) -> int:
     change = Change(args.base, args.commit)
-    result, cfg = classify(change, args)
+    contract = None
+    if args.contract:
+        rules, register, _ = load_rules(change, args.config, args.register)
+        contract = read_contract(args.contract, rules, register, args.contract_sha256, clauses(change, rules))
+        for problem in contract["problems"]:
+            print(f"contract: {problem}")
+    result, cfg = classify(change, args, contract)
     if args.since:
         since = resolve(args.since)
         changed = git("diff", "--no-renames", "--name-only", "-z", since, change.head).decode("utf-8", "replace").split("\0")
         then_text, now_text = read_blobs(since, [p for p in changed if p]), change.read([p for p in changed if p])
         tests = [p for p in changed if p and (matches(p, cfg["tamper"]["test_files"]) or split_inline(p, then_text.get(p, ""), cfg["tamper"])[1]
                                               != split_inline(p, now_text.get(p, ""), cfg["tamper"])[1])]
-        then = read_register(read_blobs(since, [REPLAY]).get(REPLAY), REPLAY)
+        then = register_at(since, since[:9])
         cases = [c["id"] for c in changed_cases(then, own_register(change)) if c.get("id")]
         result["since"] = {"commit": since, "test_files": tests, "cases": cases}
         if not tests:
@@ -498,7 +592,7 @@ def cmd_classify(args: argparse.Namespace) -> int:
             print(f"fix: no test changed since {since[:9]}; add the test that reproduces the problem")
         if not cases:
             result["pass"] = False
-            print(f"fix: {REPLAY} has no new case since {since[:9]}; add the problem with its class, found: review")
+            print(f"fix: {CASES} has no new case since {since[:9]}; add the problem with its class, found: review")
     report(result)
     write_json(args.json, result)
     return finish(result["pass"])
@@ -508,6 +602,16 @@ def test_command(cfg: dict[str, Any], test: dict[str, str]) -> str:
     if not cfg.get("run_test"):
         raise UsageError(f"{CONFIG} needs run_test, the command that runs one test, with {{name}}, {{dir}} and {{path}}")
     return cfg["run_test"].replace("{name}", test["name"]).replace("{dir}", test["path"].rpartition("/")[0] or ".").replace("{path}", test["path"])
+
+
+def test_commands(cfg: dict[str, Any], tests: list[dict[str, str]]) -> list[str]:
+    """The commands that run these tests: one per folder where the preset can name several at once, otherwise one per test."""
+    if not cfg.get("run_tests"):
+        return list(dict.fromkeys(test_command(cfg, t) for t in tests))
+    groups: dict[str, list[str]] = {}
+    for test in tests:
+        groups.setdefault(test_command({"run_test": cfg["run_tests"]}, test), []).append(test["name"])
+    return [command.replace("{names}", "|".join(dict.fromkeys(names))) for command, names in groups.items()]
 
 
 def replay_case(case: dict[str, Any], cfg: dict[str, Any], fixed: str, broken: str, folder: Path) -> dict[str, Any]:
@@ -563,8 +667,8 @@ def replay_case(case: dict[str, Any], cfg: dict[str, Any], fixed: str, broken: s
 
 def merged_fixes(change: Change) -> dict[str, str]:
     found: dict[str, str] = {}
-    for sha in git_text("log", "--first-parent", "--reverse", "--format=%H", resolve(change.base), "--", REPLAY).split():
-        for case in read_register(read_blobs(sha, [REPLAY]).get(REPLAY), f"{sha[:9]}:{REPLAY}")["cases"]:
+    for sha in git_text("log", "--first-parent", "--reverse", "--format=%H", resolve(change.base), "--", REPLAY, CASES).split():
+        for case in register_at(sha, sha[:9])["cases"]:
             if case.get("status") == "fixed" and case.get("id"):
                 found.setdefault(case["id"], sha)
     return found
@@ -630,7 +734,19 @@ def tree_state() -> tuple[str, bytes]:
     return resolve("HEAD"), git("status", "--porcelain", "-z")
 
 
+def report_slow(proof: dict[str, Any], own: list[str], target: int) -> None:
+    """A slow proof is no failure, but whoever wrote the command has to see which one it is."""
+    if proof["seconds"] <= target:
+        return
+    steps = [s for part in ("static_check", "contract_e2e") for s in proof[part]["steps"] if s["seconds"] > target / 2]
+    named = "; ".join(f"{s['name']} ({s['seconds']}s)" for s in sorted(steps, key=lambda s: -s["seconds"])) or "no single one of them is long"
+    print(f"slow: these checks took {proof['seconds']:.0f} seconds, and the target is {target}: {named}")
+    if any(s["run"] in own for s in steps):
+        print("slow: proof-commands needs only the tests of this change, by name; leave the rest to CI")
+
+
 def cmd_prove(args: argparse.Namespace) -> int:
+    began = time.monotonic()
     started = tree_state()
     change = Change(args.base, None)
     branch = git_text("rev-parse", "--abbrev-ref", "HEAD").replace("/", "-")
@@ -653,36 +769,44 @@ def cmd_prove(args: argparse.Namespace) -> int:
     write_json(str(target), proof)
 
     os.environ["VERIFY_BASE"] = change.merge_base  # for commands that pick tests by what changed
-    static = run_all(cfg.get("static_checks", []), logs, "static", cfg)
     chosen = [e for e in cfg["contract_e2e"] if not e["paths"] or any(matches(p, e["paths"]) for p in change.status)]
     skipped = [e for e in cfg["contract_e2e"] if e not in chosen]
     for e in skipped:
         print(f"skip  {e['run']}: nothing changed in {', '.join(e['paths'])}")
     needed = [e["run"] for e in chosen] + (cfg["robust"] if result["risk"]["categories"] else [])
     for h in result["recurring"]:
-        needed += [h["run"]] + ([test_command(cfg, h["test"])] if h["test"] else [])
+        needed += test_commands(cfg, h["guards"]) + ([test_command(cfg, h["test"])] if h["test"] and h["test"] not in h["guards"] else [])
     commands = dict.fromkeys(needed + contract["commands"])
-    e2e = run_all([{"name": c, "run": c} for c in commands], logs, "proof", cfg)
-    e2e["skipped"] = [e for e in skipped if e["run"] not in commands]
     new = [c for c in new_cases(change) if c.get("status") == "fixed" and c.get("tests")]
     replay = {"pass": True, "cases": []}
-    if new and not result["register"]["problems"]:
-        if started[1]:
-            replay["pass"] = False
-            print(f"the new cases in {REPLAY} are replayed from a commit; commit the change and run this again")
-        else:
-            replay = replay_all(new, cfg, change, 1)
+    with ThreadPoolExecutor(JOBS) as pool:
+        try:
+            static_done = run_all(cfg.get("static_checks", []), logs, "static", cfg, pool)
+            e2e_done = run_all([{"name": c, "run": c} for c in commands], logs, "proof", cfg, pool)
+            if new and not result["register"]["problems"]:
+                if started[1]:
+                    replay["pass"] = False
+                    print(f"the new cases in {REPLAY} are replayed from a commit; commit the change and run this again")
+                else:
+                    replay = replay_all(new, cfg, change, max(1, JOBS // 2))
+            static, e2e = static_done(), e2e_done()
+        except BaseException:
+            pool.shutdown(wait=False, cancel_futures=True)
+            stop_all()
+            raise
+    e2e["skipped"] = [e for e in skipped if e["run"] not in commands]
     for problem in contract["problems"]:
         print(f"contract: {problem}")
     moved = tree_state() != started
     if moved:
         print("the working tree changed while the checks ran; run them again")
     proof.update({
-        "finished_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "static_check": static, "contract_e2e": e2e, "replay": replay,
+        "finished_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "seconds": round(time.monotonic() - began, 1), "static_check": static, "contract_e2e": e2e, "replay": replay,
         "pass": static["pass"] and e2e["pass"] and replay["pass"] and result["pass"] and not contract["problems"] and not moved,
     })
     write_json(str(target), proof)
     report(result)
+    report_slow(proof, contract["commands"], cfg["target_sec"])
     print(f"proof: {target.as_posix()}" + ("; commit the change and run this again for a proof of the commit" if proof["dirty"] else ""))
     write_json(args.json, proof)
     return finish(proof["pass"])
@@ -702,12 +826,13 @@ def main(argv: list[str] | None = None) -> int:
         sub.set_defaults(run=run)
         return sub
 
-    def add_contract(sub: argparse.ArgumentParser) -> None:
-        sub.add_argument("--contract", required=True, metavar="FILE", help="a file with a Proof Contract section")
+    def add_contract(sub: argparse.ArgumentParser, required: bool = True) -> None:
+        sub.add_argument("--contract", required=required, metavar="FILE", help="a file with a Proof Contract section")
         sub.add_argument("--contract-sha256", metavar="HEX", help="the section must still have this hash")
 
     add_contract(add("contract", cmd_contract, "Check that the contract is complete, before work starts."))
     sub = add("classify", cmd_classify, "Judge the risk and look for weakened tests. Runs no test.")
+    add_contract(sub, required=False)
     sub.add_argument("--commit", help="check this commit (default: the working tree)")
     sub.add_argument("--since", metavar="COMMIT", help="also require a changed test and a new case in the register since COMMIT")
     sub = add("prove", cmd_prove, "Run every check on the working tree and write a proof.")
