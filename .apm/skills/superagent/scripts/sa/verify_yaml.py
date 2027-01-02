@@ -22,7 +22,7 @@ COMMANDS = ("fast_loop", "contract_e2e", "robust")
 CONDITIONAL = {"contract_e2e": "run", "removed_lines": "pattern"}
 # Files of the project whose text is added to the shared templates.
 EXTRAS = ("contract_extra", "probe_extra")
-TAMPER = ("test_files", "source_files", "functions", "assertions", "skips", "suppressions")
+TAMPER = ("test_files", "source_files", "functions", "assertions", "expectations", "skips", "suppressions")
 LISTS = {*COMMANDS, "protected_tests", "high_risk_paths", "removed_lines", "ci_jobs", *(f"tamper_{k}" for k in TAMPER)}
 PATTERNS = ("ran_nothing", "ran_something", "did_not_build", "fix_commits", "tamper_inline_tests")
 VALUES = {"preset", "max_probe_rounds", "timeout_sec", "run_test", *PATTERNS, *EXTRAS}
@@ -170,7 +170,7 @@ def settings(text: str | None, root_files: list[str], source: str) -> tuple[dict
         "static_checks": [{"name": c, "run": c} for c in merged.get("fast_loop", [])],
         "contract_e2e": [e if isinstance(e, dict) else {"run": e, "paths": []} for e in merged.get("contract_e2e", [])],
         "robust": merged.get("robust", []),
-        "protected_tests": [{"path": p, "why": "a protected test of this project"} for p in merged["protected_tests"]],
+        "protected_tests": [{"path": p, "why": "a protected test or check of this project"} for p in merged["protected_tests"]],
         "high_risk_paths": merged.get("high_risk_paths", []),
         "removed_lines": [e if isinstance(e, dict) else {"pattern": e, "paths": []} for e in merged.get("removed_lines", [])],
         "own_paths": [*own.get("protected_tests", []), *own.get("high_risk_paths", []), *(own[k] for k in EXTRAS if own.get(k)),

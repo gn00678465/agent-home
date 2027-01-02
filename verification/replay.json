@@ -2,7 +2,16 @@
   "version": 1,
   "classes": {
     "misses-a-weakened-test": {
-      "mistake": "an existing test that checks less than before is taken for a new or unchanged test"
+      "mistake": "an existing test that checks less than before is taken for a new or unchanged test",
+      "rule": {
+        "paths": [
+          ".apm/skills/superagent/scripts/sa/tamper_guard.py",
+          ".apm/skills/superagent/scripts/sa/expectations.py",
+          ".apm/skills/superagent/references/presets/**"
+        ],
+        "ask": "Which real change of a test does this catch now, and which harmless change does it still leave alone?",
+        "run": "cd .apm/skills/superagent/tests && python -X utf8 -m unittest test_engine.Tamper"
+      }
     },
     "blames-a-merge-that-is-fine": {
       "mistake": "a run that ended without a real second failure is treated as proof that the merge broke main"
@@ -38,6 +47,46 @@
         {
           "path": ".apm/skills/superagent/tests/test_post_merge.py",
           "name": "test_only_a_second_failure_counts"
+        }
+      ]
+    },
+    {
+      "id": "changed-expected-value",
+      "pull_request": 45,
+      "class": "misses-a-weakened-test",
+      "found": "later_work",
+      "status": "fixed",
+      "problem": "an existing test that expects another value passes as low risk, because only the number of assertion lines is compared; apm-go pull request 264 did this",
+      "tests": [
+        {
+          "path": ".apm/skills/superagent/tests/test_engine.py",
+          "name": "test_an_existing_test_that_expects_another_value_is_flagged"
+        },
+        {
+          "path": ".apm/skills/superagent/tests/test_engine.py",
+          "name": "test_go_edits_of_an_existing_test"
+        },
+        {
+          "path": ".apm/skills/superagent/tests/test_engine.py",
+          "name": "test_python_edits_of_an_existing_test"
+        },
+        {
+          "path": ".apm/skills/superagent/tests/test_engine.py",
+          "name": "test_a_test_that_expects_another_value_after_a_move_is_flagged"
+        }
+      ]
+    },
+    {
+      "id": "changed-model",
+      "pull_request": 45,
+      "class": "misses-a-weakened-test",
+      "found": "later_work",
+      "status": "fixed",
+      "problem": "a change of the TLA+ model that checks the design passes as low risk; apm-go pull request 264 did this",
+      "tests": [
+        {
+          "path": ".apm/skills/superagent/tests/test_engine.py",
+          "name": "test_a_changed_model_is_flagged"
         }
       ]
     }

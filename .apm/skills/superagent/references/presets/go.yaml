@@ -31,6 +31,13 @@ tamper_functions:
 tamper_assertions:
   - '\b[tbf]\.(?:Error|Errorf|Fatal|Fatalf|Fail|FailNow)\('
   - '\b(?:assert|require)\.\w+\('
+# 帶有期望值的行：斷言、檢查用的函式、want 開頭的變數，以及表格的每一列。t.Error 只寫失敗訊息，不算。
+tamper_expectations:
+  - '\b(?:assert|require)\.\w+\('
+  - '^\s*(?:assert|check|expect|require|verify|want)\w*\('
+  - '^(?!\s*[tbf]\.(?:Error|Fatal|Log|Skip)).*\b(?:want|expect)\w*\b(?!\()'
+  - '^\s*\}\{$'
+  - '\[\](?!(?:string|byte|int)\b)\*?[\w.]+\{$'
 tamper_skips:
   - '\b[tbf]\.(?:Skip|Skipf|SkipNow)\('
 tamper_suppressions:

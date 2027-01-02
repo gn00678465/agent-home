@@ -26,9 +26,19 @@ tamper_source_files:
 tamper_functions:
   - '^\s*(?:async )?def (\w+)\('
 tamper_assertions:
+  - '\b(?:self|pytest)\.fail\('
   - '^\s*assert\b'
   - '\bself\.assert\w+\('
   - '\bpytest\.raises\('
+# 帶有期望值的行：斷言、檢查用的函式、want 或 expected 開頭的變數，以及參數化測試的每一列
+tamper_expectations:
+  - '^\s*assert\b'
+  - '\bself\.assert\w+\('
+  - '\bpytest\.raises\('
+  - '^\s*(?:self\.)?_?(?:assert|check|expect|verify|want)\w*\('
+  - '\b(?:want|expect)\w*\b(?!\()'
+  - '@pytest\.mark\.parametrize\('
+  - '^\s*for\b[^(\[]*,.*\bin [(\[]'
 tamper_skips:
   - '@pytest\.mark\.(?:skip|skipif|xfail)'
   - '\bpytest\.skip\('

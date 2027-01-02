@@ -627,7 +627,7 @@ deployments:
   owners:
   - .
   active_owner: .
-  content_hash: sha256:a4cc7b52f5410f0993416a55097ec9e6a755dd10b6fb273ab490f080afcd7172
+  content_hash: sha256:e841cb5092a52501b480f9daf62dc48141050271b0aa57eb8943e5a1ebd2d0c1
 - kind: project-relative
   target: claude
   value: .claude/skills/superagent/references/presets/python.yaml
@@ -636,7 +636,7 @@ deployments:
   owners:
   - .
   active_owner: .
-  content_hash: sha256:f65dff1bb61760aca56ff8105738a9e6ff3c5d95cb4c70107a80f2db884c6186
+  content_hash: sha256:a2d1427ee563aa605427abbafe9aa97195966c50376340a612ebcfe7581c047b
 - kind: project-relative
   target: claude
   value: .claude/skills/superagent/references/presets/rust.yaml
@@ -645,7 +645,7 @@ deployments:
   owners:
   - .
   active_owner: .
-  content_hash: sha256:b14426465248943e49f346d5aa4a936c46beda1b14b270628daa56282ebbe7c3
+  content_hash: sha256:6e4b993946e77577d369f43269d3beed3bf394eae77513e76651e12157d9a3fb
 - kind: project-relative
   target: claude
   value: .claude/skills/superagent/references/presets/ts-bun.yaml
@@ -654,7 +654,7 @@ deployments:
   owners:
   - .
   active_owner: .
-  content_hash: sha256:cd5fcb2703275568e7de93f404605dea8f72e83571654fe98880ab0a44686997
+  content_hash: sha256:be1ba66456263f72233d2527a8b4a9a7617229050ef4012884537841aa6cb6d6
 - kind: project-relative
   target: claude
   value: .claude/skills/superagent/references/presets/ts-frontend.yaml
@@ -663,7 +663,7 @@ deployments:
   owners:
   - .
   active_owner: .
-  content_hash: sha256:def0d676b2b09afefa9c72cc31de3e7e97f8e0e0317e7b89a1842c28c51122a7
+  content_hash: sha256:9b6d1cb445d117801e40b9c9ede50de8cea4b3cdaabc4a77c8612edf44b0d65a
 - kind: project-relative
   target: claude
   value: .claude/skills/superagent/references/verify-yaml.md
@@ -672,7 +672,7 @@ deployments:
   owners:
   - .
   active_owner: .
-  content_hash: sha256:162548d796f457e62d2d6b584f0ee32a605d195da5417274dfdeae6cfd11ebe6
+  content_hash: sha256:e3d5f01e707efb59018b419210338259e599267cd9485961264ae848857464c6
 - kind: project-relative
   target: claude
   value: .claude/skills/superagent/references/watchdog_protocol.md
@@ -798,7 +798,7 @@ deployments:
   owners:
   - .
   active_owner: .
-  content_hash: sha256:40820c9412dfd2f7c79ec02382837ebb8ebba23587b8612684e1b796794cf6a5
+  content_hash: sha256:93240c762ff5c09af23a05e747d9422b6b58d7586dbfcf624b7c8f9b71086277
 - kind: project-relative
   target: claude
   value: .claude/skills/superagent/scripts/sa/engine_version.py
@@ -808,6 +808,15 @@ deployments:
   - .
   active_owner: .
   content_hash: sha256:c3dd22c8e83499b8e751341649ef74ce657ed86238693bce919b268fbf422f62
+- kind: project-relative
+  target: claude
+  value: .claude/skills/superagent/scripts/sa/expectations.py
+  runtime: null
+  scope: project
+  owners:
+  - .
+  active_owner: .
+  content_hash: sha256:27cb6ed015e8f64fc90de8aefa0c107c6e15d1da281532728cede083b0b6c9ed
 - kind: project-relative
   target: claude
   value: .claude/skills/superagent/scripts/sa/heavy.py
@@ -915,7 +924,7 @@ deployments:
   owners:
   - .
   active_owner: .
-  content_hash: sha256:78a5438fd442e71eb660339003bcba38f9416e463f00e969ab982055ce31fbaf
+  content_hash: sha256:6fe1a895497772ae48accdee7d5f69af12eda3fff688f9d4f60a18a7456b3d57
 - kind: project-relative
   target: claude
   value: .claude/skills/superagent/scripts/sa/verify_yaml.py
@@ -924,7 +933,7 @@ deployments:
   owners:
   - .
   active_owner: .
-  content_hash: sha256:d16dbdfb3020591a6f62ae1952ea9c4269f7734ded70455b3d2ef5941f4231a4
+  content_hash: sha256:7aa0626c3b3a8fdc964a48e158670e8d4231f501f2ed21ffcb0137f887439848
 - kind: project-relative
   target: claude
   value: .claude/skills/superagent/scripts/sa/watch.py
@@ -978,7 +987,7 @@ deployments:
   owners:
   - .
   active_owner: .
-  content_hash: sha256:c0f50cccc210fb5c0e99412e341afffc5abca6e50447278fd02c092bb10fd932
+  content_hash: sha256:65f6c0c8e4898d6fde8f85415bae87fac2ef42114b18a0c87e39569b24c5fb7d
 - kind: project-relative
   target: claude
   value: .claude/skills/superagent/tests/test_engine_version.py
@@ -1239,7 +1248,7 @@ deployments:
   owners:
   - .
   active_owner: .
-  content_hash: sha256:27be3e15e3f37c114a607b530da0ff11229e6232ec415930ff4e67147cafc364
+  content_hash: sha256:6c02b0dd78d151b28464410f1fe3000df754bb474eaa65d8165742c60f98a626
 - kind: project-relative
   target: claude
   value: .claude/skills/verification-setup/agents/openai.yaml
@@ -1329,7 +1338,7 @@ deployments:
   owners:
   - .
   active_owner: .
-  content_hash: sha256:3a0b7bf039455e4ff8c09374fff2cb396c894665201ccc6b54c48b8c4f7acb63
+  content_hash: sha256:fc287fce2ff1efe468046b433bfc851282368a11985139754389c7b4fbf43b01
 - kind: project-relative
   target: claude
   value: .claude/skills/verification-setup/references/tamper-patterns.md
@@ -1338,7 +1347,7 @@ deployments:
   owners:
   - .
   active_owner: .
-  content_hash: sha256:a3e215f0aad8b85ab75514d0e8f26dc6327daed67302be1bd12829dec6354c7e
+  content_hash: sha256:963e7a9750b37ab8e38280aa8c0155cac258dc9a0e16c6e28e373d989b62a7f9
 - kind: project-relative
   target: claude
   value: .claude/skills/verification-setup/scripts/trial.py
@@ -1950,7 +1959,7 @@ deployments:
   owners:
   - .
   active_owner: .
-  content_hash: sha256:a4cc7b52f5410f0993416a55097ec9e6a755dd10b6fb273ab490f080afcd7172
+  content_hash: sha256:e841cb5092a52501b480f9daf62dc48141050271b0aa57eb8943e5a1ebd2d0c1
 - kind: project-relative
   target: codex
   value: .agents/skills/superagent/references/presets/python.yaml
@@ -1959,7 +1968,7 @@ deployments:
   owners:
   - .
   active_owner: .
-  content_hash: sha256:f65dff1bb61760aca56ff8105738a9e6ff3c5d95cb4c70107a80f2db884c6186
+  content_hash: sha256:a2d1427ee563aa605427abbafe9aa97195966c50376340a612ebcfe7581c047b
 - kind: project-relative
   target: codex
   value: .agents/skills/superagent/references/presets/rust.yaml
@@ -1968,7 +1977,7 @@ deployments:
   owners:
   - .
   active_owner: .
-  content_hash: sha256:b14426465248943e49f346d5aa4a936c46beda1b14b270628daa56282ebbe7c3
+  content_hash: sha256:6e4b993946e77577d369f43269d3beed3bf394eae77513e76651e12157d9a3fb
 - kind: project-relative
   target: codex
   value: .agents/skills/superagent/references/presets/ts-bun.yaml
@@ -1977,7 +1986,7 @@ deployments:
   owners:
   - .
   active_owner: .
-  content_hash: sha256:cd5fcb2703275568e7de93f404605dea8f72e83571654fe98880ab0a44686997
+  content_hash: sha256:be1ba66456263f72233d2527a8b4a9a7617229050ef4012884537841aa6cb6d6
 - kind: project-relative
   target: codex
   value: .agents/skills/superagent/references/presets/ts-frontend.yaml
@@ -1986,7 +1995,7 @@ deployments:
   owners:
   - .
   active_owner: .
-  content_hash: sha256:def0d676b2b09afefa9c72cc31de3e7e97f8e0e0317e7b89a1842c28c51122a7
+  content_hash: sha256:9b6d1cb445d117801e40b9c9ede50de8cea4b3cdaabc4a77c8612edf44b0d65a
 - kind: project-relative
   target: codex
   value: .agents/skills/superagent/references/verify-yaml.md
@@ -1995,7 +2004,7 @@ deployments:
   owners:
   - .
   active_owner: .
-  content_hash: sha256:162548d796f457e62d2d6b584f0ee32a605d195da5417274dfdeae6cfd11ebe6
+  content_hash: sha256:e3d5f01e707efb59018b419210338259e599267cd9485961264ae848857464c6
 - kind: project-relative
   target: codex
   value: .agents/skills/superagent/references/watchdog_protocol.md
@@ -2121,7 +2130,7 @@ deployments:
   owners:
   - .
   active_owner: .
-  content_hash: sha256:40820c9412dfd2f7c79ec02382837ebb8ebba23587b8612684e1b796794cf6a5
+  content_hash: sha256:93240c762ff5c09af23a05e747d9422b6b58d7586dbfcf624b7c8f9b71086277
 - kind: project-relative
   target: codex
   value: .agents/skills/superagent/scripts/sa/engine_version.py
@@ -2131,6 +2140,15 @@ deployments:
   - .
   active_owner: .
   content_hash: sha256:c3dd22c8e83499b8e751341649ef74ce657ed86238693bce919b268fbf422f62
+- kind: project-relative
+  target: codex
+  value: .agents/skills/superagent/scripts/sa/expectations.py
+  runtime: null
+  scope: project
+  owners:
+  - .
+  active_owner: .
+  content_hash: sha256:27cb6ed015e8f64fc90de8aefa0c107c6e15d1da281532728cede083b0b6c9ed
 - kind: project-relative
   target: codex
   value: .agents/skills/superagent/scripts/sa/heavy.py
@@ -2238,7 +2256,7 @@ deployments:
   owners:
   - .
   active_owner: .
-  content_hash: sha256:78a5438fd442e71eb660339003bcba38f9416e463f00e969ab982055ce31fbaf
+  content_hash: sha256:6fe1a895497772ae48accdee7d5f69af12eda3fff688f9d4f60a18a7456b3d57
 - kind: project-relative
   target: codex
   value: .agents/skills/superagent/scripts/sa/verify_yaml.py
@@ -2247,7 +2265,7 @@ deployments:
   owners:
   - .
   active_owner: .
-  content_hash: sha256:d16dbdfb3020591a6f62ae1952ea9c4269f7734ded70455b3d2ef5941f4231a4
+  content_hash: sha256:7aa0626c3b3a8fdc964a48e158670e8d4231f501f2ed21ffcb0137f887439848
 - kind: project-relative
   target: codex
   value: .agents/skills/superagent/scripts/sa/watch.py
@@ -2301,7 +2319,7 @@ deployments:
   owners:
   - .
   active_owner: .
-  content_hash: sha256:c0f50cccc210fb5c0e99412e341afffc5abca6e50447278fd02c092bb10fd932
+  content_hash: sha256:65f6c0c8e4898d6fde8f85415bae87fac2ef42114b18a0c87e39569b24c5fb7d
 - kind: project-relative
   target: codex
   value: .agents/skills/superagent/tests/test_engine_version.py
@@ -2562,7 +2580,7 @@ deployments:
   owners:
   - .
   active_owner: .
-  content_hash: sha256:27be3e15e3f37c114a607b530da0ff11229e6232ec415930ff4e67147cafc364
+  content_hash: sha256:6c02b0dd78d151b28464410f1fe3000df754bb474eaa65d8165742c60f98a626
 - kind: project-relative
   target: codex
   value: .agents/skills/verification-setup/agents/openai.yaml
@@ -2652,7 +2670,7 @@ deployments:
   owners:
   - .
   active_owner: .
-  content_hash: sha256:3a0b7bf039455e4ff8c09374fff2cb396c894665201ccc6b54c48b8c4f7acb63
+  content_hash: sha256:fc287fce2ff1efe468046b433bfc851282368a11985139754389c7b4fbf43b01
 - kind: project-relative
   target: codex
   value: .agents/skills/verification-setup/references/tamper-patterns.md
@@ -2661,7 +2679,7 @@ deployments:
   owners:
   - .
   active_owner: .
-  content_hash: sha256:a3e215f0aad8b85ab75514d0e8f26dc6327daed67302be1bd12829dec6354c7e
+  content_hash: sha256:963e7a9750b37ab8e38280aa8c0155cac258dc9a0e16c6e28e373d989b62a7f9
 - kind: project-relative
   target: codex
   value: .agents/skills/verification-setup/scripts/trial.py
@@ -2773,6 +2791,7 @@ local_deployed_files:
 - .agents/skills/superagent/scripts/sa/constants.py
 - .agents/skills/superagent/scripts/sa/engine.py
 - .agents/skills/superagent/scripts/sa/engine_version.py
+- .agents/skills/superagent/scripts/sa/expectations.py
 - .agents/skills/superagent/scripts/sa/heavy.py
 - .agents/skills/superagent/scripts/sa/hooks.py
 - .agents/skills/superagent/scripts/sa/metrics.py
@@ -2918,6 +2937,7 @@ local_deployed_files:
 - .claude/skills/superagent/scripts/sa/constants.py
 - .claude/skills/superagent/scripts/sa/engine.py
 - .claude/skills/superagent/scripts/sa/engine_version.py
+- .claude/skills/superagent/scripts/sa/expectations.py
 - .claude/skills/superagent/scripts/sa/heavy.py
 - .claude/skills/superagent/scripts/sa/hooks.py
 - .claude/skills/superagent/scripts/sa/metrics.py
@@ -3034,12 +3054,12 @@ local_deployed_file_hashes:
   .agents/skills/superagent/references/PROOF_CONTRACT.template.md: sha256:cc1db28a65e3ec0b5a48166ffc2c7c499ae07e254345bdbd00135323777c8fe3
   .agents/skills/superagent/references/backends.md: sha256:0329d1fda88180f08e7a0c5319f41e624d52f3765d1681a4b56ec6293a1b0c2f
   .agents/skills/superagent/references/brief_templates.md: sha256:5283b634bd79aa1bf21665b5be98f0acb47a79aa022a21b3f99f4c2eb514a112
-  .agents/skills/superagent/references/presets/go.yaml: sha256:a4cc7b52f5410f0993416a55097ec9e6a755dd10b6fb273ab490f080afcd7172
-  .agents/skills/superagent/references/presets/python.yaml: sha256:f65dff1bb61760aca56ff8105738a9e6ff3c5d95cb4c70107a80f2db884c6186
-  .agents/skills/superagent/references/presets/rust.yaml: sha256:b14426465248943e49f346d5aa4a936c46beda1b14b270628daa56282ebbe7c3
-  .agents/skills/superagent/references/presets/ts-bun.yaml: sha256:cd5fcb2703275568e7de93f404605dea8f72e83571654fe98880ab0a44686997
-  .agents/skills/superagent/references/presets/ts-frontend.yaml: sha256:def0d676b2b09afefa9c72cc31de3e7e97f8e0e0317e7b89a1842c28c51122a7
-  .agents/skills/superagent/references/verify-yaml.md: sha256:162548d796f457e62d2d6b584f0ee32a605d195da5417274dfdeae6cfd11ebe6
+  .agents/skills/superagent/references/presets/go.yaml: sha256:e841cb5092a52501b480f9daf62dc48141050271b0aa57eb8943e5a1ebd2d0c1
+  .agents/skills/superagent/references/presets/python.yaml: sha256:a2d1427ee563aa605427abbafe9aa97195966c50376340a612ebcfe7581c047b
+  .agents/skills/superagent/references/presets/rust.yaml: sha256:6e4b993946e77577d369f43269d3beed3bf394eae77513e76651e12157d9a3fb
+  .agents/skills/superagent/references/presets/ts-bun.yaml: sha256:be1ba66456263f72233d2527a8b4a9a7617229050ef4012884537841aa6cb6d6
+  .agents/skills/superagent/references/presets/ts-frontend.yaml: sha256:9b6d1cb445d117801e40b9c9ede50de8cea4b3cdaabc4a77c8612edf44b0d65a
+  .agents/skills/superagent/references/verify-yaml.md: sha256:e3d5f01e707efb59018b419210338259e599267cd9485961264ae848857464c6
   .agents/skills/superagent/references/watchdog_protocol.md: sha256:b4a8f4660608eaaaf4d681daebaaef24f25f61c00f3981b5aee4860a3611d191
   .agents/skills/superagent/scripts/sa/__init__.py: sha256:0eed621074470a68f8a7740f511422178d0145cbd6328efbb328f59edbf11b5b
   .agents/skills/superagent/scripts/sa/adaptors/__init__.py: sha256:2fab7d7ee0867f5bcefab85ce5849ec661caee8f936c614e7b3396d6f5f60a0f
@@ -3053,8 +3073,9 @@ local_deployed_file_hashes:
   .agents/skills/superagent/scripts/sa/clis.py: sha256:e0248cf9a69b727d43a7992f3804a4574450c553cff5a05f0e483102f8a4590d
   .agents/skills/superagent/scripts/sa/commands.py: sha256:a7ff62a934410528158012bb839f4b93a6d23e37e1f7f54b72d390d91307bbb1
   .agents/skills/superagent/scripts/sa/constants.py: sha256:e3da069d0f8b1f3693dc4581592ee4f559a6a724c8959a2f281abeaf9695b25d
-  .agents/skills/superagent/scripts/sa/engine.py: sha256:40820c9412dfd2f7c79ec02382837ebb8ebba23587b8612684e1b796794cf6a5
+  .agents/skills/superagent/scripts/sa/engine.py: sha256:93240c762ff5c09af23a05e747d9422b6b58d7586dbfcf624b7c8f9b71086277
   .agents/skills/superagent/scripts/sa/engine_version.py: sha256:c3dd22c8e83499b8e751341649ef74ce657ed86238693bce919b268fbf422f62
+  .agents/skills/superagent/scripts/sa/expectations.py: sha256:27cb6ed015e8f64fc90de8aefa0c107c6e15d1da281532728cede083b0b6c9ed
   .agents/skills/superagent/scripts/sa/heavy.py: sha256:106c22efedd995a757fdf4acb473c7f013911cacdd727df9a113144c4142dc84
   .agents/skills/superagent/scripts/sa/hooks.py: sha256:905fbd8c8dcaa33ca4ec8f5d4609dd17f5cde8d79319a34bd5cc987c29c2e7a5
   .agents/skills/superagent/scripts/sa/metrics.py: sha256:597c87bc7b9e149cc59be1541ce89ae3eba5c4d9f8de85e56342dd3d996ccfd5
@@ -3066,14 +3087,14 @@ local_deployed_file_hashes:
   .agents/skills/superagent/scripts/sa/screen.py: sha256:4af7eb74def2ad2e60a31683dc5b2a2fddddd47a6c2f452596f0a23c9b79d3ed
   .agents/skills/superagent/scripts/sa/stage.py: sha256:1468b185de594ea22344dac700eb19835c667e694a98ec33f5a27b80743a735b
   .agents/skills/superagent/scripts/sa/store.py: sha256:6d8089535bb3959f81d6da253c8a1ebfb166bfd8f2ea019d83207496777729d1
-  .agents/skills/superagent/scripts/sa/tamper_guard.py: sha256:78a5438fd442e71eb660339003bcba38f9416e463f00e969ab982055ce31fbaf
-  .agents/skills/superagent/scripts/sa/verify_yaml.py: sha256:d16dbdfb3020591a6f62ae1952ea9c4269f7734ded70455b3d2ef5941f4231a4
+  .agents/skills/superagent/scripts/sa/tamper_guard.py: sha256:6fe1a895497772ae48accdee7d5f69af12eda3fff688f9d4f60a18a7456b3d57
+  .agents/skills/superagent/scripts/sa/verify_yaml.py: sha256:7aa0626c3b3a8fdc964a48e158670e8d4231f501f2ed21ffcb0137f887439848
   .agents/skills/superagent/scripts/sa/watch.py: sha256:93077381f28963bb9685302ae9036666a4abd8be39997d34c6e64282f01ab813
   .agents/skills/superagent/scripts/superagent.py: sha256:9ae897c64fc16e0cd0d073e03143964eb6d5e9ce7b6a9c57799c3f5301c44e8b
   .agents/skills/superagent/scripts/verify_engine.py: sha256:8d386845932a0eb7953d89706ba93251427c9962e8f08800786031d0fecb65db
   .agents/skills/superagent/tests/flow.py: sha256:9334b42351f139a8c9bece7b8b64b64d50e350363b30fa1816cf741d86226272
   .agents/skills/superagent/tests/test_ci_and_heavy.py: sha256:a4a1e0899e24049114e192544663f614cccdb27d9b2bbfd19e4968571af6ef07
-  .agents/skills/superagent/tests/test_engine.py: sha256:c0f50cccc210fb5c0e99412e341afffc5abca6e50447278fd02c092bb10fd932
+  .agents/skills/superagent/tests/test_engine.py: sha256:65f6c0c8e4898d6fde8f85415bae87fac2ef42114b18a0c87e39569b24c5fb7d
   .agents/skills/superagent/tests/test_engine_version.py: sha256:6d5ac9441e0f62f7f293c435a24772819c71fa1cb7fd52cef16ab85859f290ed
   .agents/skills/superagent/tests/test_gap8_cli.py: sha256:0142c31481d638e8a3d220168d5c72db56986663995b6bcdc6d06359d7b9e1c9
   .agents/skills/superagent/tests/test_gap9_state_machine.py: sha256:f5b77ffb0c5d2741fa49b17d9e84af9a5717bb5f2363e1628414588226149de6
@@ -3099,7 +3120,7 @@ local_deployed_file_hashes:
   .agents/skills/ui-design/agents/openai.yaml: sha256:0903c5d1c67a30d364db76cd079de3d12aaa020d0ac9f93cb78cd71f04d5b701
   .agents/skills/ui-design/references/DESIGN.template.md: sha256:c329508b4f999e7cd1287efab9d0ca1bcfc8347781acaba24e2ff348ad1f0080
   .agents/skills/ui-design/references/ui-review.md: sha256:e8d22cdc2b7022023e68e3873ac8824e9cc4c71964314941ff685c0bbad64827
-  .agents/skills/verification-setup/SKILL.md: sha256:27be3e15e3f37c114a607b530da0ff11229e6232ec415930ff4e67147cafc364
+  .agents/skills/verification-setup/SKILL.md: sha256:6c02b0dd78d151b28464410f1fe3000df754bb474eaa65d8165742c60f98a626
   .agents/skills/verification-setup/agents/openai.yaml: sha256:6f3c0309cd7f0a3cfe7c5d0f6ba61020be0521a32e3916ceaf7a72dd29ad72ac
   .agents/skills/verification-setup/assets/.github/CODEOWNERS: sha256:ba2de1136e9f101df94c49ab420d8311a4921c25cd1d0e031e6cc7244d6c50e8
   .agents/skills/verification-setup/assets/.github/workflows/post-merge.yml: sha256:0773b85c094747a8db98d964ebb222f1844cfc2c9a4abde7e934d904a9f8337d
@@ -3109,8 +3130,8 @@ local_deployed_file_hashes:
   .agents/skills/verification-setup/references/drift.md: sha256:06602bab8baf5f9fc023d4168fd1e612f127d873bc8e8731a1c36805a90f2d43
   .agents/skills/verification-setup/references/feedback-loop.md: sha256:49f8af3781acd1f3cc32beb2c005b2310be8f97fef8c816854e175b7e39be704
   .agents/skills/verification-setup/references/post-merge.md: sha256:c89bd33e306606626fae01a69a8cb23bacac8ce070ad2b2f07f2fcbde1c388a5
-  .agents/skills/verification-setup/references/risk-mapping.md: sha256:3a0b7bf039455e4ff8c09374fff2cb396c894665201ccc6b54c48b8c4f7acb63
-  .agents/skills/verification-setup/references/tamper-patterns.md: sha256:a3e215f0aad8b85ab75514d0e8f26dc6327daed67302be1bd12829dec6354c7e
+  .agents/skills/verification-setup/references/risk-mapping.md: sha256:fc287fce2ff1efe468046b433bfc851282368a11985139754389c7b4fbf43b01
+  .agents/skills/verification-setup/references/tamper-patterns.md: sha256:963e7a9750b37ab8e38280aa8c0155cac258dc9a0e16c6e28e373d989b62a7f9
   .agents/skills/verification-setup/scripts/trial.py: sha256:bc69f2ce039b3f562a32d404f9e1352b41c967c3af3453f646fd3f76b821f647
   .agents/skills/verification-setup/tests/test_trial.py: sha256:3f24c7220a1fada8481d6a0315e46ec3d257df865eabd8cbf0209b43e57b7de0
   .claude/agents/subtractive-brake.md: sha256:b063f12a1c34fddcc489680019bd302fa4051ba3167c9c10592f01b7bd1f5d23
@@ -3167,12 +3188,12 @@ local_deployed_file_hashes:
   .claude/skills/superagent/references/PROOF_CONTRACT.template.md: sha256:cc1db28a65e3ec0b5a48166ffc2c7c499ae07e254345bdbd00135323777c8fe3
   .claude/skills/superagent/references/backends.md: sha256:0329d1fda88180f08e7a0c5319f41e624d52f3765d1681a4b56ec6293a1b0c2f
   .claude/skills/superagent/references/brief_templates.md: sha256:5283b634bd79aa1bf21665b5be98f0acb47a79aa022a21b3f99f4c2eb514a112
-  .claude/skills/superagent/references/presets/go.yaml: sha256:a4cc7b52f5410f0993416a55097ec9e6a755dd10b6fb273ab490f080afcd7172
-  .claude/skills/superagent/references/presets/python.yaml: sha256:f65dff1bb61760aca56ff8105738a9e6ff3c5d95cb4c70107a80f2db884c6186
-  .claude/skills/superagent/references/presets/rust.yaml: sha256:b14426465248943e49f346d5aa4a936c46beda1b14b270628daa56282ebbe7c3
-  .claude/skills/superagent/references/presets/ts-bun.yaml: sha256:cd5fcb2703275568e7de93f404605dea8f72e83571654fe98880ab0a44686997
-  .claude/skills/superagent/references/presets/ts-frontend.yaml: sha256:def0d676b2b09afefa9c72cc31de3e7e97f8e0e0317e7b89a1842c28c51122a7
-  .claude/skills/superagent/references/verify-yaml.md: sha256:162548d796f457e62d2d6b584f0ee32a605d195da5417274dfdeae6cfd11ebe6
+  .claude/skills/superagent/references/presets/go.yaml: sha256:e841cb5092a52501b480f9daf62dc48141050271b0aa57eb8943e5a1ebd2d0c1
+  .claude/skills/superagent/references/presets/python.yaml: sha256:a2d1427ee563aa605427abbafe9aa97195966c50376340a612ebcfe7581c047b
+  .claude/skills/superagent/references/presets/rust.yaml: sha256:6e4b993946e77577d369f43269d3beed3bf394eae77513e76651e12157d9a3fb
+  .claude/skills/superagent/references/presets/ts-bun.yaml: sha256:be1ba66456263f72233d2527a8b4a9a7617229050ef4012884537841aa6cb6d6
+  .claude/skills/superagent/references/presets/ts-frontend.yaml: sha256:9b6d1cb445d117801e40b9c9ede50de8cea4b3cdaabc4a77c8612edf44b0d65a
+  .claude/skills/superagent/references/verify-yaml.md: sha256:e3d5f01e707efb59018b419210338259e599267cd9485961264ae848857464c6
   .claude/skills/superagent/references/watchdog_protocol.md: sha256:b4a8f4660608eaaaf4d681daebaaef24f25f61c00f3981b5aee4860a3611d191
   .claude/skills/superagent/scripts/sa/__init__.py: sha256:0eed621074470a68f8a7740f511422178d0145cbd6328efbb328f59edbf11b5b
   .claude/skills/superagent/scripts/sa/adaptors/__init__.py: sha256:2fab7d7ee0867f5bcefab85ce5849ec661caee8f936c614e7b3396d6f5f60a0f
@@ -3186,8 +3207,9 @@ local_deployed_file_hashes:
   .claude/skills/superagent/scripts/sa/clis.py: sha256:e0248cf9a69b727d43a7992f3804a4574450c553cff5a05f0e483102f8a4590d
   .claude/skills/superagent/scripts/sa/commands.py: sha256:a7ff62a934410528158012bb839f4b93a6d23e37e1f7f54b72d390d91307bbb1
   .claude/skills/superagent/scripts/sa/constants.py: sha256:e3da069d0f8b1f3693dc4581592ee4f559a6a724c8959a2f281abeaf9695b25d
-  .claude/skills/superagent/scripts/sa/engine.py: sha256:40820c9412dfd2f7c79ec02382837ebb8ebba23587b8612684e1b796794cf6a5
+  .claude/skills/superagent/scripts/sa/engine.py: sha256:93240c762ff5c09af23a05e747d9422b6b58d7586dbfcf624b7c8f9b71086277
   .claude/skills/superagent/scripts/sa/engine_version.py: sha256:c3dd22c8e83499b8e751341649ef74ce657ed86238693bce919b268fbf422f62
+  .claude/skills/superagent/scripts/sa/expectations.py: sha256:27cb6ed015e8f64fc90de8aefa0c107c6e15d1da281532728cede083b0b6c9ed
   .claude/skills/superagent/scripts/sa/heavy.py: sha256:106c22efedd995a757fdf4acb473c7f013911cacdd727df9a113144c4142dc84
   .claude/skills/superagent/scripts/sa/hooks.py: sha256:905fbd8c8dcaa33ca4ec8f5d4609dd17f5cde8d79319a34bd5cc987c29c2e7a5
   .claude/skills/superagent/scripts/sa/metrics.py: sha256:597c87bc7b9e149cc59be1541ce89ae3eba5c4d9f8de85e56342dd3d996ccfd5
@@ -3199,14 +3221,14 @@ local_deployed_file_hashes:
   .claude/skills/superagent/scripts/sa/screen.py: sha256:4af7eb74def2ad2e60a31683dc5b2a2fddddd47a6c2f452596f0a23c9b79d3ed
   .claude/skills/superagent/scripts/sa/stage.py: sha256:1468b185de594ea22344dac700eb19835c667e694a98ec33f5a27b80743a735b
   .claude/skills/superagent/scripts/sa/store.py: sha256:6d8089535bb3959f81d6da253c8a1ebfb166bfd8f2ea019d83207496777729d1
-  .claude/skills/superagent/scripts/sa/tamper_guard.py: sha256:78a5438fd442e71eb660339003bcba38f9416e463f00e969ab982055ce31fbaf
-  .claude/skills/superagent/scripts/sa/verify_yaml.py: sha256:d16dbdfb3020591a6f62ae1952ea9c4269f7734ded70455b3d2ef5941f4231a4
+  .claude/skills/superagent/scripts/sa/tamper_guard.py: sha256:6fe1a895497772ae48accdee7d5f69af12eda3fff688f9d4f60a18a7456b3d57
+  .claude/skills/superagent/scripts/sa/verify_yaml.py: sha256:7aa0626c3b3a8fdc964a48e158670e8d4231f501f2ed21ffcb0137f887439848
   .claude/skills/superagent/scripts/sa/watch.py: sha256:93077381f28963bb9685302ae9036666a4abd8be39997d34c6e64282f01ab813
   .claude/skills/superagent/scripts/superagent.py: sha256:9ae897c64fc16e0cd0d073e03143964eb6d5e9ce7b6a9c57799c3f5301c44e8b
   .claude/skills/superagent/scripts/verify_engine.py: sha256:8d386845932a0eb7953d89706ba93251427c9962e8f08800786031d0fecb65db
   .claude/skills/superagent/tests/flow.py: sha256:9334b42351f139a8c9bece7b8b64b64d50e350363b30fa1816cf741d86226272
   .claude/skills/superagent/tests/test_ci_and_heavy.py: sha256:a4a1e0899e24049114e192544663f614cccdb27d9b2bbfd19e4968571af6ef07
-  .claude/skills/superagent/tests/test_engine.py: sha256:c0f50cccc210fb5c0e99412e341afffc5abca6e50447278fd02c092bb10fd932
+  .claude/skills/superagent/tests/test_engine.py: sha256:65f6c0c8e4898d6fde8f85415bae87fac2ef42114b18a0c87e39569b24c5fb7d
   .claude/skills/superagent/tests/test_engine_version.py: sha256:6d5ac9441e0f62f7f293c435a24772819c71fa1cb7fd52cef16ab85859f290ed
   .claude/skills/superagent/tests/test_gap8_cli.py: sha256:0142c31481d638e8a3d220168d5c72db56986663995b6bcdc6d06359d7b9e1c9
   .claude/skills/superagent/tests/test_gap9_state_machine.py: sha256:f5b77ffb0c5d2741fa49b17d9e84af9a5717bb5f2363e1628414588226149de6
@@ -3232,7 +3254,7 @@ local_deployed_file_hashes:
   .claude/skills/ui-design/agents/openai.yaml: sha256:0903c5d1c67a30d364db76cd079de3d12aaa020d0ac9f93cb78cd71f04d5b701
   .claude/skills/ui-design/references/DESIGN.template.md: sha256:c329508b4f999e7cd1287efab9d0ca1bcfc8347781acaba24e2ff348ad1f0080
   .claude/skills/ui-design/references/ui-review.md: sha256:e8d22cdc2b7022023e68e3873ac8824e9cc4c71964314941ff685c0bbad64827
-  .claude/skills/verification-setup/SKILL.md: sha256:27be3e15e3f37c114a607b530da0ff11229e6232ec415930ff4e67147cafc364
+  .claude/skills/verification-setup/SKILL.md: sha256:6c02b0dd78d151b28464410f1fe3000df754bb474eaa65d8165742c60f98a626
   .claude/skills/verification-setup/agents/openai.yaml: sha256:6f3c0309cd7f0a3cfe7c5d0f6ba61020be0521a32e3916ceaf7a72dd29ad72ac
   .claude/skills/verification-setup/assets/.github/CODEOWNERS: sha256:ba2de1136e9f101df94c49ab420d8311a4921c25cd1d0e031e6cc7244d6c50e8
   .claude/skills/verification-setup/assets/.github/workflows/post-merge.yml: sha256:0773b85c094747a8db98d964ebb222f1844cfc2c9a4abde7e934d904a9f8337d
@@ -3242,8 +3264,8 @@ local_deployed_file_hashes:
   .claude/skills/verification-setup/references/drift.md: sha256:06602bab8baf5f9fc023d4168fd1e612f127d873bc8e8731a1c36805a90f2d43
   .claude/skills/verification-setup/references/feedback-loop.md: sha256:49f8af3781acd1f3cc32beb2c005b2310be8f97fef8c816854e175b7e39be704
   .claude/skills/verification-setup/references/post-merge.md: sha256:c89bd33e306606626fae01a69a8cb23bacac8ce070ad2b2f07f2fcbde1c388a5
-  .claude/skills/verification-setup/references/risk-mapping.md: sha256:3a0b7bf039455e4ff8c09374fff2cb396c894665201ccc6b54c48b8c4f7acb63
-  .claude/skills/verification-setup/references/tamper-patterns.md: sha256:a3e215f0aad8b85ab75514d0e8f26dc6327daed67302be1bd12829dec6354c7e
+  .claude/skills/verification-setup/references/risk-mapping.md: sha256:fc287fce2ff1efe468046b433bfc851282368a11985139754389c7b4fbf43b01
+  .claude/skills/verification-setup/references/tamper-patterns.md: sha256:963e7a9750b37ab8e38280aa8c0155cac258dc9a0e16c6e28e373d989b62a7f9
   .claude/skills/verification-setup/scripts/trial.py: sha256:bc69f2ce039b3f562a32d404f9e1352b41c967c3af3453f646fd3f76b821f647
   .claude/skills/verification-setup/tests/test_trial.py: sha256:3f24c7220a1fada8481d6a0315e46ec3d257df865eabd8cbf0209b43e57b7de0
   .codex/agents/subtractive-brake.toml: sha256:2a5a3a1729c67fb0d212b6d71e6e4d1c378ca33e597c3c30cb03851cba153e02

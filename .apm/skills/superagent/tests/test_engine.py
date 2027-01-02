@@ -31,6 +31,81 @@ CASE = {"id": "1-3", "pull_request": 1, "class": "deletes", "found": "review", "
 REPLAY = {"version": 1, "classes": {"deletes": {"mistake": "it deletes what it did not write"}}, "cases": [CASE]}
 RULE = {"paths": ["cmd/**"], "added_lines": "remove\\(", "ask": "How does it know the file is its own?", "run": "echo ok deletes"}
 TEST = "func TestA(t) {\n\tt.Error(1)\n\tt.Error(2)\n}\n\nfunc TestB(t) {\n\tt.Error(3)\n}\n\nfunc TestReplay(t) {\n\twant := 1\n\tt.Error(want)\n}\n"
+# The tests and the model that pull request 264 of apm-go changed, before it and after it.
+ADOPTED = r'''func TestInstallUnmanaged_SameAdopted(t *testing.T) {
+	files := map[string]string{}
+	unmanagedPackage("claude, copilot", files)
+	summaryProject(t, files)
+	if _, code := runCLI86(t, "install"); code != 0 {
+		t.Fatal("first install failed")
+	}
+	if err := os.Remove("apm.lock.yaml"); err != nil {
+		t.Fatal(err)
+	}
+	runSummary(t, []summaryRun{
+		{[]string{"install"}, " > Installing dependencies from apm.yml...\n" +
+			" i Targets: claude, copilot  (source: apm.yml)\n" +
+			"   + ./m (local)\n" +
+			"  |-- 1 prompts adopted -> .github/prompts/\n" +
+			"  |-- 2 agents adopted -> .claude/agents/, .github/agents/\n" +
+			"  |-- 2 instruction(s) adopted -> .claude/rules/, .github/instructions/\n" +
+			"  |-- 1 skill(s) integrated -> .agents/skills/, .claude/skills/\n" +
+			"   ! 1 file skipped -- local files exist, not managed by APM\n" +
+			"    Use 'apm-go install --force' to overwrite\n" +
+			" + Installed 1 APM dependency in <t>s.\n"},
+	})
+	assertLockPaths(t, "install", ".agents/skills/sk", ".agents/skills/sk/SKILL.md",
+		".claude/agents/ag.md", ".claude/rules/ru.md", ".claude/skills/sk", ".claude/skills/sk/SKILL.md",
+		".github/agents/ag.agent.md", ".github/instructions/ru.instructions.md", ".github/prompts/pr.prompt.md")
+}
+'''
+ADOPTED_AFTER = ADOPTED.replace(r'''			"  |-- 2 agents adopted -> .claude/agents/, .github/agents/\n" +
+''', r'''			"  |-- 2 agents adopted -> .claude/agents/, .github/agents/\n" +
+			"  |-- 1 commands adopted -> .claude/commands/\n" +
+''').replace(r'''			"   ! 1 file skipped -- local files exist, not managed by APM\n" +
+			"    Use 'apm-go install --force' to overwrite\n" +
+''', r'''''').replace(r'''		".claude/agents/ag.md", ".claude/rules/ru.md", ".claude/skills/sk", ".claude/skills/sk/SKILL.md",
+''', r'''		".claude/agents/ag.md", ".claude/commands/pr.md", ".claude/rules/ru.md", ".claude/skills/sk", ".claude/skills/sk/SKILL.md",
+''')
+MANAGED = r'''func TestSkillDirectoryIsManaged(t *testing.T) {
+	const dir = ".claude/skills/sk"
+	root := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(root, filepath.FromSlash(dir)), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	_, err := os.Stat(filepath.Join(root, ".claude", "SKILLS"))
+	folds := err == nil
+	tests := []struct {
+		record          string
+		bundle, managed bool
+	}{
+		{dir, false, true},
+		{dir, true, true},
+		{dir + "/SKILL.md", false, true},
+		{dir + "/ref/a.md", true, true},
+		{dir + "2/SKILL.md", true, false},
+		{".claude/skills/other/SKILL.md", true, false},
+		{".claude/skills", true, false},
+		{".claude/agents/sk.md", true, false},
+		{".agents/skills/sk/SKILL.md", true, false},
+		{".claude/SKILLS/sk/SKILL.md", true, folds},
+		{".claude/skills/SK/SKILL.md", true, folds},
+		{".claude/skills/SK/SKILL.md", false, false},
+	}
+	for _, tt := range tests {
+		m := &Managed{Paths: map[string]bool{tt.record: true}, Bundle: map[string]bool{}, Root: root}
+		if tt.bundle {
+			m.Bundle[tt.record] = true
+		}
+		if got := newUnmanagedGuard(m).managedDir(dir); got != tt.managed {
+			t.Errorf("the lock records %s (bundle: %v): managed %v, want %v", tt.record, tt.bundle, got, tt.managed)
+		}
+	}
+}
+'''
+MANAGED_AFTER = MANAGED.replace(r'''		{".claude/skills/SK/SKILL.md", false, false},
+''', r'''		{".claude/skills/SK/SKILL.md", false, folds},
+''')
 CONTRACT = """# Brief
 
 ## Proof Contract
@@ -167,8 +242,177 @@ class Tamper(Case):
     def test_a_changed_expectation_in_a_replay_test_is_flagged(self) -> None:
         self.write("a_test.go", TEST.replace("want := 1", "want := 2"))
         _, result, _ = self.classify()
-        self.assertEqual(self.kinds(result), ["protected_test"])
-        self.assertIn("1-3", result["tamper_check"]["flags"][0]["detail"])
+        self.assertEqual(self.kinds(result), ["changed_expectation", "protected_test"])
+        self.assertIn("1-3", result["tamper_check"]["flags"][1]["detail"])
+
+    def flagged(self, edits: dict[str, tuple[str, str]], preset: str = "go") -> dict[str, list[str]]:
+        """What the engine says about each file that is on main as the first text and becomes the second."""
+        self.write("VERIFY.yaml", f"preset: {preset}\n")
+        for side in (0, 1):
+            for path, texts in edits.items():
+                self.write(path, texts[side])
+            self.commit()
+            if side == 0:
+                self.git("branch", "-f", "main")
+        _, self.result, _ = self.classify("--commit", "HEAD")
+        found: dict[str, list[str]] = {}
+        for f in self.result["tamper_check"]["flags"]:
+            found.setdefault(f["path"], []).append(f["kind"])
+        return found
+
+    def test_an_existing_test_that_expects_another_value_is_flagged(self) -> None:
+        found = self.flagged({"cmd/adopted_test.go": (ADOPTED, ADOPTED_AFTER), "deploy/managed_test.go": (MANAGED, MANAGED_AFTER)})
+        self.assertEqual(found, {"cmd/adopted_test.go": ["changed_expectation"], "deploy/managed_test.go": ["changed_expectation"]})
+        self.assertEqual((self.result["risk"]["tier"], self.result["probe"]["required"]), ("high", True))
+        self.assertEqual(self.result["tamper_check"]["missing_reasons"], ["cmd/adopted_test.go", "deploy/managed_test.go"])
+
+    def check_edits(self, preset: str, ending: str, base: str, changes: list[tuple[str, str]], kept: list[tuple[str, str]], more: dict | None = None) -> None:
+        edits = {}
+        for kind, pairs in (("changed", changes), ("kept", kept)):
+            for n, (old, new) in enumerate(pairs):
+                self.assertEqual(base.count(old), 1, old)
+                edits[ending.format(f"{kind}{n}")] = (base, base.replace(old, new))
+        found = self.flagged({**edits, **(more or {})}, preset)
+        self.assertEqual(found, {ending.format(f"changed{n}"): ["changed_expectation"] for n in range(len(changes))})
+
+    def test_go_edits_of_an_existing_test(self) -> None:
+        base = """func TestA(t *testing.T) {
+	files := map[string]string{"a.txt": "one"}
+	write(t, files)
+	tests := []struct {
+		in   string
+		want error
+	}{
+		{"x", ErrOne},
+		{"y", nil},
+	}
+	for _, tt := range tests {
+		if got := load(tt.in); got != tt.want {
+			t.Errorf("load %s: %v", tt.in, got)
+		}
+	}
+	if got := read("a.txt"); got != "one" {
+		t.Errorf("a.txt is %q", got)
+	}
+	want := `line one
+line two
+`
+	checkText(t, "a.txt", want)
+	assert.Equal(t, 3, size(files))
+	if want := []string{first, second}; !slices.Equal(list(), want) {
+		t.Error("list")
+	}
+	checkOutput(t, "one\\n"+
+		"two\\n")
+}
+"""
+        self.check_edits("go", "p/{}_test.go", base, [
+            ('"x", ErrOne', '"x", ErrTwo'), ('\t\t{"y", nil},\n', ""), ('got != "one"', 'got != "two"'), ('got != "one"', 'got == "one"'),
+            ('got != "one" {', 'got != "one" && !windows {'), ("line two", "line 2"), ("t, 3, size", "t, 4, size"), ('checkText(t, "a.txt"', 'checkText(t, "b.txt"'),
+            ('\tif got := read("a.txt"); got != "one" {', '\tif got := read("a.txt"); windows {\n\t\tt.Log(got)\n\t} else if got != "one" {'),
+            ("{first, second}", "{first, third}"), ('"x", ErrOne', '"x", ErrOne, "more"'), ('"one\\n"+\n', '"one\\n"+\n\t\t"one and a half\\n"+\n'),
+            ('\tassert.Equal(t, 3, size(files))\n', '\tif !windows {\n\t\tassert.Equal(t, 3, size(files))\n\t}\n'),
+        ], [
+            ('"y", nil},\n', '"y", nil},\n\t\t{"z", ErrTwo},\n'), ("func TestA", "// TestA reads.\nfunc TestA"),
+            ('"a.txt is %q"', '"a.txt reads %q"'), ('load(tt.in);', "load(ctx, tt.in, nil);"), ('"a.txt": "one"', '"a.txt": "one", "b.txt": "two"'),
+            ("write(t, files)", "writeAll(t, files, 0o644)"), ("t, 3, size(files)", "t, 3, size(files, nil)"), ('got != "one"', 'got != "one" || more()'),
+            ("\tassert.Equal(t, 3, size(files))\n", "\tassert.Equal(\n\t\tt,\n\t\t3,\n\t\tsize(files),\n\t)\n"),
+            ("\tassert.Equal(t, 3, size(files))\n", "\tassert.Equal(t, 3, size(files)) // one each\n\tassert.Equal(t, 4, size(nil))\n"),
+        ])
+
+    def test_python_edits_of_an_existing_test(self) -> None:
+        base = """class A(unittest.TestCase):
+    def test_a(self):
+        write("a.txt", "one")
+        for folder in ("home", "project"):
+            make(folder)
+        for text, want in (
+            ("x", 1),  # it's one
+            ("y", 2),
+        ):
+            self.assertEqual(load(text), want)
+        assert read("a.txt") == "one"
+        with pytest.raises(ValueError):
+            load("bad")
+        if size() != 3:
+            self.fail("size")
+        self.assertEqual(show(), [
+            "first",
+            "second",
+        ])
+        self.assertEqual(text(), "one "
+                         "two")
+"""
+        self.check_edits("python", "p/test_{}.py", base, [
+            ('("x", 1)', '("x", 9)'), ('== "one"', '!= "one"'), ('== "one"', '== "one" or True'), ("(ValueError)", "(Exception)"), ("size() != 3", "size() != 4"),
+            ("size() != 3", "size() != 3 and strict"), ('            "second",\n', ""), ("self.assertEqual(show()", "self.assertIn(show()"),
+            ('"one "\n', '"one "\n                         "and a half "\n'),
+        ], [
+            ('("home", "project")', '("house", "project")'), ("# it's one", "# one"), ('write("a.txt", "one")', 'write("a.txt", "one and more")'), ('load("bad")', 'load("worse")'), ('self.fail("size")', 'self.fail("the size")'),
+            ('"one "\n                         "two"', '"one " "two"'), ("load(text), want", "load(text, None), want"), ('            ("y", 2),\n', '            ("y", 2),\n            ("z", 3),\n'),
+        ])
+
+    def test_typescript_edits_of_an_existing_test(self) -> None:
+        base = """describe("expected sums", () => {
+  it("adds", () => {
+    const input = make("one");
+    expect(sum(1, 2)).toBe(3);
+    expect(list(input)).toEqual({
+      name: 'one',
+      size: 1,
+    });
+    expect(page)
+      .toHaveText("done");
+  });
+});
+"""
+        for preset in ("ts-bun", "ts-frontend"):
+            with self.subTest(preset):
+                self.check_edits(preset, "p/{}.test.ts", base, [("toBe(3)", "toBe(4)"), ("size: 1", "size: 2"), ('"done"', '"ready"'), ("toBe(3)", "toBeDefined()")], [
+                    ('make("one")', 'make("one", "two")'), ('make("one")', 'make("two")'), ("expect(sum(1, 2))", "expect(sum(1, 2, 0))"), ("      size: 1,\n", "      size: 1,\n      kind: 2,\n")])
+
+    def test_rust_edits_of_an_existing_test(self) -> None:
+        base = """#[test]
+fn adds<'a>() {
+    let input = make("one");
+    assert_eq!(sum(1, 2), 3);
+    let want = vec![
+        'x',
+        'y',
+    ];
+    assert_eq!(list(&input), want);
+}
+"""
+        self.check_edits("rust", "tests/{}.rs", base, [("2), 3)", "2), 4)"), ("        'y',\n", "")], [
+            ('make("one")', 'make("two")'), ("sum(1, 2)", "sum(1, 2, 0)"), ("        'y',\n", "        'y',\n        'z',\n")])
+
+    def test_a_renamed_name_is_not_another_expectation(self) -> None:
+        old = "func TestA(t *testing.T) {\n\twant := 1\n\tif got := 2; got != want {\n\t\tt.Error(got)\n\t}\n\tassert.Equal(t, lib.Open(1), StatusOK)\n}\n"
+        self.assertEqual(self.flagged({
+            "lib/api.go": ("package lib\n\nfunc open() {}\n\nfunc Open() {}\n", "package lib\n\nfunc open() {}\n\nfunc Start() {}\n"),
+            "p/a_test.go": (old, old.replace("want", "expected").replace("lib.Open", "lib.Start")),
+            "p/b_test.go": (old, old.replace("lib.Open", "lib.Start").replace("StatusOK", "StatusGone")),
+        }), {"p/b_test.go": ["changed_expectation"]})
+
+    def test_a_test_that_expects_another_value_after_a_move_is_flagged(self) -> None:
+        text = "func TestA(t *testing.T) {\n\tif got := f(); got != 1 {\n\t\tt.Error(got)\n\t}\n}\n"
+        self.assertEqual(self.flagged({"p/a_test.go": (text, "package p\n"), "p/b_test.go": ("package p\n", text.replace("!= 1", "!= 2")),
+                                       "q/c_test.go": (text.replace("TestA", "TestC"), "package q\n"), "q/d_test.go": ("package q\n", text.replace("TestA", "TestC"))}),
+                         {"p/b_test.go": ["changed_expectation"]})
+
+    def test_a_changed_model_is_flagged(self) -> None:
+        # Pull request 264 of apm-go changed this line in three copies of its model of who owns a deployed file.
+        path = "skills/verify-deploy-ownership/model/DeployOwnership.tla"
+        old = 'Placement(k, b) ==\n  ELSE IF k = "verbatim" /\\ b.project.disk = b.project.package\n       THEN "adopt"\n       ELSE "skip"\n'
+        new = old.replace('k = "verbatim" /\\ ', "")
+        for preset in ("go", "python", "rust", "ts-bun", "ts-frontend"):
+            with self.subTest(preset):
+                found = self.flagged({**{f"{root}/{path}": (old, new) for root in (".apm", ".agents", ".claude")}, "model/New.tla": ("", "")}, preset)
+                self.assertEqual(found, {f"{root}/{path}": ["changed_model"] for root in (".apm", ".agents", ".claude")})
+                self.assertEqual((self.result["risk"]["tier"], self.result["probe"]["required"]), ("high", True))
+        self.write("model/Other.tla", "new\n")
+        self.git("branch", "-f", "main")
+        self.assertEqual(self.classify()[1]["tamper_check"]["flags"], [])
 
     def test_a_deleted_test_file_is_flagged(self) -> None:
         (self.root / "a_test.go").unlink()

@@ -37,6 +37,13 @@ tamper_assertions:
   - '\bprop_assert(?:_eq|_ne)?!'
   - '\bpanic!'
   - '#\[should_panic'
+# 帶有期望值的行：斷言、檢查用的函式、want 或 expected 開頭的變數，以及表格的每一列
+tamper_expectations:
+  - '\b(?:debug_|prop_)?assert(?:_eq|_ne|_matches)?!'
+  - '#\[should_panic'
+  - '^\s*(?:assert|check|expect|verify|want)\w*\('
+  - '\b(?:want|expect)\w*\b(?!\()'
+  - '^\s*for\b.*\bin \[$'
 tamper_skips:
   - '#\[ignore\b'
 tamper_suppressions:

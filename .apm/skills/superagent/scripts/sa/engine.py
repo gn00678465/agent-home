@@ -401,7 +401,7 @@ def classify(change: Change, args: argparse.Namespace, contract: dict[str, Any] 
     if contract and contract["problems"]:
         why.append("the contract is not complete")
     if tamper["flags"]:
-        why.append("an existing test was weakened or a protected test changed")
+        why.append("an existing test was changed or weakened, or a protected file or a model changed")
     if raised:
         why.append(f"flagged earlier: {raised}")
     recurring = find_recurring(change, cfg, register)

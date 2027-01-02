@@ -52,7 +52,7 @@ probe_extra: 'verification/probe-extra.md'
 | `robust` | 命中 `high_risk_paths` 或 `removed_lines` 時才跑的深入測試 | 取代 |
 | `high_risk_paths` | 改到就是高風險，要跨模型檢查 | 取代 |
 | `removed_lines` | 移除公開函式或旗標就是高風險。可以加路徑條件 | 取代 |
-| `protected_tests` | 改到就要寫理由，而且升為高風險 | 加在一起，專案不能拿掉 Preset 的項目 |
+| `protected_tests` | 不能隨意改的測試和檢查工具。改到就要寫理由，而且升為高風險 | 加在一起，專案不能拿掉 Preset 的項目 |
 | `tamper_*` | 判斷測試被改弱的樣式 | 加在一起 |
 | `ci_jobs` | 要通過的 CI job | 取代 |
 | `contract_extra`、`probe_extra` | 專案自己的條款，見下方 | Preset 沒有 |
@@ -110,7 +110,9 @@ Preset 涵蓋的範圍：
 | 移除別人在用的函式、指令或旗標 | `removed_lines` 自動升為高風險 |
 | 改了函式的參數、檔案格式或輸出內容 | 在驗收條件標 `risk: high`，以及把錄下輸出的契約測試放進 `protected_tests` |
 | 刪除或覆寫使用者的內容 | 在驗收條件標 `risk: high`，以及 `verification/replay.json` 的類型規則 |
-| 測試被刪除、改弱或跳過 | 自動偵測，不用寫路徑 |
+| 測試被刪除、改弱、跳過，或改了期望值 | 自動偵測，不用寫路徑 |
+| 改了 TLA+ 模型（`*.tla`） | 自動偵測，不用寫路徑 |
+| 改了其他檢查工具，例如驗證腳本 | 把路徑放進 `protected_tests` |
 
 調整清單前，先用最近 30 個 PR 試算。
 
