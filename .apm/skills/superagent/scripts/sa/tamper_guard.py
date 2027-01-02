@@ -11,7 +11,8 @@ from difflib import SequenceMatcher
 from typing import Any
 
 from .change import CASES, REPLAY, Change, any_regex, count, git, matches, rules_of, split_inline, split_tests
-from .expectations import changed_expectations, expected_lines
+from .expectations import changed_expectations, read_test
+from .loop_tables import changed_rows
 
 REASON = re.compile(r"^Test-Change-Reason:\s*(\S.*?)\s+(?:—|--)\s+(\S.*?)\s*$", re.M)
 
@@ -62,8 +63,9 @@ def check_tamper(change: Change, cfg: dict[str, Any], register: dict[str, Any], 
     def changed(p: str, body: str, q: str, now: str) -> list[str]:
         if body == now or any(matches(p, [entry["path"]]) for entry in cfg.get("protected_tests", [])):  # flagged below as a whole
             return []
-        old, new = (expected_lines(path, text, functions, expects, asserts) for path, text in ((p, body), (q, now)))
-        return changed_expectations(old, new, body, now, retired)
+        old, new = (read_test(path, text, functions, expects, asserts) for path, text in ((p, body), (q, now)))
+        lines = changed_expectations([*old.expected.values()], [*new.expected.values()], body, now, retired)
+        return lines + [row for row in changed_rows(old, new, body, now, retired) if not any(row in line or line in row for line in lines)]
 
     def flag_changed(path: str, label: str, lines: list[str]) -> None:
         more = f" and {len(lines) - 1} more" if len(lines) > 1 else ""

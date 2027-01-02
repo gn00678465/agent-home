@@ -18,7 +18,7 @@ SKILL = Path(__file__).resolve().parents[2]
 SOURCE = ".apm/skills/superagent"  # where the skill is in its own repository
 CHECKOUT = ".verify-engine"  # where a project's CI puts it
 # What decides a result. The rest of superagent can change without changing what CI says.
-FILES = ["scripts/verify_engine.py", *(f"scripts/sa/{n}.py" for n in ("change", "engine", "engine_version", "expectations", "post_merge", "tamper_guard", "verify_yaml")),
+FILES = ["scripts/verify_engine.py", *(f"scripts/sa/{n}.py" for n in ("change", "engine", "engine_version", "expectations", "loop_tables", "post_merge", "tamper_guard", "verify_yaml")),
          "references/presets/*.yaml"]
 
 
