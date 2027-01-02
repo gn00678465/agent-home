@@ -1679,6 +1679,45 @@ class GateChecks(Base):
         self.assertEqual(scope["outside"], ["apps/web/tools/visual/scenes.ts", "src/features/serve/context.ts"])
         self.assertEqual(scope["changed"], 4)
 
+    def merged_main(self) -> str:
+        """A branch of the stage that changed src/a.ts and then merged main, where another pull request had changed lib/loader.go."""
+        git = ["git", "-C", str(self.proj)]
+        subprocess.run([*git, "branch", "-M", "main"], check=True)
+        subprocess.run([*git, "switch", "-q", "-c", "work"], check=True)
+        self.commit({"src/a.ts": "mine"})
+        subprocess.run([*git, "switch", "-q", "main"], check=True)
+        self.commit({"lib/loader.go": "theirs"})
+        subprocess.run([*git, "switch", "-q", "work"], check=True)
+        subprocess.run([*git, "-c", "user.name=t", "-c", "user.email=t@t", "merge", "-q", "--no-edit", "main"], check=True)
+        self.scope("src/**")
+        return subprocess.run([*git, "rev-parse", "HEAD"], check=True, capture_output=True, text=True).stdout.strip()
+
+    def test_what_main_brought_in_is_not_a_change_of_this_branch(self) -> None:
+        scope = self.check(self.gate(self.merged_main())[1], "scope")
+        self.assertEqual((scope["pass"], scope["outside"], scope["changed"]), (True, [], 1))
+
+    def test_a_change_outside_scope_still_fails_after_main_was_merged_in(self) -> None:
+        self.merged_main()
+        self.assertEqual(self.check(self.gate(self.commit({"lib/other.go": "mine"}))[1], "scope")["outside"], ["lib/other.go"])
+        (self.proj / "lib/loader.go").unlink()  # back to what the stage started from, which takes the other pull request out again
+        scope = self.check(self.gate(self.commit({}))[1], "scope")
+        self.assertEqual((scope["pass"], scope["outside"]), (False, ["lib/loader.go", "lib/other.go"]))
+
+    def test_a_commit_that_is_on_main_already_is_still_checked(self) -> None:
+        self.merged_main()
+        sha = self.commit({"lib/other.go": "mine"})
+        subprocess.run(["git", "-C", str(self.proj), "branch", "-f", "main", sha], check=True)
+        self.assertIn("lib/other.go", self.check(self.gate(sha)[1], "scope")["outside"])
+
+    def test_a_stage_on_top_of_an_unmerged_one_counts_only_its_own_files(self) -> None:
+        git = ["git", "-C", str(self.proj)]
+        subprocess.run([*git, "branch", "-M", "main"], check=True)
+        subprocess.run([*git, "switch", "-q", "-c", "first"], check=True)
+        first = self.commit({"lib/first.go": "first"})
+        self.run_cli("stage-new", "--stage", "s1", "--goal", "g", "--base", first, "--force")
+        self.scope("src/**")
+        self.assertEqual(self.check(self.gate(self.commit({"src/b.ts": "x"}))[1], "scope")["outside"], [])
+
     def test_rename_into_scope_still_lists_the_old_path(self) -> None:
         self.scope("src/**", "README.md")
         sha = self.commit({"src/moved.md": "base\n"})

@@ -42,6 +42,14 @@ tamper_functions:
 tamper_assertions:
   - '\bexpect\('
   - '\bassert(?:\.\w+)?\('
+# 帶有期望值的行：斷言、檢查用的函式、want 或 expected 開頭的變數，以及 it.each 的每一列
+tamper_expectations:
+  - '\bexpect\('
+  - '^\s*\.(?:not\.|resolves\.|rejects\.)*to[A-Z]\w*\('
+  - '\bassert(?:\.\w+)?\('
+  - '^\s*(?:await )?(?:assert|check|expect|verify|want)\w*\('
+  - '\b(?:want|expect)\w*\b(?!\()'
+  - '\.each\('
 tamper_skips:
   - '\b(?:it|test|describe)\.(?:skip|only|todo|fixme)\b'
   - '\bx(?:it|describe)\('

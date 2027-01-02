@@ -61,8 +61,13 @@ class Version(unittest.TestCase):
         installed = self.home / ".claude/skills/superagent"
         shutil.copytree(self.source, installed)
         path = installed / "scripts/sa/engine.py"
-        path.write_bytes(path.read_bytes().replace(b"\n", b"\r\n"))
+        path.write_bytes(path.read_bytes().replace(b"\r\n", b"\n").replace(b"\n", b"\r\n"))
         self.assertEqual(self.of(installed), {"digest": here, "commit": self.first})
+
+    def test_every_module_the_engine_runs_is_part_of_its_version(self) -> None:
+        code = "import sys, sa.engine; print(*(m.removeprefix('sa.') for m in sys.modules if m.startswith('sa.')))"
+        used = subprocess.run([sys.executable, "-c", code], cwd=SKILL / "scripts", check=True, capture_output=True, text=True).stdout.split()
+        self.assertEqual([m for m in used if f"scripts/sa/{m}.py" not in FILES], [])
 
     def test_a_change_of_the_engine_or_a_preset_is_another_version_and_other_files_are_not(self) -> None:
         (self.source / "SKILL.md").write_text("x", encoding="utf-8")

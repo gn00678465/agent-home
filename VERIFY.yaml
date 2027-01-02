@@ -25,6 +25,10 @@ contract_e2e:
   - run: 'cd dashboard/web && pnpm install --frozen-lockfile && pnpm exec vp check --no-fmt && pnpm test'
     paths:
       - 'dashboard/web/**'
+# 檢查工具本身。改了它，檢查就可能變寬
+protected_tests:
+  - 'evals/superagent_formal_verify.py'
+  - 'evals/superagent_tla.py'
 # 別人用的是指令和旗標。模組裡的函式只有自己的程式呼叫，改名不算高風險。
 removed_lines:
   - '\badd_argument\([^#]*?["''](--[\w-]+)["'']'

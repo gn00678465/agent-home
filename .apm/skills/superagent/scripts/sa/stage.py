@@ -18,13 +18,13 @@ from .board import post_message
 from .constants import (DEFAULT_KINDS, DEFAULT_MAX_REVIEW_ROUNDS, DEFAULT_MAX_STAGE_RESETS, PLACEHOLDER_RE,
                         ROUND_LIMIT_STATUS, ROUND_LOG_RE, ROUTER)
 from .metrics import record_merge
-from .proof import (FlowError, check_probe, check_verification, contract_section, proof_dir, read_flow, write_bundle,
+from .proof import (FlowError, check_probe, check_verification, contract_section, proof_dir, read_flow, rules_ref, write_bundle,
                     read_proofs)
 from .store import Repo, atomic_write_json, emit, iso_str, parse_iso, read_json, refuse_closed, run_cmd, stage_phase, utc_now
 from .watch import check_report_marker
 
 
-SCOPE_RULE = ("`proof-gate --commit` 拿 base 到 commit 的 diff 比對下面的 `scope` 區塊：一行一個 glob，相對 worktree 根目錄，"
+SCOPE_RULE = ("`proof-gate --commit` 拿這個分支自己的改動比對下面的 `scope` 區塊，併入預設分支帶進來的檔案不算：一行一個 glob，相對 worktree 根目錄，"
               "`**` 跨目錄，`*` 不跨 `/`，結尾 `/` 代表整個目錄。區塊外的檔案逐一列名後擋下；區塊留空代表不允許改任何檔案。")
 SCOPE_BLOCK_RE = re.compile(r"^```scope[ \t]*\n(.*?)^```", re.M | re.S)
 STATES_BLOCK_RE = re.compile(r"^```states[ \t]*\n(.*?)^```", re.M | re.S)
@@ -320,6 +320,23 @@ def glob_regex(pattern: str) -> re.Pattern[str]:
     return re.compile("".join(out))
 
 
+def branch_start(repo: Repo, base: str, commit: str) -> str:
+    """What the stage's own changes are compared with: its base, or the default branch where that was merged in later. Otherwise
+    the files other pull requests brought in would count. A commit that is on the default branch already keeps its base, and so
+    does a stage on top of an unmerged one."""
+    def git(*argv: str) -> str:
+        res = run_cmd(["git", "-C", str(repo.project), *argv], timeout=10.0)
+        return res["stdout"].strip() if res["ok"] else ""
+
+    try:
+        merged = git("merge-base", rules_ref(repo.project), commit)
+    except FlowError:
+        return base
+    began = git("merge-base", base, commit)
+    later = bool(merged and began) and merged != resolve_commit(repo, commit) and git("merge-base", began, merged) == began
+    return merged if later else base
+
+
 def check_scope(repo: Repo, rec: dict[str, Any], commit: str, acks: dict[str, str]) -> dict[str, Any]:
     brief = Path(rec.get("brief_path") or repo.stage_dir(rec["stage"]) / "brief.md")
     text = brief.read_text(encoding="utf-8", errors="replace") if brief.is_file() else ""
@@ -329,7 +346,7 @@ def check_scope(repo: Repo, rec: dict[str, Any], commit: str, acks: dict[str, st
                 "hint": [f"{brief} has no ```scope block. Add one listing the allowed paths, one glob per line:",
                          "  ```scope", "  src/features/agent/**", "  test/**", "  ```", SCOPE_RULE]}
     allowed = [ln.strip() for b in blocks for ln in b.splitlines() if ln.strip() and not ln.strip().startswith("#")]
-    base = str(rec.get("base") or "")
+    base = branch_start(repo, str(rec.get("base") or ""), commit)
     # Three dots diff from the merge base, so a base ref that moved on after the branch point adds nothing.
     res = run_cmd(["git", "-C", str(repo.project), "diff", "--name-only", "--no-renames", "-z", f"{base}...{commit}"],
                   timeout=30.0)

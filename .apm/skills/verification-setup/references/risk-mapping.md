@@ -8,7 +8,9 @@
 |---|---|
 | 改到登入、權限、秘密處理，或會動到既有資料的遷移 | `high_risk_paths`：改到檔案就算 |
 | 移除別人在用的函式、旗標或指令 | `removed_lines`：看有沒有名稱消失 |
-| 既有測試被刪除、改弱或跳過 | `tamper_*`，Preset 已經有 |
+| 既有測試被刪除、改弱、跳過，或改了期望值 | `tamper_*`，Preset 已經有 |
+| 改了 TLA+ 模型 | 引擎內建，不用設定 |
+| 改了專案自己的檢查工具 | `protected_tests`：改到檔案就算 |
 
 `high_risk_paths` 寫檔案，不要寫整個模組。為什麼不放更多，見 [`verify-yaml.md`](../../superagent/references/verify-yaml.md#high_risk_paths-只列最少的路徑)。
 

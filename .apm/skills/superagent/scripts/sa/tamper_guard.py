@@ -9,13 +9,18 @@ import re
 from typing import Any
 
 from .change import REPLAY, Change, any_regex, count, git, matches, rules_of, split_inline, split_tests
+from .expectations import changed_expectations, expected_lines
 
 REASON = re.compile(r"^Test-Change-Reason:\s*(\S.*?)\s+(?:—|--)\s+(\S.*?)\s*$", re.M)
+
+# A model checks the design as a test checks the code. It is not in protected_tests, because a contract has to list all of those and
+# one that is locked already would fail. A project adds its other checking tools to protected_tests itself.
+MODELS = ["**/*.tla"]
 
 
 def check_tamper(change: Change, cfg: dict[str, Any], register: dict[str, Any], own: dict[str, Any]) -> dict[str, Any]:
     rules = cfg["tamper"]
-    functions, asserts, skips, mutes = (any_regex(rules[k]) for k in ("functions", "assertions", "skips", "suppressions"))
+    functions, asserts, skips, mutes, expects = (any_regex(rules[k]) for k in ("functions", "assertions", "skips", "suppressions", "expectations"))
     flags: list[dict[str, str]] = []
     notes: list[str] = []
 
@@ -23,7 +28,8 @@ def check_tamper(change: Change, cfg: dict[str, Any], register: dict[str, Any], 
         if not any(f["kind"] == kind and f["path"] == path and f["detail"] == detail for f in flags):
             flags.append({"kind": kind, "path": path, "detail": detail})
 
-    was, now_is = ({p: split_inline(p, side.get(p, ""), rules)[1] for p in change.status} for side in (change.old, change.new))
+    old_parts, new_parts = ({p: split_inline(p, side.get(p, ""), rules) for p in change.status} for side in (change.old, change.new))
+    was, now_is = ({p: parts[1] for p, parts in side.items()} for side in (old_parts, new_parts))
     tests = [p for p in sorted(change.status) if matches(p, rules["test_files"]) or was[p] or now_is[p]]
     before = {p: split_tests(was[p], functions) for p in tests}
     after = {p: split_tests(now_is[p], functions) for p in tests}
@@ -33,6 +39,19 @@ def check_tamper(change: Change, cfg: dict[str, Any], register: dict[str, Any], 
             if name and name not in before[p]:
                 arrived.setdefault(name, []).append((p, body))
     gone = {name for p in tests for name in before[p] if name not in after[p]}
+    used_before, used_now = ({w for product, _ in side.values() for w in re.findall(r"[A-Za-z_]\w*", product)} for side in (old_parts, new_parts))
+    retired = (used_before - used_now) | (gone - arrived.keys())
+
+    def changed(p: str, body: str, q: str, now: str) -> list[str]:
+        if body == now or any(matches(p, [entry["path"]]) for entry in cfg.get("protected_tests", [])):  # flagged below as a whole
+            return []
+        old, new = (expected_lines(path, text, functions, expects, asserts) for path, text in ((p, body), (q, now)))
+        return changed_expectations(old, new, body, now, retired)
+
+    def flag_changed(path: str, label: str, lines: list[str]) -> None:
+        more = f" and {len(lines) - 1} more" if len(lines) > 1 else ""
+        flag("changed_expectation", path, f"{label} no longer expects {' '.join(lines[0].split())[:160]}{more}")
+
     notes += [f"new test with a skip: {p} {name}" for name, places in arrived.items() if name not in gone for p, body in places if count(skips, body)]
 
     for p in tests:
@@ -42,17 +61,21 @@ def check_tamper(change: Change, cfg: dict[str, Any], register: dict[str, Any], 
             label = name or "top of the file"
             if now is None:
                 # A test with this name in another file is the same test that moved, when it checks as much.
-                moved = [(q, count(skips, text) - count(skips, body), count(mutes, text) - count(mutes, body))
+                moved = [(q, count(skips, text) - count(skips, body), count(mutes, text) - count(mutes, body), changed(p, body, q, text))
                          for q, text in arrived.get(name, []) if count(asserts, text) >= had]
+                on = [m for m in moved if m[1] <= 0 and m[2] <= 0]
                 if had and not moved:
                     flag("removed_test", p, f"{label} is gone with {had} assertion(s)")
-                elif moved and not any(skip <= 0 and mute <= 0 for _, skip, mute in moved):
-                    q, skip, _ = moved[0]
-                    flag("added_skip" if skip > 0 else "added_suppression", q, f"{label} came from {p} and is switched off here")
+                elif moved and not on:
+                    flag("added_skip" if moved[0][1] > 0 else "added_suppression", moved[0][0], f"{label} came from {p} and is switched off here")
+                elif on and all(m[3] for m in on):
+                    flag_changed(on[0][0], label, on[0][3])
                 continue
             has = count(asserts, now)
             if has < had:
                 flag("removed_assertion", p, f"{label}: {had} assertion(s), now {has}")
+            elif lines := changed(p, body, p, now):
+                flag_changed(p, label, lines)
             if count(skips, now) > count(skips, body):
                 flag("added_skip", p, label)
 
@@ -61,6 +84,8 @@ def check_tamper(change: Change, cfg: dict[str, Any], register: dict[str, Any], 
             if count(mutes, change.new.get(p, "")) > count(mutes, change.old.get(p, "")):
                 flag("added_suppression", p, "a check is switched off or replaced by a mock")
         if change.status[p] != "A":
+            if matches(p, MODELS):
+                flag("changed_model", p, "a model that checks the design")
             for entry in cfg.get("protected_tests", []):
                 if matches(p, [entry["path"]]):
                     flag("protected_test", p, entry["why"])
