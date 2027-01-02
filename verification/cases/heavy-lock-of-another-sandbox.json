@@ -1,0 +1,18 @@
+{
+  "id": "heavy-lock-of-another-sandbox",
+  "pull_request": 31,
+  "class": "left-over-of-another-account",
+  "found": "later_work",
+  "status": "fixed",
+  "problem": "a new Codex sandbox cannot open the shared lock that an earlier one made, and every heavy command ends with Errno 13",
+  "tests": [
+    {
+      "path": ".apm/skills/superagent/tests/test_ci_and_heavy.py",
+      "name": "test_every_sandbox_may_use_the_lock_another_one_made"
+    },
+    {
+      "path": ".apm/skills/superagent/tests/test_ci_and_heavy.py",
+      "name": "test_a_lock_that_cannot_be_opened_says_what_to_do"
+    }
+  ]
+}

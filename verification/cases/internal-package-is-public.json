@@ -1,0 +1,14 @@
+{
+  "id": "internal-package-is-public",
+  "pull_request": 45,
+  "class": "flags-a-harmless-change",
+  "found": "later_work",
+  "status": "fixed",
+  "problem": "a renamed function of an internal Go package counts as a changed interface, although nothing outside the module can use it",
+  "tests": [
+    {
+      "path": ".apm/skills/superagent/tests/test_engine.py",
+      "name": "test_nothing_outside_the_module_can_use_an_internal_go_package"
+    }
+  ]
+}

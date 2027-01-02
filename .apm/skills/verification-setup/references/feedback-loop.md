@@ -1,6 +1,6 @@
 # 讓同樣的錯誤不再發生
 
-合併後才發現的問題，和跨模型檢查擋下的問題，都登記在 `verification/replay.json`。每一條要留下三樣東西：
+合併後才發現的問題，和跨模型檢查擋下的問題，都要登記。類型和規則寫在 `verification/replay.json`，每個問題各有一個檔案 `verification/cases/<id>.json`。每一條要留下三樣東西：
 
 1. 一條永久的測試。
 2. 一題重播：拿掉修正，這條測試會失敗。
@@ -10,7 +10,7 @@
 
 ## 登記簿
 
-專案第一次漏掉問題時，把 `<SKILL>/assets/verification/replay.json` 複製到專案的 `verification/`，再加上這一條。還沒有漏掉過問題時，不用建立。從舊的審查紀錄補登過去的嚴重問題也可以，但不是必要的。
+專案第一次漏掉問題時，把 `<SKILL>/assets/verification/replay.json` 複製到專案的 `verification/`，寫上類型，再新增這一條的檔案。還沒有漏掉過問題時，不用建立。從舊的審查紀錄補登過去的嚴重問題也可以，但不是必要的。
 
 ```json
 {
@@ -22,25 +22,30 @@
         "paths": ["src/**"],
         "added_lines": "\\brmSync\\(|\\bunlink\\(",
         "always": ["src/uninstall.ts"],
-        "ask": "怎麼確定要刪的東西是這個程式寫的？",
-        "run": "npx vitest run uninstall"
+        "ask": "怎麼確定要刪的東西是這個程式寫的？"
       }
     }
   },
-  "cases": [
-    {
-      "id": "42-1",
-      "pull_request": 42,
-      "class": "deletes-what-it-did-not-write",
-      "found": "user",
-      "status": "fixed",
-      "problem": "一句話：使用者看到什麼",
-      "incident": 57,
-      "tests": [{"path": "src/uninstall.test.ts", "name": "keeps the files of the user"}]
-    }
-  ]
+  "cases": []
 }
 ```
+
+`verification/cases/42-1.json`，檔名就是 `id`：
+
+```json
+{
+  "id": "42-1",
+  "pull_request": 42,
+  "class": "deletes-what-it-did-not-write",
+  "found": "user",
+  "status": "fixed",
+  "problem": "一句話：使用者看到什麼",
+  "incident": 57,
+  "tests": [{"path": "src/uninstall.test.ts", "name": "keeps the files of the user"}]
+}
+```
+
+`replay.json` 的 `cases` 裡原有的條目繼續有效，不用搬。新的不要再加進去：每個 PR 都寫在同一個清單的結尾，一定會互相衝突。
 
 | 欄位 | 內容 |
 |---|---|
@@ -61,7 +66,7 @@
 - `added_lines` 比對新增的程式碼。搬動的行和測試檔不算。
 - `always` 列出改了任何一行都算的檔案，通常是決定「這是不是我寫的」的那幾個。
 - `ask` 是實作者開工前和改完後要回答的問題。問具體的事，答案才有用。
-- `run` 是這一類現有的測試。
+- 改動碰到規則時，`prove` 只重跑這一類登記過的測試，不用另外寫指令。
 - 規則合併後，`ask` 會自動帶進之後每一份驗收條件的 `recurring-mistakes`。
 
 能寫成既有檢查工具的規則時，優先寫在那裡，例如 lint。它不用人回答，也不會漏。
@@ -86,6 +91,7 @@ Preset 已經有下面三個欄位。專案的測試要用別的方式跑時，�
 | 欄位 | 內容 |
 |---|---|
 | `run_test` | 只跑一條測試的指令。`{name}`、`{path}`、`{dir}` 會換成實際的值 |
+| `run_tests` | 一次跑同一個資料夾的幾條測試。`{names}` 換成用 `\|` 連接的名稱。沒有時逐條執行 |
 | `did_not_build` | 測試沒有真的跑起來時的輸出。拿掉修正後出現它，不算證明 |
 | `fix_commits` | 修 bug 的 commit 標題 |
 
@@ -99,4 +105,4 @@ Preset 已經有下面三個欄位。專案的測試要用別的方式跑時，�
 | `Escaped: <條目的 id>` | 這個修正屬於已經登記的條目 |
 | `Escaped: none -- <原因>` | 修的問題沒有進過預設分支 |
 
-刪掉條目或改動規則，和改弱測試一樣，要在 commit 寫 `Test-Change-Reason: verification/replay.json -- <原因>`。
+刪掉條目或改動規則，和改弱測試一樣，要在 commit 寫 `Test-Change-Reason: <路徑> -- <原因>`，路徑是那個案例的檔案或 `verification/replay.json`。

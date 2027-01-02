@@ -9,8 +9,7 @@
           ".apm/skills/superagent/scripts/sa/expectations.py",
           ".apm/skills/superagent/references/presets/**"
         ],
-        "ask": "Which real change of a test does this catch now, and which harmless change does it still leave alone?",
-        "run": "cd .apm/skills/superagent/tests && python -X utf8 -m unittest test_engine.Tamper"
+        "ask": "Which real change of a test does this catch now, and which harmless change does it still leave alone?"
       }
     },
     "blames-a-merge-that-is-fine": {
@@ -26,12 +25,59 @@
           ".apm/skills/superagent/scripts/sa/proof.py"
         ],
         "added_lines": "merge.base|\\brec(?:\\.get\\(|\\[)\"base\"|resolve\\(change\\.base\\)|\\.\\.\\.\\{",
-        "ask": "Is this right for a branch that is behind the default branch, and for one that merged it in?",
-        "run": "cd .apm/skills/superagent/tests && python -X utf8 -m unittest -k main_brought_in -k after_main_was_merged_in -k main_got_later test_superagent.GateChecks test_engine.Register"
+        "ask": "Is this right for a branch that is behind the default branch, and for one that merged it in?"
       }
     },
     "flags-a-harmless-change": {
-      "mistake": "a change that checks as much as before is called a weakened test, so a normal fix needs a reason and a cross-model check"
+      "mistake": "a change that checks as much as before is called a weakened test, so a normal fix needs a reason and a cross-model check",
+      "rule": {
+        "paths": [
+          ".apm/skills/superagent/scripts/sa/tamper_guard.py",
+          ".apm/skills/superagent/scripts/sa/expectations.py",
+          ".apm/skills/superagent/references/presets/**"
+        ],
+        "added_lines": "\\bflag\\(|^\\s*-\\s|re\\.compile\\(",
+        "ask": "Which of the last 30 merged pull requests of a project does this newly call high, and is each of them worth a cross-model check?"
+      }
+    },
+    "costs-more-than-the-change": {
+      "mistake": "a check runs or reads far more than the change needs, so every change waits for it or pays for it",
+      "rule": {
+        "paths": [
+          ".apm/skills/superagent/scripts/sa/engine.py",
+          ".apm/skills/superagent/scripts/sa/proof.py",
+          ".apm/skills/superagent/scripts/sa/packet.py"
+        ],
+        "added_lines": "run_all\\(|run_command\\(|\\.read_text\\(|git\\(project",
+        "ask": "How long does this take, or how many tokens does it cost, for a large change of apm-go?"
+      }
+    },
+    "stops-without-a-word": {
+      "mistake": "a member that no longer works is taken for one that does, so nobody is told",
+      "rule": {
+        "paths": [
+          ".apm/skills/superagent/scripts/sa/watch.py",
+          ".apm/skills/superagent/scripts/sa/screen.py",
+          ".apm/skills/superagent/scripts/sa/adaptors/**"
+        ],
+        "added_lines": "HEALTHY|last_progress_at|nudged_at|agent_status|progressed",
+        "ask": "Within how many minutes does the Coordinator hear of it when the member never goes on by itself?"
+      }
+    },
+    "left-over-of-another-account": {
+      "mistake": "a file that one account made cannot be used by the next one"
+    },
+    "record-tells-another-story": {
+      "mistake": "a record is filled from what was planned, not from what happened"
+    },
+    "stops-halfway": {
+      "mistake": "a step that can be interrupted leaves something that is neither the old state nor the new one"
+    },
+    "shared-end-of-file": {
+      "mistake": "work that has nothing to do with each other meets in one place and has to be merged by hand"
+    },
+    "no-place-for-a-decision": {
+      "mistake": "a later decision of a person can only be recorded by throwing work away"
     }
   },
   "cases": [

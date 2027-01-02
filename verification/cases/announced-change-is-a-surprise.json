@@ -1,0 +1,18 @@
+{
+  "id": "announced-change-is-a-surprise",
+  "pull_request": 48,
+  "class": "flags-a-harmless-change",
+  "found": "later_work",
+  "status": "fixed",
+  "problem": "an expected value that the new behaviour needs is high risk even when the contract named the test and the reason before work",
+  "tests": [
+    {
+      "path": ".apm/skills/superagent/tests/test_engine.py",
+      "name": "test_an_announced_value_or_model_is_low_and_an_unannounced_one_is_high"
+    },
+    {
+      "path": ".apm/skills/superagent/tests/test_proof_flow.py",
+      "name": "test_the_gate_sees_that_the_contract_announced_a_changed_expectation"
+    }
+  ]
+}

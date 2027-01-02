@@ -21,7 +21,7 @@ disable-model-invocation: true
 |---|---|
 | `VERIFY.yaml` | 語言 Preset 不夠用時。語法見 [`verify-yaml.md`](../superagent/references/verify-yaml.md) |
 | `contract_extra`、`probe_extra` 指向的條款檔 | 專案有共用範本沒寫的強制規則時 |
-| `verification/replay.json` | 第一次漏掉問題時 |
+| `verification/replay.json`、`verification/cases/` | 第一次漏掉問題時 |
 | `.github/workflows/post-merge.yml`、`.github/CODEOWNERS`、`.gitignore` 的兩行 | 要讓 CI 執行檢查時 |
 
 `<SKILL>` 是本檔所在目錄，`<ENGINE>` 是 `<SKILL>/../superagent/scripts/verify_engine.py`。
@@ -48,7 +48,7 @@ disable-model-invocation: true
 只寫和 Preset 不同的欄位：
 
 - `fast_loop`：改完程式一定要過的檢查，總時間壓在 2 分鐘內。
-- `contract_e2e`：契約和整合測試。超過 10 秒、又只和某幾個目錄有關的，加上 `paths`。
+- `contract_e2e`：契約和整合測試。它們和 `fast_loop` 同時執行，所以最慢的一條決定總時間。超過 10 秒、又只和某幾個目錄有關的，加上 `paths`。
 - `protected_tests`：端到端測試、契約測試、錄下來的輸出，以及檢查工具本身，例如驗證腳本。TLA+ 模型不用列。
 - `high_risk_paths` 和 `removed_lines`：照 [`references/risk-mapping.md`](references/risk-mapping.md) 寫。清單越短越好。
 - `tamper_*`：專案有自己的斷言函式時，照 [`references/tamper-patterns.md`](references/tamper-patterns.md) 補。
