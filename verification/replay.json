@@ -78,6 +78,9 @@
     },
     "no-place-for-a-decision": {
       "mistake": "a later decision of a person can only be recorded by throwing work away"
+    },
+    "deletes-what-it-did-not-write": {
+      "mistake": "something is deleted by its name or place, although it can be the work of someone else by then"
     }
   },
   "cases": [

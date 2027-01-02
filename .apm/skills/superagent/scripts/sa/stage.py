@@ -12,6 +12,7 @@ import re
 import shutil
 import stat
 import sys
+import uuid
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -1151,9 +1152,7 @@ def set_aside(wd: Path, force: bool) -> Path:
         raise OSError("the worktree is locked (`git worktree unlock`)")
     if not force and dirty_worktrees([wd]):
         raise OSError("it has changes that are not committed")
-    n = 1
-    while (aside := wd.with_name(f"{wd.name}.removed-{n}")).exists():
-        n += 1
+    aside = wd.with_name(f"{wd.name}.removed-{uuid.uuid4().hex[:12]}")  # a name nobody else comes to use: it is deleted by name later
     wd.rename(aside)
     return aside
 
@@ -1175,9 +1174,19 @@ def delete_aside(aside: Path, project: Path) -> str | None:
     return None
 
 
-def delete_leftovers(project: Path, rec: dict[str, Any]) -> list[str]:
-    asides = [Path(r["aside"]) for r in (rec.get("closed") or {}).get("worktrees_removed") or [] if r.get("aside")]
-    return [problem for a in asides if a.exists() and (problem := delete_aside(a, project))]
+def delete_leftovers(project: Path, rec: dict[str, Any], record: Path) -> list[str]:
+    """Delete what the close put aside, each folder once: after that `record` no longer names it, and what is there then is not ours."""
+    problems = []
+    for entry in (rec.get("closed") or {}).get("worktrees_removed") or []:
+        if not entry.get("aside"):
+            continue
+        aside = Path(entry["aside"])
+        if aside.exists() and (problem := delete_aside(aside, project)):
+            problems.append(problem)
+            continue
+        entry["was_at"] = entry.pop("aside")
+        atomic_write_json(record, rec)
+    return problems
 
 
 def measure(repo: Repo, rec: dict[str, Any], adir: Path) -> list[str]:
@@ -1205,7 +1214,7 @@ def cmd_stage_close(args: argparse.Namespace) -> int:
         # A rerun is how a line that could not be written at the close gets its second chance.
         rec = read_json(adir / "stage.json", {})
         return emit(args, {"ok": True, "stage": stage, "already_archived": True, "archive": str(adir)},
-                    [f"Stage '{stage}' is already archived at {adir}.", *delete_leftovers(repo.project, rec), *measure(repo, rec, adir)])
+                    [f"Stage '{stage}' is already archived at {adir}.", *delete_leftovers(repo.project, rec, adir / "stage.json"), *measure(repo, rec, adir)])
     with repo.lock():
         state = repo.load_state()
         phase = stage_phase(repo, state, stage)
@@ -1345,7 +1354,7 @@ def cmd_stage_close(args: argparse.Namespace) -> int:
         atomic_write_json(adir / "stage.json", rec)
         del state["stages"][stage]
         repo.save_state(state)
-    notes.extend(delete_leftovers(repo.project, rec))
+    notes.extend(delete_leftovers(repo.project, rec, adir / "stage.json"))
     notes.extend(measure(repo, rec, adir))
     closed = rec["closed"]
     all_removed = closed.get("worktrees_removed") or removed_worktrees

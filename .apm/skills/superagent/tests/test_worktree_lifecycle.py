@@ -114,6 +114,17 @@ class WorktreeLifecycle(Base):
         self.assertEqual(self.run_cli("stage-close", "--stage", "s1"), 0)
         self.assertFalse((self.proj / ".worktree").exists())
 
+    def test_a_later_folder_at_the_place_of_the_deleted_one_stays(self) -> None:
+        self.worktree_of_a_ready_stage("s1-again")
+        out = Path(self.tmp.name) / "close.json"
+        self.assertEqual(self.run_cli("stage-close", "--stage", "s1", "--output", str(out)), 0)
+        removed, = json.loads(out.read_text(encoding="utf-8"))["worktrees_removed"]
+        new = Path(removed["was_at"]) / "new-work.txt"
+        new.parent.mkdir(parents=True)
+        new.write_text("new work", encoding="utf-8")
+        self.assertEqual(self.run_cli("stage-close", "--stage", "s1"), 0)
+        self.assertTrue(new.exists())
+
     @unittest.skipUnless(sys.platform == "win32", "only Windows keeps a folder in use from being renamed")
     def test_a_worktree_in_use_stays_whole(self) -> None:
         wt = self.worktree_of_a_ready_stage("s1-used")
