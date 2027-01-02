@@ -9,6 +9,8 @@ import hashlib
 import json
 import os
 import re
+import shutil
+import stat
 import sys
 from datetime import datetime
 from pathlib import Path
@@ -222,7 +224,7 @@ def cmd_stage_new(args: argparse.Namespace) -> int:
         if args.force and prior.get("contract_sha256"):
             return emit(args, {"ok": False, "error_code": "CONTRACT_LOCKED", "stage": stage},
                         [f"Error [CONTRACT_LOCKED]: work on stage '{stage}' has started, so --force may not rewrite its contract.",
-                         "Redo it with `reset-stage --reason`, or edit brief.md and `dispatch --contract-ack \"<裁定>\"`."], exit_code=1)
+                         "Redo it with `reset-stage --reason`, or edit brief.md and `amend-contract --owner-ack \"<裁定>\"`."], exit_code=1)
         stage_roles: dict[str, Any] | None = dict(prior["roles"]) if "roles" in prior else None
         if with_default_roles:
             proposed_roles, err = _check_default_roles(stage, cfg, state.get("approved_default_roles"), confirm_roles)
@@ -262,7 +264,7 @@ def cmd_stage_new(args: argparse.Namespace) -> int:
             "attempt": 1,
             **{k: prior[k] for k in ("reset_count", "reset_history", "round", "round_history", "attempt", "roles",
                                      "user_visible", "states_required", "ci_required", "dispatch_seq", "dispatch_counts", "pending_dispatches",
-                                     "contract_sha256", "contract_history", "probes", "probe_ready")
+                                     "contract_sha256", "contract_history", "announced_tests", "probes", "probe_ready")
                if k in prior},
             **({"roles": stage_roles} if stage_roles is not None else {}),
             **({"user_visible": True} if args.user_visible else {}),
@@ -1138,6 +1140,46 @@ def dirty_worktrees(worktrees: list[Path]) -> list[str]:
     return dirty
 
 
+def set_aside(wd: Path, force: bool) -> Path:
+    """Take a worktree out of use with one rename, so afterwards it is either gone or whole. Returns where its files are now.
+
+    `git worktree remove` deletes file by file: with a large tree it runs into a time limit, or meets a file in use, and leaves half.
+    What it refuses, this refuses too.
+    """
+    found = run_cmd(["git", "-C", str(wd), "rev-parse", "--absolute-git-dir"], timeout=10.0)
+    if found["ok"] and (Path(found["stdout"].strip()) / "locked").exists():
+        raise OSError("the worktree is locked (`git worktree unlock`)")
+    if not force and dirty_worktrees([wd]):
+        raise OSError("it has changes that are not committed")
+    n = 1
+    while (aside := wd.with_name(f"{wd.name}.removed-{n}")).exists():
+        n += 1
+    wd.rename(aside)
+    return aside
+
+
+def delete_aside(aside: Path, project: Path) -> str | None:
+    """Delete what `set_aside` put away; returns what went wrong. It may take minutes, so call it without the store's lock."""
+    def writable(func: Any, path: str, _: Any) -> None:
+        os.chmod(path, stat.S_IWRITE)  # Windows deletes no read-only file, and package caches are full of them
+        func(path)
+
+    target = Path("\\\\?\\" + str(aside)) if sys.platform == "win32" else aside  # deep trees pass the 260 characters Windows allows
+    try:
+        shutil.rmtree(target, **({"onexc": writable} if sys.version_info >= (3, 12) else {"onerror": writable}))
+    except OSError as exc:
+        return f"{aside} could not be deleted ({exc}); nothing uses it, and running stage-close again retries"
+    if aside.parent == project / ".worktree" and not any(aside.parent.iterdir()):
+        with contextlib.suppress(OSError):
+            aside.parent.rmdir()
+    return None
+
+
+def delete_leftovers(project: Path, rec: dict[str, Any]) -> list[str]:
+    asides = [Path(r["aside"]) for r in (rec.get("closed") or {}).get("worktrees_removed") or [] if r.get("aside")]
+    return [problem for a in asides if a.exists() and (problem := delete_aside(a, project))]
+
+
 def measure(repo: Repo, rec: dict[str, Any], adir: Path) -> list[str]:
     try:
         line = record_merge(repo, rec, adir)
@@ -1161,8 +1203,9 @@ def cmd_stage_close(args: argparse.Namespace) -> int:
     removed_worktrees: list[dict[str, Any]] = []
     if stage_phase(repo, repo.load_state(), stage) == "archived":
         # A rerun is how a line that could not be written at the close gets its second chance.
+        rec = read_json(adir / "stage.json", {})
         return emit(args, {"ok": True, "stage": stage, "already_archived": True, "archive": str(adir)},
-                    [f"Stage '{stage}' is already archived at {adir}.", *measure(repo, read_json(adir / "stage.json", {}), adir)])
+                    [f"Stage '{stage}' is already archived at {adir}.", *delete_leftovers(repo.project, rec), *measure(repo, rec, adir)])
     with repo.lock():
         state = repo.load_state()
         phase = stage_phase(repo, state, stage)
@@ -1254,26 +1297,20 @@ def cmd_stage_close(args: argparse.Namespace) -> int:
                     notes.append(f"skipped worktree {wd}: {reason}")
                     continue
                 attempted = True
-                cmd = ["git", "-C", str(repo.project), "worktree", "remove"]
-                if force_wt:
-                    cmd.append("--force")
-                cmd.append(str(wd))
-                res = run_cmd(cmd, timeout=30.0)
-                removed_worktrees.append({"path": str(wd), "ok": res["ok"], "stderr": res["stderr"].strip()})
-                if not res["ok"]:
+                try:
+                    removed_worktrees.append({"path": str(wd), "ok": True, "stderr": "", "aside": str(set_aside(wd, force_wt))})
+                except OSError as exc:
+                    removed_worktrees.append({"path": str(wd), "ok": False, "stderr": str(exc)})
                     failed_worktrees.append({"path": str(wd), "branch": expected_branch})
-                    notes.append(f"worktree remove failed for {wd}: {res['stderr'].strip()}")
+                    notes.append(f"worktree remove failed for {wd}: {exc}")
             if attempted:
                 run_cmd(["git", "-C", str(repo.project), "worktree", "prune"], timeout=15.0)
-                wt_root = repo.project / ".worktree"
-                if wt_root.is_dir() and not any(wt_root.iterdir()):
-                    with contextlib.suppress(OSError):
-                        wt_root.rmdir()
             if removed_worktrees:
                 merged_by_path: dict[str, dict[str, Any]] = {}
                 for entry in [*(rec["closed"].get("worktrees_removed") or []), *removed_worktrees]:
                     merged_by_path[entry["path"]] = entry
                 rec["closed"]["worktrees_removed"] = list(merged_by_path.values())
+                repo.save_state(state)  # where the files are now must outlive a stop before they are deleted
             if failed_worktrees:
                 rec["closed"]["worktrees_pending"] = failed_worktrees
                 repo.save_state(state)
@@ -1308,6 +1345,7 @@ def cmd_stage_close(args: argparse.Namespace) -> int:
         atomic_write_json(adir / "stage.json", rec)
         del state["stages"][stage]
         repo.save_state(state)
+    notes.extend(delete_leftovers(repo.project, rec))
     notes.extend(measure(repo, rec, adir))
     closed = rec["closed"]
     all_removed = closed.get("worktrees_removed") or removed_worktrees

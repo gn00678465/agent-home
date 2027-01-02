@@ -3,10 +3,13 @@
 from __future__ import annotations
 
 import json
+import os
+import shutil
 import subprocess
 import sys
 import unittest
 from pathlib import Path
+from unittest import mock
 
 TESTS_DIR = Path(__file__).resolve().parent
 if str(TESTS_DIR) not in sys.path:
@@ -71,6 +74,59 @@ class WorktreeLifecycle(Base):
         closed = json.loads(out.read_text(encoding="utf-8"))
         self.assertEqual(len(closed["worktrees_removed"]), 1)
         self.assertTrue(closed["worktrees_removed"][0]["ok"])
+
+    def worktree_of_a_ready_stage(self, name: str) -> Path:
+        self.assertEqual(self.run_cli("dispatch", "--stage", "s1", "--role", "impl", "--marker", "IMPL DONE",
+                                      "--create-worktree-branch", f"feat/{name}"), 0)
+        self._close_ready_stage("impl-s1")
+        return (self.proj / ".worktree" / "s1").resolve()
+
+    def test_a_slow_delete_does_not_stop_the_close_or_hold_the_store(self) -> None:
+        wt = self.worktree_of_a_ready_stage("s1-slow")
+        (wt / "node_modules").mkdir()
+        deep = wt / "node_modules" / "read-only.bin"
+        deep.write_text("x", encoding="utf-8")
+        (self.proj / ".git" / "info" / "exclude").write_text("node_modules/\n.worktree/\n", encoding="utf-8")
+        os.chmod(deep, 0o400)
+        seen = []
+        real = shutil.rmtree
+
+        def slow(path: object, *args: object, **kw: object) -> None:
+            with self.repo.lock():  # another command may use the store meanwhile
+                seen.append((stage_phase(self.repo, self.repo.load_state(), "s1"), wt.exists()))
+            real(path, *args, **kw)
+
+        with mock.patch("sa.stage.shutil.rmtree", slow):
+            self.assertEqual(self.run_cli("stage-close", "--stage", "s1"), 0)
+        self.assertEqual(seen, [("archived", False)])
+        self.assertFalse((self.proj / ".worktree").exists())
+        listed = subprocess.run(["git", "-C", str(self.proj), "worktree", "list"], capture_output=True, text=True, check=True).stdout
+        self.assertEqual(len(listed.splitlines()), 1)
+
+    def test_a_delete_that_stopped_halfway_is_finished_by_the_next_close(self) -> None:
+        wt = self.worktree_of_a_ready_stage("s1-half")
+        with mock.patch("sa.stage.shutil.rmtree", side_effect=OSError("disk busy")):
+            out = Path(self.tmp.name) / "close.json"
+            self.assertEqual(self.run_cli("stage-close", "--stage", "s1", "--output", str(out)), 0)
+        self.assertIn("disk busy", " ".join(json.loads(out.read_text(encoding="utf-8"))["notes"]))
+        self.assertFalse(wt.exists())
+        self.assertTrue(any((self.proj / ".worktree").iterdir()))
+        self.assertEqual(self.run_cli("stage-close", "--stage", "s1"), 0)
+        self.assertFalse((self.proj / ".worktree").exists())
+
+    @unittest.skipUnless(sys.platform == "win32", "only Windows keeps a folder in use from being renamed")
+    def test_a_worktree_in_use_stays_whole(self) -> None:
+        wt = self.worktree_of_a_ready_stage("s1-used")
+        before = sorted(p.name for p in wt.iterdir())
+        user = subprocess.Popen([sys.executable, "-c", "print(1, flush=True); input()"], cwd=wt, stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+        user.stdout.readline()
+        try:
+            self.assertEqual(self.run_cli("stage-close", "--stage", "s1"), 1)
+            self.assertEqual(sorted(p.name for p in wt.iterdir()), before)
+        finally:
+            user.communicate(b"\n")
+        self.assertEqual(self.run_cli("stage-close", "--stage", "s1"), 0)
+        self.assertFalse(wt.exists())
 
     def test_stage_close_refuses_dirty_worktree_unless_forced_or_kept(self) -> None:
         self.assertEqual(self.run_cli("dispatch", "--stage", "s1", "--role", "impl", "--marker", "IMPL DONE",
