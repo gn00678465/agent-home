@@ -386,6 +386,45 @@ fn adds<'a>() {
         self.check_edits("rust", "tests/{}.rs", base, [("2), 3)", "2), 4)"), ("        'y',\n", "")], [
             ('make("one")', 'make("two")'), ("sum(1, 2)", "sum(1, 2, 0)"), ("        'y',\n", "        'y',\n        'z',\n")])
 
+    def check_lines(self, preset: str, path: str, test: str, changed: list[tuple[str, str]], kept: list[tuple[str, str]]) -> None:
+        """Each pair is one line of a test before and after."""
+        edits = {path.format(f"{kind}{n}"): (test.format(old), test.format(new))
+                 for kind, pairs in (("changed", changed), ("kept", kept)) for n, (old, new) in enumerate(pairs)}
+        found = self.flagged(edits, preset)
+        names = {path.format(f"{kind}{n}"): pair for kind, pairs in (("changed", changed), ("kept", kept)) for n, pair in enumerate(pairs)}
+        self.assertEqual([names[p] for p in names if p in found], changed)
+
+    def test_an_edit_that_keeps_every_word_can_still_change_the_result(self) -> None:
+        self.check_lines("python", "p/test_{}.py", "def test_value(x):\n    {}\n", [
+            ("assert x == -1", "assert x == 1"), ("assert x == 1", "assert x == -1"), ("assert x == [1, 2]", "assert x == [2, 1]"), ("assert x in [1, 2]", "assert x not in [1, 2]"),
+            ("assert x is None", "assert x is not None"), ("assert ok(x)", "assert not ok(x)"), ("assert x == 3", "assert x == 3 + 1"), ("assert x == 2 * 3", "assert x == 2 + 3"),
+            ("assert x == [1, 2]", "assert x == [1, 2, 3]"), ("assert x == {'a': 1}", "assert x == {'a': 1, 'b': 2}"), ("self.assertEqual(x, 1)", "self.assertEqual(x, -1)"),
+            ("self.assertEqual(x, 'a', 'bad')", "self.assertEqual(x, 'b', 'bad')"), ("assert x == 'a'", "assert x == 'a' + 'b'"),
+        ], [])
+
+    def test_a_message_or_an_argument_is_not_an_expected_value(self) -> None:
+        self.check_lines("python", "p/test_{}.py", "def test_value(x):\n    {}\n", [], [
+            ('assert x == 1, "bad"', 'assert x == 1, "wrong value"'), ("assert x == 1", 'assert x == 1, "wrong value"'), ('assert x == 1, "bad"', "assert x == 1, f'got {x}'"),
+            ('assert int("1") == 1', 'assert int("1", base=10) == 1'), ('assert str(x).strip() == "a"', 'assert str(x).strip(" ") == "a"'),
+            ('self.assertEqual(x, 1, "bad")', 'self.assertEqual(x, 1, "wrong")'), ('self.assertEqual(x, 1, msg="bad")', 'self.assertEqual(x, 1, msg="wrong")'), ('self.assertTrue(x, "bad")', 'self.assertTrue(x, "wrong")'),
+            ("self.assertEqual(f(x), 1)", "self.assertEqual(f(x, -2, 'y'), 1)"), ("assert x == 1", "assert x == 1 and y != -2"), ("assert x == 1", "assert (x == 1)"),
+        ])
+
+    def test_signs_order_and_messages_in_the_other_languages(self) -> None:
+        go = [("got != -1", "got != 1"), ("got != 1", "got != -1"), ("ok", "!ok"), ("got != 3", "got != 3+1")], [("f(1) != 2", 'f(1, -1, "x") != 2'), ("got != 1", 'got != 1 || !has(out, "b")')]
+        self.check_lines("go", "p/{}_test.go", "func TestA(t *testing.T) {{\n\tif {} {{\n\t\tt.Error(1)\n\t}}\n}}\n", *go)
+        self.check_lines("go", "r/{}_test.go", "func TestA(t *testing.T) {{\n\tt.Run(name, func(t *testing.T) {{\n\t\tif {} {{\n\t\t\tt.Error(1)\n\t\t}}\n\t}})\n}}\n", *go)
+        self.check_lines("go", "q/{}_test.go", "func TestA(t *testing.T) {{\n\t{}\n}}\n", [
+            ("assert.Equal(t, []int{1, 2}, got)", "assert.Equal(t, []int{2, 1}, got)"), ('assert.EqualError(t, err, "a")', 'assert.EqualError(t, err, "b")'), ('assertPaths(t, "a")', 'assertPaths(t, "a", "b")'),
+            ("assert.True(t, ok)", "assert.True(t, !ok)")], [
+            ('assert.Equal(t, 1, got, "bad")', 'assert.Equal(t, 1, got, "wrong")'), ('assert.True(t, ok, "bad")', 'assert.True(t, ok, "wrong")')])
+        self.check_lines("rust", "tests/{}.rs", "#[test]\nfn a() {{\n    {}\n}}\n", [
+            ("assert_eq!(x, -1);", "assert_eq!(x, 1);"), ("assert!(ok);", "assert!(!ok);"), ("assert_eq!(x, vec![1, 2]);", "assert_eq!(x, vec![2, 1]);")], [
+            ('assert!(ok, "bad");', 'assert!(ok, "wrong");'), ('assert_eq!(x, 1, "bad {}", y);', 'assert_eq!(x, 1, "wrong {}", y);')])
+        self.check_lines("ts-bun", "p/{}.test.ts", 'it("a", () => {{\n  {}\n}});\n', [
+            ("expect(x).toBe(-1);", "expect(x).toBe(1);"), ("expect(x).toBe(1);", "expect(x).not.toBe(1);"), ("expect(x).toEqual([1, 2]);", "expect(x).toEqual([2, 1]);"), ("expect(x).toEqual([1]);", "expect(x).toEqual([1, 2]);")], [
+            ('assert(ok, "bad");', 'assert(ok, "wrong");'), ('expect(f(1)).toBe(2);', 'expect(f(1, "x")).toBe(2);')])
+
     def test_a_renamed_name_is_not_another_expectation(self) -> None:
         old = "func TestA(t *testing.T) {\n\twant := 1\n\tif got := 2; got != want {\n\t\tt.Error(got)\n\t}\n\tassert.Equal(t, lib.Open(1), StatusOK)\n}\n"
         self.assertEqual(self.flagged({
