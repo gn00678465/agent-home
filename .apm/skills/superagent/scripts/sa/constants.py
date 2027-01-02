@@ -19,6 +19,7 @@ INTERACTIVE_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
     ("yn_prompt", re.compile(r"\[y/N\]|\[Y/n\]|\(y/n\)|Press Enter to continue", re.I)),
     ("trust_or_auth", re.compile(r"Do you trust the files|trust this folder|trust the contents|one you trust|Adding a new directory|New MCP server found|Hooks need review|Please login|Sign in to|Enter password|Enter passphrase", re.I)),
     ("quota_or_rate_limit", re.compile(r"rate limit|quota exceeded|usage limit|hit your limit|overloaded|try again at", re.I)),
+    ("context_full", re.compile(r"^\W*(?:Context limit reached|Prompt is too long|Conversation too long)", re.I)),
 ]
 
 PLACEHOLDER_RE = re.compile(r"<(?:SHA|commit SHA|結束碼|工作目錄|絕對路徑|階段)>|\bTBD\b|\bPLACEHOLDER\b")

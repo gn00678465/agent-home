@@ -13,7 +13,7 @@ import tempfile
 import time
 import unittest
 from argparse import Namespace
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Iterator
 from unittest import mock
@@ -222,6 +222,49 @@ class Watch(Base):
         r = self.tick("2026-01-01T00:11:00Z", probe)
         self.assertEqual(r["events"][0]["event"], "SILENT_HANG")
         self.assertTrue(Path(r["events"][0]["incident_path"]).is_file())
+
+    def alerts_at(self, screens: list[tuple[str, dict]]) -> list[tuple[str, str]]:
+        """Every alert the Coordinator gets, with the time of the round that sent it."""
+        found = []
+        for now, probe in screens:
+            found += [(now[3:], e["event"]) for e in self.tick(f"2026-01-01T{now}Z", {"w1": probe})["events"] if e["should_notify"]]
+        return found
+
+    def test_a_member_that_waits_for_permission_is_reported_even_when_its_screen_moves(self) -> None:
+        self.add_worker("w1")
+        # It asked at 00:10. hc says since when, and no known words are on the screen.
+        since = int(datetime(2026, 1, 1, 0, 0, 10, tzinfo=timezone.utc).timestamp() * 1000)
+        rounds = [(f"00:{m:02}:00", {"agent_status": "blocked", "status_ms": since, "screen_text": f"Run this? tick {m}"}) for m in (1, 4, 7, 10)]
+        self.assertEqual(self.alerts_at(rounds), [("04:00", "INTERACTIVE_BLOCK")])
+        self.assertEqual(self.repo.read_board()[-1]["kind"], "alert")
+        # It was let through and asks again later: a new wait, so a new report.
+        later = [("00:13:00", {"agent_status": "working", "screen_text": "building"}),
+                 ("00:16:00", {"agent_status": "blocked", "status_ms": since + 14 * 60_000, "screen_text": "And this?"}),
+                 ("00:19:00", {"agent_status": "blocked", "status_ms": since + 14 * 60_000, "screen_text": "And this?"})]
+        self.assertEqual(self.alerts_at(later), [("19:00", "INTERACTIVE_BLOCK")])
+
+    def test_a_wait_is_reported_when_the_backend_does_not_say_since_when(self) -> None:
+        for status in ("blocked", "error"):
+            with self.subTest(status):
+                self.add_worker("w1")
+                rounds = [(f"00:{m:02}:00", {"agent_status": status, "screen_text": f"tick {m}"}) for m in (1, 4)]
+                self.assertEqual(self.alerts_at(rounds), [("04:00", "INTERACTIVE_BLOCK")])
+
+    def test_a_member_whose_context_is_full_at_the_start_is_reported(self) -> None:
+        for text in ("Context limit reached · /compact or /clear to continue", "Prompt is too long"):
+            with self.subTest(text):
+                self.add_worker("w1")
+                rounds = [(f"00:{m:02}:00", {"agent_status": "idle", "screen_text": text}) for m in (1, 4)]
+                self.assertEqual(self.alerts_at(rounds), [("04:00", "INTERACTIVE_BLOCK")])
+
+    def test_a_nudge_that_starts_nothing_is_followed_by_an_alert(self) -> None:
+        self.add_worker("w1")
+        rounds = [("00:01:00", {"agent_status": "idle", "screen_text": "> the brief, not sent"}),
+                  ("00:04:00", {"agent_status": "idle", "screen_text": "> the brief, not sent"}),
+                  ("00:07:00", {"agent_status": "idle", "screen_text": "> the brief, not sent, and the nudge"}),
+                  ("00:10:00", {"agent_status": "working", "screen_text": "reading"}),
+                  ("00:13:00", {"agent_status": "idle", "screen_text": "done"})]
+        self.assertEqual(self.alerts_at(rounds), [("07:00", "STOPPED_NO_POST")])
 
     def test_alerts_split_by_worker_stage(self) -> None:
         self.run_cli("stage-new", "--stage", "s2", "--goal", "g", "--base", "HEAD")

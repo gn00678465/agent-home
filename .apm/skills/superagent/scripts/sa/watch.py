@@ -252,33 +252,39 @@ def watch_tick(repo: Repo, args: argparse.Namespace, *, fast_state: FastLoopStat
             cpu = float(probe["subtree_cpu_sec"])
             progressed = prev is None or probe["screen_hash"] != prev.get("screen_hash") or log_sig != prev.get("log_sig") \
                 or cpu - float(prev.get("subtree_cpu_sec", 0.0)) >= float(wd["cpu_delta_epsilon_sec"])
+            status = probe["agent_status"]
+            idle = status in ("done", "idle", "waiting")
+            # A dialog can redraw itself, so a screen that changes is no progress while the backend says the member waits.
+            waits = status in ("blocked", "error")
+            interactive = probe.get("interactive_match") or ({"pattern": f"status_{status}", "line": probe.get("status_msg") or ""} if waits else None)
             if progressed:
-                w.update(last_progress_at=now_iso, nudged_at=None, alert_count=0, last_alert_sig=None, last_alert_at=None)
-            interactive = probe.get("interactive_match")
-            w["prompt_seen_since"] = (w.get("prompt_seen_since") or now_iso) if interactive else None
-            w["last_probe"] = {"checked_at": now_iso, "backend_state": probe["backend_state"], "agent_status": probe["agent_status"],
+                w["last_progress_at"] = now_iso
+            if progressed and not waits and not (idle and w.get("nudged_at")):  # the nudge itself changes the screen
+                w.update(nudged_at=None, alert_count=0, last_alert_sig=None, last_alert_at=None)
+            since = iso_str(datetime.fromtimestamp(probe["status_ms"] / 1000, timezone.utc)) if interactive and status != "working" and probe.get("status_ms") else None
+            w["prompt_seen_since"] = (since or w.get("prompt_seen_since") or now_iso) if interactive else None
+            w["last_probe"] = {"checked_at": now_iso, "backend_state": probe["backend_state"], "agent_status": status,
                                "screen_hash": probe["screen_hash"], "log_sig": log_sig, "subtree_cpu_sec": cpu, "pid": probe.get("pid")}
             stalled = max(0, int((now - (parse_iso(w.get("last_progress_at")) or now)).total_seconds()))
             prompt_sec = max(0, int((now - parse_iso(w["prompt_seen_since"])).total_seconds())) if w.get("prompt_seen_since") else 0
-            idle = probe["agent_status"] in ("done", "idle", "waiting")
             event, tier, extra = "HEALTHY", 0, {}
             if probe["backend_state"] == "finished":
                 event, tier, extra = "WORKER_EXITED_NO_POST", 2, {"exit_code": probe.get("exit_code")}
             elif interactive and prompt_sec >= int(wd["prompt_stall_sec"]):
                 event, tier, extra = "INTERACTIVE_BLOCK", 2, {"interactive_match": interactive, "prompt_stalled_sec": prompt_sec}
-            elif idle and stalled >= int(wd["state_stall_sec"]):
+            elif idle and max(stalled, int((now - (parse_iso(w.get("nudged_at")) or now)).total_seconds())) >= int(wd["state_stall_sec"]):
                 if not w.get("nudged_at") and args.auto_nudge:
                     w["nudged_at"] = now_iso
                     nudges.append((dict(w), wid, w["report_path"]))
                     event, tier = "AUTO_NUDGED", 1
                 else:
                     event, tier, extra = "STOPPED_NO_POST", 1, {"already_nudged": bool(w.get("nudged_at"))}
-            elif not idle and stalled >= int(wd["silent_hang_sec"]):
+            elif not idle and not waits and stalled >= int(wd["silent_hang_sec"]):
                 event, tier = "SILENT_HANG", 3
             if event in ("HEALTHY", "AUTO_NUDGED"):
                 events.append({"worker_id": wid, "event": event, "tier": tier, "should_notify": False, "stalled_seconds": stalled})
                 continue
-            ok, muted, supp = _alert(w, f"{wid}:{event}:{probe['screen_hash'][:12]}", now, wd)
+            ok, muted, supp = _alert(w, f"{wid}:{event}:{w['prompt_seen_since'] if waits else probe['screen_hash'][:12]}", now, wd)
             incident = None
             if ok:
                 incident = repo.stage_dir(stage) / "watchdog" / f"{wid}_incident_{now.strftime('%Y%m%dT%H%M%SZ')}.json"
